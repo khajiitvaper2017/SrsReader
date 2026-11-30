@@ -15,6 +15,7 @@ import {
   germanHyphenatedCompounds,
   germanInitialAbbreviations,
   hasGermanSuspensionHyphen,
+  separateGermanPeriods,
   spacedGermanAbbreviation,
 } from "@/languages/text";
 import {
@@ -493,7 +494,9 @@ export function createScanner(
       let matched = 0;
       for (const segment of new Intl.Segmenter(block.language, {
         granularity: "word",
-      }).segment(text)) {
+      }).segment(
+        block.language === "de" ? separateGermanPeriods(text, " ") : text,
+      )) {
         if (!segment.isWordLike) continue;
         while (
           block.spans[matched] &&
@@ -1006,7 +1009,11 @@ export function createScanner(
     if (!span) {
       const segments = new Intl.Segmenter(block.language, {
         granularity: "word",
-      }).segment(block.text);
+      }).segment(
+        block.language === "de"
+          ? separateGermanPeriods(block.text, " ")
+          : block.text,
+      );
       const segment =
         offset === undefined ? undefined : segments.containing(offset);
       if (

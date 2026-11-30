@@ -58,6 +58,7 @@ function analysisChunks(text: string, language: string) {
 }
 
 async function cacheKey(text: string, language: string, model: string) {
+  const input = udpipeInput(text, language);
   const digest = await crypto.subtle.digest(
     "SHA-256",
     encoder.encode(
@@ -65,7 +66,11 @@ async function cacheKey(text: string, language: string, model: string) {
         "udpipe",
         model,
         text.includes("\u00ad") ? "ranges-without-soft-hyphens" : "ranges",
-        ...(udpipeInput(text, language) === text ? [] : ["normalized-quotes"]),
+        ...(input.insertions.length
+          ? ["separated-periods"]
+          : input.text === text
+            ? []
+            : ["normalized-quotes"]),
         language,
         text,
       ]),
@@ -124,7 +129,7 @@ async function processBatch(
       // Multipart string fields change LF to CRLF, which breaks token offsets.
       body.set(
         "data",
-        new Blob([input.replaceAll("\u00ad", "")], {
+        new Blob([input.text.replaceAll("\u00ad", "")], {
           type: "text/plain;charset=utf-8",
         }),
         "text.txt",

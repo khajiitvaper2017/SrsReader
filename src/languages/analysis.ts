@@ -218,6 +218,14 @@ export function normalizeTokens(
         const punctuation = /^[‘’‚‛]+|[‘’‚‛!?]+$/gu;
         form = form.replace(punctuation, "");
         lemma = lemma.replace(punctuation, "");
+        if (
+          form === lemma &&
+          token.feats.Abbr !== "Yes" &&
+          /^[\p{L}\p{M}]{2,}\.$/u.test(form)
+        ) {
+          form = form.slice(0, -1);
+          lemma = form;
+        }
         if (token.upos === "AUX" && lemma === "isein") lemma = "sein";
       }
       if (

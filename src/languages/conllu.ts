@@ -1,4 +1,5 @@
 import type { AnalysisSentence, AnalysisToken } from "@/languages/analysis";
+import { separateGermanPeriods } from "@/languages/text";
 
 function attributes(value: string) {
   return Object.fromEntries(
@@ -13,18 +14,31 @@ function attributes(value: string) {
 
 export function udpipeInput(text: string, language: string) {
   // HDT can attach German quotation marks and adjacent punctuation to a word.
-  // Keep the character offsets so token ranges still refer to the original text.
-  return language === "de" ? text.replace(/[„“”‟«»]/gu, '"') : text;
+  const insertions: number[] = [];
+  const input =
+    language === "de"
+      ? separateGermanPeriods(text.replace(/[„“”‟«»]/gu, '"'), ". ", (offset) =>
+          insertions.push(offset),
+        )
+      : text;
+  return { text: input, insertions };
 }
 
 export function parseConllu(
   result: string,
   text: string,
-  input = text,
+  input = { text, insertions: [] as number[] },
 ): AnalysisSentence[] {
   const offsets = [0];
+  const inputCharacters = [...input.text.replaceAll("\u00ad", "")];
+  let inserted = 0;
   for (const character of text) {
-    const offset = offsets[offsets.length - 1]! + character.length;
+    const start = offsets[offsets.length - 1]!;
+    if (start === input.insertions[inserted]) {
+      offsets.push(start);
+      inserted++;
+    }
+    const offset = start + character.length;
     if (character === "\u00ad") offsets[offsets.length - 1] = offset;
     else offsets.push(offset);
   }
@@ -71,13 +85,15 @@ export function parseConllu(
         };
         if (token.misc.TokenRange) {
           const range = /^(\d+):(\d+)$/u.exec(token.misc.TokenRange);
-          const start = range && offsets[+range[1]!];
-          const end = range && offsets[+range[2]!];
+          const from = Number(range?.[1]);
+          const to = Number(range?.[2]);
+          const start = offsets[from];
+          const end = offsets[to];
           if (
             typeof start !== "number" ||
             typeof end !== "number" ||
             end <= start ||
-            input.slice(start, end).replaceAll("\u00ad", "") !== form
+            inputCharacters.slice(from, to).join("") !== form
           )
             throw new Error("UDPipe token does not match original text");
           token.start = start;

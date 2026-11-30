@@ -4,7 +4,10 @@ import { phraseMatchesPartOfSpeech } from "../src/reader/phrase-matching";
 import { ankiFieldText } from "../src/anki/field-text";
 import { germanNounField, nounArticle } from "../src/cards/noun-article";
 import { filterReflexiveSenses } from "../src/cards/reflexive-senses";
-import { germanReflexiveBase } from "../src/languages/text";
+import {
+  germanReflexiveBase,
+  separateGermanPeriods,
+} from "../src/languages/text";
 import { exampleFormRank } from "../src/examples/matching";
 import {
   frequencyHeadwordRank,
@@ -33,7 +36,7 @@ import {
 test("German dialogue keeps the original offsets and identifies Mia as a name", () => {
   const sentence = "„Wie ist dein Name?“ „Ich heiße Mia.“";
   const input = udpipeInput(sentence, "de");
-  expect(input).toBe('"Wie ist dein Name?" "Ich heiße Mia."');
+  expect(input.text).toBe('"Wie ist dein Name?" "Ich heiße Mia."');
   const start = sentence.indexOf("Mia");
   const parsed = parseConllu(
     [
@@ -52,6 +55,48 @@ test("German dialogue keeps the original offsets and identifies Mia as a name", 
       properName: true,
       partsOfSpeech: ["PROPN"],
     }),
+  ]);
+});
+
+test("sentence-ending periods stay outside German word spans", () => {
+  const text =
+    "Ich heiße Mia.Der Mann kommt. Dr. Meier nennt z.B. 3.14 und www.Example.Com.";
+  const input = udpipeInput(text, "de");
+  expect(input.text).toBe(text.replace("Mia.Der", "Mia. Der"));
+  expect(separateGermanPeriods(text, " ")).toBe(
+    text.replace("Mia.Der", "Mia Der"),
+  );
+  const parsed = parseConllu(
+    [
+      "1\tMia\tMia\tPROPN\tNE\t_\t0\troot\t_\tTokenRange=10:13",
+      "2\t.\t.\tPUNCT\t$.\t_\t1\tpunct\t_\tTokenRange=13:14",
+      "3\tDer\tder\tDET\tART\t_\t4\tdet\t_\tTokenRange=15:18",
+    ].join("\n"),
+    text,
+    input,
+  );
+  expect(
+    parsed[0]!.tokens.map(({ form, start, end }) => [form, start, end]),
+  ).toEqual([
+    ["Mia", 10, 13],
+    [".", 13, 14],
+    ["Der", 14, 17],
+  ]);
+  const previous = parseConllu(
+    [
+      "1\tMia.“\tMia.“\tNOUN\tNN\t_\t0\troot\t_\tTokenRange=0:5",
+      "2\tDr.\tDoktor\tNOUN\tNN\t_\t1\tappos\t_\tTokenRange=6:9",
+    ].join("\n"),
+    "Mia.“ Dr.",
+  );
+  expect(
+    normalizeTokens(previous[0]!, "de").tokens.map(({ form, end }) => [
+      form,
+      end,
+    ]),
+  ).toEqual([
+    ["Mia", 3],
+    ["Dr.", 9],
   ]);
 });
 

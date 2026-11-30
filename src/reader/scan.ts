@@ -26,6 +26,7 @@ import {
   hasGermanSuspensionHyphen,
   joinedGermanCompound,
   normalize,
+  separateGermanPeriods,
   swissGermanSpelling,
 } from "@/languages/text";
 import type { Occurrence, SurfaceAnalysis } from "@/languages/analysis";
@@ -111,7 +112,11 @@ export async function scanTexts(
   const segmenter = new Intl.Segmenter(language, { granularity: "word" });
   const graphemes = new Intl.Segmenter(language, { granularity: "grapheme" });
   const segments = texts.map((text) =>
-    [...segmenter.segment(text)].filter((s) => s.isWordLike),
+    [
+      ...segmenter.segment(
+        language === "de" ? separateGermanPeriods(text, " ") : text,
+      ),
+    ].filter((s) => s.isWordLike),
   );
   const firsts = [
     ...new Set(

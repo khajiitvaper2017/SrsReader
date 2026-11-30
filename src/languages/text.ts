@@ -43,3 +43,21 @@ export const germanInitialAbbreviations = (text: string) =>
 
 export const spacedGermanAbbreviation = (term: string) =>
   [...term.matchAll(/\p{L}\./gu)].map(([initial]) => initial).join(" ");
+
+// Leave dotted initials, decimals and address prefixes intact.
+const germanGluedPeriod =
+  /(?<![\p{L}\p{M}\p{N}_.@/-])(?![Ww]{3}\.)([\p{L}\p{M}]{2,})\.(?=\p{Lu}\p{M}*\p{Ll})/gu;
+
+export function separateGermanPeriods(
+  text: string,
+  replacement: string,
+  onBoundary?: (offset: number) => void,
+) {
+  return text.replace(
+    germanGluedPeriod,
+    (_match, word: string, index: number) => {
+      onBoundary?.(index + word.length + 1);
+      return word + replacement;
+    },
+  );
+}
