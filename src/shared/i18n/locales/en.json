@@ -974,6 +974,7 @@
   "language_name_say": "Zaar",
   "udpipe_model": "UDPipe model",
   "udpipe_model_help": "Choose the corpus closest to your reading.",
+  "udpipe_parsed_occurrence": "UDPipe analyzed this occurrence in its sentence.",
   "udpipe_model_default": "{{name}} (default)",
   "udpipe_model_czech-fictree": "FicTree",
   "udpipe_corpus_czech-fictree": "Czech fiction: eight literary works.",

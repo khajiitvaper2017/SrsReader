@@ -8,7 +8,7 @@ import {
   type Occurrence,
   type TextAnalysis,
 } from "@/languages/analysis";
-import { parseConllu } from "@/languages/conllu";
+import { parseConllu, udpipeInput } from "@/languages/conllu";
 import { udpipeModel } from "@/languages/codes";
 import { udpipePermission } from "@/languages/udpipe-permission";
 import { db } from "@/platform/database/db";
@@ -65,6 +65,7 @@ async function cacheKey(text: string, language: string, model: string) {
         "udpipe",
         model,
         text.includes("\u00ad") ? "ranges-without-soft-hyphens" : "ranges",
+        ...(udpipeInput(text, language) === text ? [] : ["normalized-quotes"]),
         language,
         text,
       ]),
@@ -91,6 +92,7 @@ async function processBatch(
 ) {
   const batch = records[0]!.key.slice(0, 8);
   const text = records.map((record) => record.text).join("\n\n");
+  const input = udpipeInput(text, language);
   let sentences: AnalysisSentence[] | undefined;
   let attempted = false;
   let attempt = 0;
@@ -122,7 +124,7 @@ async function processBatch(
       // Multipart string fields change LF to CRLF, which breaks token offsets.
       body.set(
         "data",
-        new Blob([text.replaceAll("\u00ad", "")], {
+        new Blob([input.replaceAll("\u00ad", "")], {
           type: "text/plain;charset=utf-8",
         }),
         "text.txt",
@@ -143,7 +145,7 @@ async function processBatch(
       if (timing) timing.httpWorkMs += performance.now() - requestStarted;
       if (result.model !== model || typeof result.result !== "string")
         throw new Error("Invalid UDPipe response");
-      sentences = parseConllu(result.result, text);
+      sentences = parseConllu(result.result, text, input);
       if (!sentences.some((sentence) => sentence.tokens.length))
         throw new Error("Empty UDPipe response");
       break;

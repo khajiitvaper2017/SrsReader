@@ -16,14 +16,17 @@ import { snapshot } from "@/vocabulary/snapshot";
 import { studyGroups } from "@/srs/deck-words";
 import {
   frequencyHeadwordRank,
+  importedFrequencyCoverage,
   isFrequencyWord,
 } from "@/srs/frequency-headword";
 import {
   allReviewCards,
+  languageWords,
   replaceMeanings,
   wordWriteTables,
 } from "@/vocabulary/storage";
 import { deleteCards, ensureReaderCard } from "@/cards/storage";
+import { readingCardIdentity } from "@/cards/encounter-key";
 import Dexie from "dexie";
 import {
   deckBranch,
@@ -301,9 +304,16 @@ export async function createFrequencyDeck(
     ).some((deck) => deck.name === name)
   )
     throw new Error(t("study_deck_name_exists"));
+  const existing = await languageWords(dictionary.language);
+  const savedIds = new Set(existing.map((word) => word.id));
+  const coveredByImport = importedFrequencyCoverage(
+    existing.filter((word) =>
+      word.linkedCards.some((card) => card.importedGenders !== undefined),
+    ),
+  );
   const vocabulary: Vocabulary[] = [];
   for (const word of words) {
-    if (!(await db.vocabulary.get(word.id))) {
+    if (!savedIds.has(word.id) && !coveredByImport(word)) {
       const saved = freshWord(await snapshot(word));
       saved.mined = false;
       vocabulary.push(saved);
@@ -365,11 +375,19 @@ async function refreshFrequencyDeck(
       .filter((card) => card.document.card.deckId !== deckId)
       .flatMap((card) => (card.wordId ? [card.wordId] : [])),
   );
+  const importedCards = cards.filter(
+    (card) =>
+      readingCardIdentity(card.document.note, card.lemma).importedGenders !==
+      undefined,
+  );
+  const importedCardIds = new Set(importedCards.map((card) => card.id));
+  const coveredByImport = importedFrequencyCoverage(importedCards);
   const selected = words.filter(
     (word) =>
-      members.has(word.id) ||
-      (!assigned.has(word.id) &&
-        (!byId.has(word.id) || byId.get(word.id)!.mined === false)),
+      !coveredByImport(word) &&
+      (members.has(word.id) ||
+        (!assigned.has(word.id) &&
+          (!byId.has(word.id) || byId.get(word.id)!.mined === false))),
   );
   const selectedIds = new Set(selected.map((word) => word.id));
   const snapshots = await Promise.all(selected.map(snapshot));
@@ -405,8 +423,17 @@ async function refreshFrequencyDeck(
           .filter(
             (card) =>
               card.document.card.deckId === deckId &&
+              !importedCardIds.has(card.id) &&
               !card.known &&
               !card.card?.reps &&
+              (!coveredByImport(card) ||
+                (!card.mined &&
+                  !card.suspended &&
+                  card.document.note.version === 0 &&
+                  !Object.keys(card.definitionOverrides ?? {}).length &&
+                  !card.meanings.some(
+                    (meaning) => meaning.dictionaryId === "personal",
+                  ))) &&
               (!card.wordId || !selectedIds.has(card.wordId)),
           )
           .map((card) => card.id),

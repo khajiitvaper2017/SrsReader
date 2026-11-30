@@ -453,6 +453,11 @@ function LookupEntry({
               </Text>
             )}
             <FrequencyBadge word={word} />
+            {result?.grammar && (
+              <Badge variant="light" title={t("udpipe_parsed_occurrence")}>
+                UDPipe
+              </Badge>
+            )}
             {saved && (
               <Badge w="fit-content">
                 {t(

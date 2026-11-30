@@ -48,6 +48,7 @@ type Candidate = {
   term: string;
   analysis?: SurfaceAnalysis;
   phrasePartsOfSpeech?: string[];
+  nominalAttachment?: boolean;
   compoundPart?: CompoundPart;
   joined?: string;
 };
@@ -230,10 +231,19 @@ export async function scanTexts(
           }
         }
         const end = segment.index + length;
+        const phraseSurfaces = analyzed
+          ? analysis.filter(
+              (surface) => surface.start >= segment.index && surface.end <= end,
+            )
+          : undefined;
+        const last = phraseSurfaces?.at(-1);
+        const nominalAttachment =
+          language === "de" && last?.end === end && last.nominalAttachment;
         if (
           analyzed &&
           (end <= analyzed.end ||
-            analyzed.related?.some((range) => range.end === end))
+            (!nominalAttachment &&
+              analyzed.related?.some((range) => range.end === end)))
         ) {
           analyzed.terms.push(phrase);
           (analyzed.occurrence.phrases ??= []).push(phrase);
@@ -242,14 +252,10 @@ export async function scanTexts(
             start: segment.index,
             end,
             term: phrase,
-            phrasePartsOfSpeech: analyzed
-              ? analysis
-                  .filter(
-                    (surface) =>
-                      surface.start >= segment.index && surface.end <= end,
-                  )
-                  .flatMap((surface) => surface.partsOfSpeech)
-              : undefined,
+            phrasePartsOfSpeech: phraseSurfaces?.flatMap(
+              (surface) => surface.partsOfSpeech,
+            ),
+            nominalAttachment,
           });
       }
     }
@@ -532,6 +538,7 @@ export async function scanTexts(
               candidate.phrasePartsOfSpeech,
               dictionaryTagValues(word.meanings, "UPOS"),
               isInflectionReference([word.lemma, word.forms]),
+              candidate.nominalAttachment,
             )
           )
             continue;

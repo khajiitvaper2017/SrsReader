@@ -34,6 +34,7 @@ export type SurfaceAnalysis = {
   partsOfSpeech: string[];
   encounterKey: string;
   properName: boolean;
+  nominalAttachment?: true;
   occurrence: Occurrence;
   related?: { start: number; end: number }[];
 };
@@ -184,10 +185,29 @@ export function normalizeTokens(
   language: string | undefined,
 ): AnalysisSentence {
   const determiners = new Map<string, AnalysisToken>();
-  if (language === "de")
-    for (const token of sentence.tokens)
+  const locations = new Set<string>();
+  if (language === "de") {
+    const tokens = new Map(sentence.tokens.map((token) => [token.id, token]));
+    for (const token of sentence.tokens) {
       if (token.upos === "DET" && token.deprel === "det")
         determiners.set(token.head, token);
+      if (
+        token.upos !== "AUX" ||
+        token.lemma !== "sein" ||
+        token.deprel !== "aux"
+      )
+        continue;
+      const head = tokens.get(token.head);
+      if (
+        head?.upos === "VERB" &&
+        head.feats.VerbForm === "Inf" &&
+        /^(?:da|dort|draußen|drinnen|drüben|hier|hinten|oben|unten|vorn)$/iu.test(
+          head.lemma,
+        )
+      )
+        locations.add(head.id);
+    }
+  }
   return {
     ...sentence,
     tokens: sentence.tokens.map((token, index) => {
@@ -198,7 +218,16 @@ export function normalizeTokens(
         const punctuation = /^[‘’‚‛]+|[‘’‚‛!?]+$/gu;
         form = form.replace(punctuation, "");
         lemma = lemma.replace(punctuation, "");
+        if (token.upos === "AUX" && lemma === "isein") lemma = "sein";
       }
+      if (
+        token.deprel === "aux" &&
+        token.lemma === "sein" &&
+        locations.has(token.head)
+      )
+        return { ...token, deprel: "cop" };
+      if (locations.has(token.id))
+        return { ...token, upos: "ADV", xpos: "ADV", feats: {} };
       const previous = sentence.tokens[index - 1];
       if (
         token.start !== undefined &&
@@ -328,6 +357,12 @@ export function analysisTerms(
               !part.feats.NameType?.split(",").includes("Nat") &&
               (part.upos === "PROPN" || !!part.feats.NameType),
           ),
+          nominalAttachment:
+            components.some(
+              (part) =>
+                (part.upos === "DET" && part.deprel === "det") ||
+                (part.upos === "ADP" && part.deprel === "case"),
+            ) || undefined,
           occurrence: { key, start: token.start, end: token.end },
           related: ranges.length > 1 ? ranges : undefined,
         },

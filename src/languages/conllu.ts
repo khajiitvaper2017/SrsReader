@@ -11,7 +11,17 @@ function attributes(value: string) {
   );
 }
 
-export function parseConllu(result: string, text: string): AnalysisSentence[] {
+export function udpipeInput(text: string, language: string) {
+  // HDT can attach German quotation marks and adjacent punctuation to a word.
+  // Keep the character offsets so token ranges still refer to the original text.
+  return language === "de" ? text.replace(/[„“”‟«»]/gu, '"') : text;
+}
+
+export function parseConllu(
+  result: string,
+  text: string,
+  input = text,
+): AnalysisSentence[] {
   const offsets = [0];
   for (const character of text) {
     const offset = offsets[offsets.length - 1]! + character.length;
@@ -67,7 +77,7 @@ export function parseConllu(result: string, text: string): AnalysisSentence[] {
             typeof start !== "number" ||
             typeof end !== "number" ||
             end <= start ||
-            text.slice(start, end).replaceAll("\u00ad", "") !== form
+            input.slice(start, end).replaceAll("\u00ad", "") !== form
           )
             throw new Error("UDPipe token does not match original text");
           token.start = start;

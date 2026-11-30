@@ -6,7 +6,11 @@ import { germanNounField, nounArticle } from "../src/cards/noun-article";
 import { filterReflexiveSenses } from "../src/cards/reflexive-senses";
 import { germanReflexiveBase } from "../src/languages/text";
 import { exampleFormRank } from "../src/examples/matching";
-import { frequencyHeadwordRank } from "../src/srs/frequency-headword";
+import {
+  frequencyHeadwordRank,
+  importedFrequencyCoverage,
+} from "../src/srs/frequency-headword";
+import { parseConllu, udpipeInput } from "../src/languages/conllu";
 
 import { cardEncounterKey } from "../src/cards/encounter-key";
 import { stateOf, stateForEncounter } from "../src/vocabulary/state";
@@ -25,6 +29,95 @@ import {
   occurrenceGrammar,
   type AnalysisToken,
 } from "../src/languages/analysis";
+
+test("German dialogue keeps the original offsets and identifies Mia as a name", () => {
+  const sentence = "„Wie ist dein Name?“ „Ich heiße Mia.“";
+  const input = udpipeInput(sentence, "de");
+  expect(input).toBe('"Wie ist dein Name?" "Ich heiße Mia."');
+  const start = sentence.indexOf("Mia");
+  const parsed = parseConllu(
+    [
+      `1\tMia\tMia\tPROPN\tNE\t_\t0\troot\t_\tTokenRange=${start}:${start + 3}`,
+      `2\t"\t"\tPUNCT\t$(\t_\t1\tpunct\t_\tTokenRange=${sentence.length - 1}:${sentence.length}`,
+    ].join("\n"),
+    sentence,
+    input,
+  );
+  expect(parsed[0]!.tokens[1]!.form).toBe("“");
+  expect(analysisTerms(parsed, sentence, "key", "de")).toEqual([
+    expect.objectContaining({
+      start,
+      end: start + 3,
+      terms: ["Mia"],
+      properName: true,
+      partsOfSpeech: ["PROPN"],
+    }),
+  ]);
+});
+
+test("a locative drüben is not an infinitive headed by sein", () => {
+  const text = "Dein Hund ist da drüben!";
+  const parsed = parseConllu(
+    [
+      "1\tist\tsein\tAUX\tVAFIN\tVerbForm=Fin\t2\taux\t_\tTokenRange=10:13",
+      "2\tdrüben\tdrüben\tVERB\tVVINF\tVerbForm=Inf\t0\troot\t_\tTokenRange=17:23",
+    ].join("\n"),
+    text,
+  );
+  const normalized = normalizeTokens(parsed[0]!, "de");
+  expect(normalized.tokens.map(({ upos, deprel }) => [upos, deprel])).toEqual([
+    ["AUX", "cop"],
+    ["ADV", "root"],
+  ]);
+  expect(
+    occurrenceGrammar(normalized, normalized.tokens[1]!).group,
+  ).toBeUndefined();
+});
+
+test("German noun attachments are not separable particles in ist aus or lebte ein", () => {
+  for (const [text, token, pos, relation, start] of [
+    ["Der Hund auf dem Bild ist aus Gold.", "aus", "ADP", "case", 26],
+    [
+      "Vor einem großen Walde lebte ein Holzhacker mit seiner Frau.",
+      "ein",
+      "DET",
+      "det",
+      29,
+    ],
+  ] as const) {
+    const parsed = parseConllu(
+      `1\t${token}\t${token}\t${pos}\t_\t_\t2\t${relation}\t_\tTokenRange=${start}:${start + token.length}`,
+      text,
+    );
+    const [surface] = analysisTerms(parsed, text, "key", "de");
+    expect(surface?.nominalAttachment).toBe(true);
+    expect(
+      phraseMatchesPartOfSpeech(
+        ["VERB", pos],
+        ["VERB"],
+        true,
+        surface?.nominalAttachment,
+      ),
+    ).toBe(false);
+  }
+  expect(phraseMatchesPartOfSpeech(["VERB", "PART"], ["VERB"], true)).toBe(
+    true,
+  );
+});
+
+test("an Anki phonetic reading covers the same through headword only", () => {
+  const covered = importedFrequencyCoverage([
+    { language: "de", lemma: "durch", reading: "/dʊʁç/" },
+    { language: "de", lemma: "Lernen", reading: "/ˈlɛʁnən/" },
+    { language: "ja", lemma: "生", reading: "せい" },
+  ]);
+  expect(covered({ language: "de", lemma: "durch", reading: "" })).toBe(true);
+  expect(covered({ language: "de", lemma: "durch", reading: "/dʊrç/" })).toBe(
+    false,
+  );
+  expect(covered({ language: "de", lemma: "lernen", reading: "" })).toBe(false);
+  expect(covered({ language: "ja", lemma: "生", reading: "" })).toBe(false);
+});
 
 test("review examples require the whole word and prefer the card's exact form", () => {
   const rank = (
