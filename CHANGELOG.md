@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.7 (2026-11-30)
+
+### Changes
+
+- Show a UDPipe badge in the dictionary popup when it uses sentence analysis. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
+
+### Fixes
+
+- Keep sentence-ending periods out of German word lookups, including before a closing quotation mark or when the next sentence starts without a space. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
+- Correct German dialogue parsing and avoid treating phrases such as _ist aus Gold_ and _lebte ein Holzhacker_ as separable verbs. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
+- Skip equivalent Anki entries when creating frequency decks. Refresh removes untouched duplicates that differ only by a phonetic reading and preserves reviewed or customized cards. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
+
 ## 0.3.6 (2026-11-28)
 
 ### Fixes
