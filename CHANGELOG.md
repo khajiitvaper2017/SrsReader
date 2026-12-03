@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.8 (2026-12-03)
+
+### Fixes
+
+- Merge matching Anki and frequency entries when an existing collection upgrades. Keep both review histories and the schedule from the most recent answer. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
+- Skip proper-name senses in frequency study and give German noun senses with different genders separate cards and articles. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
+- Show “(UDPipe)” only in the grammar panel that opens from the word heading. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
+
 ## 0.3.7 (2026-11-30)
 
 ### Changes
