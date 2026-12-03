@@ -55,11 +55,14 @@ export async function notify(
           encounterStates,
           nonEncounterCards: word?.linkedCards
             .filter((card) => card.encounterKey === undefined)
-            .map(({ importedGenders, suspended, schedule }) => ({
-              importedGenders,
-              suspended,
-              schedule,
-            })),
+            .map(
+              ({ importedGenders, frequencyGender, suspended, schedule }) => ({
+                importedGenders,
+                frequencyGender,
+                suspended,
+                schedule,
+              }),
+            ),
           hiddenDictionaries: word?.hiddenDictionaries,
           expandedDictionaries: word?.expandedDictionaries,
         }

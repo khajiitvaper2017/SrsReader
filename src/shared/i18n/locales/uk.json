@@ -1017,7 +1017,6 @@
   "language_name_say": "заар",
   "udpipe_model": "Модель UDPipe",
   "udpipe_model_help": "Виберіть корпус, найближчий до ваших текстів.",
-  "udpipe_parsed_occurrence": "UDPipe проаналізував це слово в контексті речення.",
   "udpipe_model_default": "{{name}} (типова)",
   "udpipe_model_czech-fictree": "FicTree",
   "udpipe_corpus_czech-fictree": "Чеська художня література: вісім літературних творів.",

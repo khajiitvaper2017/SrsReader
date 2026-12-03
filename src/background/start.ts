@@ -9,10 +9,17 @@ import { notify } from "@/background/events";
 import { srsWrite } from "@/platform/locks";
 import { connectImportHost, handleImports } from "@/imports/commands";
 import { startSync } from "@/sync/service";
+import { runFrequencyUpgrade } from "@/srs/frequency-upgrade";
 
 export function startBackground() {
   void refreshUISettings().catch(console.warn);
-  startSync();
+  const ready = runFrequencyUpgrade().catch(console.error);
+  void ready
+    .then(() => {
+      startSync();
+      return handleImports("runImport");
+    })
+    .catch(console.error);
   browser.runtime.onConnect.addListener(connectImportHost);
   if (import.meta.env.BROWSER === "firefox") {
     browser.permissions.onRemoved.addListener(() => {
@@ -68,14 +75,16 @@ export function startBackground() {
           .catch(() => logScanWarning(message, details));
       };
     }
-    return handle(parsed.data, warn).then(
-      (value) => ({ value }),
-      (error) => ({
-        error: error instanceof Error ? error.message : String(error),
-        code:
-          error instanceof Error && "code" in error ? error.code : undefined,
-      }),
-    );
+    return ready
+      .then(() => handle(parsed.data, warn))
+      .then(
+        (value) => ({ value }),
+        (error) => ({
+          error: error instanceof Error ? error.message : String(error),
+          code:
+            error instanceof Error && "code" in error ? error.code : undefined,
+        }),
+      );
   });
 
   browser.runtime.onInstalled.addListener(({ reason }) => {
@@ -87,5 +96,4 @@ export function startBackground() {
         height: 760,
       });
   });
-  void handleImports("runImport").catch(console.error);
 }

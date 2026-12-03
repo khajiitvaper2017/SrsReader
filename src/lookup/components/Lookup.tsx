@@ -278,6 +278,9 @@ function LookupEntry({
                     viewportProps={{ tabIndex: 0 }}
                   >
                     <Stack style={{ overflowWrap: "anywhere" }}>
+                      {(result?.grammar || compoundAnalysis) && (
+                        <Text variant="supporting">(UDPipe)</Text>
+                      )}
                       {surface !== heading &&
                         (!result?.grammar || result.grammar.group) && (
                           <Text lang={word.language} fw={500}>
@@ -453,11 +456,6 @@ function LookupEntry({
               </Text>
             )}
             <FrequencyBadge word={word} />
-            {result?.grammar && (
-              <Badge variant="light" title={t("udpipe_parsed_occurrence")}>
-                UDPipe
-              </Badge>
-            )}
             {saved && (
               <Badge w="fit-content">
                 {t(

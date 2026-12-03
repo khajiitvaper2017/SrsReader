@@ -1,6 +1,6 @@
 import { normalize } from "@/languages/text";
 import type { OccurrenceGrammar } from "@/languages/analysis";
-import type { Note } from "@/cards/model";
+import type { Note, NounGender } from "@/cards/model";
 import { germanNounField } from "@/cards/noun-article";
 
 export type EncounterIdentity = {
@@ -28,6 +28,7 @@ export function cardEncounterKey(encounter: EncounterIdentity): string {
 export type ReadingCardIdentity = {
   encounterKey?: string;
   importedGenders?: readonly string[];
+  frequencyGender?: NounGender;
 };
 
 export function readingCardIdentity(
@@ -35,6 +36,7 @@ export function readingCardIdentity(
   lemma = "",
 ): ReadingCardIdentity {
   if (note.encounter) return { encounterKey: cardEncounterKey(note.encounter) };
+  if (note.frequency?.gender) return { frequencyGender: note.frequency.gender };
   if (note.importedGenders) return { importedGenders: note.importedGenders };
   if (!note.sourceId && !Array.isArray(note.source?.importedNotes)) return {};
   const gender =
@@ -62,16 +64,28 @@ export function cardsForEncounter<T extends ReadingCardIdentity>(
 ): readonly T[] {
   const exact = cards.filter((card) => card.encounterKey === key);
   if (exact.length) return exact;
-  const imported = cards.filter((card) => card.importedGenders !== undefined);
-  if (!imported.length) return imported;
+  if (
+    !cards.some(
+      (card) => card.importedGenders !== undefined || card.frequencyGender,
+    )
+  )
+    return [];
   const [, pos, feats] = JSON.parse(key) as [
     string,
     string,
     [string, string][],
   ];
   const gender = feats.find(([feature]) => feature === "Gender")?.[1];
-  return imported.filter((card) =>
-    importedGendersMatch(card.importedGenders!, pos, gender),
+  const imported = cards.filter(
+    (card) =>
+      card.importedGenders !== undefined &&
+      importedGendersMatch(card.importedGenders, pos, gender),
+  );
+  if (imported.length) return imported;
+  return cards.filter(
+    (card) =>
+      card.frequencyGender &&
+      importedGendersMatch([card.frequencyGender], pos, gender),
   );
 }
 

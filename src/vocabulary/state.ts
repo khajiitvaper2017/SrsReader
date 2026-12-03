@@ -48,7 +48,9 @@ export function stateOf(
     ? matches
     : linked.filter(
         (card) =>
-          card.encounterKey === undefined && card.importedGenders === undefined,
+          card.encounterKey === undefined &&
+          card.importedGenders === undefined &&
+          !card.frequencyGender,
       );
   if (!cards.length) return encounterKey === undefined ? "new" : "unknown";
   const active = cards.filter((card) => !card.suspended);

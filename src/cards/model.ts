@@ -39,6 +39,8 @@ const cardEncounterSchema = z.object({
   feats: z.record(z.string(), z.string()),
 });
 export const reviewAnswerMaxLength = 500;
+const nounGenderSchema = z.enum(["Fem", "Masc", "Neut"]);
+export type NounGender = z.infer<typeof nounGenderSchema>;
 export type CardEncounter = z.infer<typeof cardEncounterSchema>;
 export const noteSchema = z.object({
   id: z.string(),
@@ -52,6 +54,12 @@ export const noteSchema = z.object({
   encounter: cardEncounterSchema.optional(),
   importedGenders: z.array(z.string()).optional(),
   importedPartsOfSpeech: z.array(z.string()).optional(),
+  frequency: z
+    .object({
+      gender: nounGenderSchema.optional(),
+      split: z.boolean().optional(),
+    })
+    .optional(),
   mediaNamespace: z.string(),
   version: z.number().int().nonnegative(),
   created: z.number().finite(),

@@ -228,6 +228,16 @@ export function meaningTags(
     : meaning.tags.split(/\s+/u).filter(Boolean);
 }
 
+export function isProperNameMeaning(
+  meaning: Pick<Meaning, "dictionaryId" | "tags">,
+) {
+  return meaningTags(meaning).some((tag) =>
+    /^(?:name|proper-noun|prop-n|propn|upos=propn|surname|surn|vorn|vorname|familienname|nachname|eigenname)$/iu.test(
+      tag,
+    ),
+  );
+}
+
 export type LookupWord = {
   importedGenders?: string[];
   id: string;

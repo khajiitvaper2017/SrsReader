@@ -20,6 +20,7 @@ import { stateOf, stateForEncounter } from "../src/vocabulary/state";
 import {
   ipaDataSchema,
   ipaDefinitions,
+  isProperNameMeaning,
   type Meaning,
 } from "../src/dictionaries/model";
 import {
@@ -32,6 +33,14 @@ import {
   occurrenceGrammar,
   type AnalysisToken,
 } from "../src/languages/analysis";
+
+test("Zeit surname tags are separate from the common feminine noun", () => {
+  const meaning = (tags: string) => ({ dictionaryId: "Wiktionary", tags });
+  expect(isProperNameMeaning(meaning("n fem"))).toBe(false);
+  expect(isProperNameMeaning(meaning("s fem"))).toBe(false);
+  expect(isProperNameMeaning(meaning("name fem masc prop-n surn"))).toBe(true);
+  expect(isProperNameMeaning(meaning("vorn fem mask s"))).toBe(true);
+});
 
 test("German dialogue keeps the original offsets and identifies Mia as a name", () => {
   const sentence = "„Wie ist dein Name?“ „Ich heiße Mia.“";

@@ -105,13 +105,15 @@ export function useReviewSession({
   const encounter = queue?.document?.noteType.id.startsWith("reader:")
     ? queue.document.note.encounter
     : undefined;
+  const splitFrequency = queue?.document?.note.frequency?.split;
   const contexts = encounter
     ? [encounter.context]
-    : sentences.id === word?.id
+    : !splitFrequency && sentences.id === word?.id
       ? sentences.contexts
       : [];
   const sentenceLoading =
     !encounter &&
+    !splitFrequency &&
     !!word?.wordId &&
     (sentences.id !== word.id || sentences.loading);
   const context = encounter?.context ?? contexts[example];
@@ -122,7 +124,7 @@ export function useReviewSession({
   );
   useChanges(sentencesChanged, ["vocabulary"]);
   useEffect(() => {
-    if (encounter) return;
+    if (encounter || splitFrequency) return;
     let alive = true;
     setSentences((current) =>
       current.id === word?.id
@@ -146,7 +148,15 @@ export function useReviewSession({
     return () => {
       alive = false;
     };
-  }, [word?.id, word?.version, encounter, settings, sentenceRevision, preload]);
+  }, [
+    word?.id,
+    word?.version,
+    encounter,
+    splitFrequency,
+    settings,
+    sentenceRevision,
+    preload,
+  ]);
   const duration = useReviewClock(`${word?.id}:${word?.card?.reps}`);
   const fetchQueue = useCallback(
     async (currentCardId?: string) => {

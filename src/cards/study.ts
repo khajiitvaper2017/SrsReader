@@ -15,7 +15,8 @@ import { dictionaryDisplay } from "@/dictionaries/display";
 import { getSettings } from "@/settings/store";
 import { dictionaryIpa } from "@/dictionaries/ipa";
 import { dictionaryPronunciations } from "@/dictionaries/pronunciation";
-import type { Meaning } from "@/dictionaries/model";
+import { isProperNameMeaning, type Meaning } from "@/dictionaries/model";
+import { frequencyMeaning } from "@/srs/frequency-senses";
 import {
   dictionaryPartsOfSpeech,
   dictionaryTagValues,
@@ -193,8 +194,7 @@ export async function prepareStudyDocument(
         }
       : document;
   const { importedGenders } = readingCardIdentity(document.note, word.lemma);
-  const matchesGender = (meaning: Pick<Meaning, "dictionaryId" | "tags">) =>
-    !importedGenders?.length || matchesImportedGender(meaning, importedGenders);
+  const frequency = document.note.frequency;
   const settings = { ...(await getSettings()), studyLanguage: word.language };
   const live =
     (await lookupCardWord(word.lemma, word.reading, settings, { imported }))
@@ -217,8 +217,24 @@ export async function prepareStudyDocument(
       word,
     ),
     imported,
-  ).filter(
-    (meaning) => matchesGender(meaning) && visible(meaning.dictionaryId),
+  );
+  const hasCommonNoun =
+    reader &&
+    word.language === "de" &&
+    !encounter?.pos.includes("PROPN") &&
+    !importedPartValues(imported).includes("PROPN") &&
+    meanings.some(
+      (meaning) =>
+        !isProperNameMeaning(meaning) &&
+        dictionaryTagValues([meaning], "UPOS").includes("NOUN"),
+    );
+  const matchesStudy = (meaning: Pick<Meaning, "dictionaryId" | "tags">) =>
+    (!frequency || frequencyMeaning(meaning, frequency.gender)) &&
+    (!hasCommonNoun || !isProperNameMeaning(meaning)) &&
+    (!importedGenders?.length ||
+      matchesImportedGender(meaning, importedGenders));
+  meanings = meanings.filter(
+    (meaning) => matchesStudy(meaning) && visible(meaning.dictionaryId),
   );
   // Redirect forms have no sense ID, so they cannot distinguish lexical genders.
   const ambiguousGender =
@@ -252,6 +268,8 @@ export async function prepareStudyDocument(
     study.article = undefined;
   else if (importedGenders?.length)
     study.article = nounArticle(word.language, undefined, importedGenders);
+  else if (frequency?.gender)
+    study.article = nounArticle(word.language, frequency.gender, []);
   else if (/\s/u.test(word.lemma)) study.article = undefined;
   const field = document.noteType.bindings.definitions;
   let stored =
@@ -267,7 +285,7 @@ export async function prepareStudyDocument(
       if (
         liveDictionaries.has(dictionaryId) ||
         !visible(dictionaryId) ||
-        !matchesGender({ dictionaryId, tags })
+        !matchesStudy({ dictionaryId, tags })
       )
         section.remove();
     }

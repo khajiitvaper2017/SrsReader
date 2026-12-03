@@ -27,6 +27,15 @@ import {
 } from "@/vocabulary/storage";
 import { deleteCards, ensureReaderCard } from "@/cards/storage";
 import { readingCardIdentity } from "@/cards/encounter-key";
+import {
+  frequencyRepairTables,
+  repairFrequencyCards,
+} from "@/srs/frequency-upgrade";
+import {
+  isGeneratedFrequencyCard,
+  updateFrequencyVariants,
+} from "@/srs/frequency-cards";
+import { frequencyGenders, frequencyMeaning } from "@/srs/frequency-senses";
 import Dexie from "dexie";
 import {
   deckBranch,
@@ -269,8 +278,11 @@ async function frequencyDeckWords(
         continue;
       let result: LookupWord | undefined;
       for (const word of candidates) {
+        const meanings = word.meanings.filter((meaning) =>
+          frequencyMeaning(meaning),
+        );
         if (
-          !word.meanings.length ||
+          !meanings.some((meaning) => meaning.tags !== "ipa") ||
           (entry.reading !== null && word.reading !== entry.reading)
         )
           continue;
@@ -280,9 +292,10 @@ async function frequencyDeckWords(
           dictionary.language,
         );
         if (rank === undefined) continue;
-        result ??= word;
+        const lexical = { ...word, meanings };
+        result ??= lexical;
         if (rank === 0) {
-          result = word;
+          result = lexical;
           break;
         }
       }
@@ -313,7 +326,11 @@ export async function createFrequencyDeck(
   );
   const vocabulary: Vocabulary[] = [];
   for (const word of words) {
-    if (!savedIds.has(word.id) && !coveredByImport(word)) {
+    if (
+      !savedIds.has(word.id) &&
+      (!coveredByImport(word) ||
+        frequencyGenders(word.language, word.meanings).length > 1)
+    ) {
       const saved = freshWord(await snapshot(word));
       saved.mined = false;
       vocabulary.push(saved);
@@ -329,13 +346,27 @@ export async function createFrequencyDeck(
     limit,
     created: Date.now(),
   };
-  await db.transaction("rw", [...wordWriteTables(), db.decks], async () => {
+  const reconcile = vocabulary.some(coveredByImport);
+  const tables = [
+    ...new Set([
+      ...wordWriteTables(),
+      db.decks,
+      ...(reconcile ? frequencyRepairTables() : []),
+    ]),
+  ];
+  await db.transaction("rw", tables, async () => {
     for (const word of vocabulary) {
       await db.vocabulary.put(word);
       const card = await ensureReaderCard(word);
       await db.cards.update(card.id, { deckId: deck.id });
+      await updateFrequencyVariants(
+        word,
+        { ...card, deckId: deck.id },
+        (await db.notes.get(card.noteId))!,
+      );
     }
     await db.decks.add(deck);
+    if (reconcile) await repairFrequencyCards(false, deck.id);
   });
   return deck;
 }
@@ -360,6 +391,7 @@ async function refreshFrequencyDeck(
     language,
   );
   if (!words.length) throw new Error(t("frequency_deck_no_matching_words"));
+  await repairFrequencyCards(false, deckId);
   const [saved, cards] = await Promise.all([
     db.vocabulary.where("language").equals(language).toArray(),
     allReviewCards(language),
@@ -384,7 +416,8 @@ async function refreshFrequencyDeck(
   const coveredByImport = importedFrequencyCoverage(importedCards);
   const selected = words.filter(
     (word) =>
-      !coveredByImport(word) &&
+      (!coveredByImport(word) ||
+        frequencyGenders(word.language, word.meanings).length > 1) &&
       (members.has(word.id) ||
         (!assigned.has(word.id) &&
           (!byId.has(word.id) || byId.get(word.id)!.mined === false))),
@@ -412,11 +445,28 @@ async function refreshFrequencyDeck(
             ),
           );
         else await db.vocabulary.put({ ...freshWord(word), mined: false });
-        if (members.has(word.id)) continue;
-        const card = await ensureReaderCard(
-          (await db.vocabulary.get(word.id))!,
+        const savedWord = (await db.vocabulary.get(word.id))!;
+        const existing = cards.find(
+          (card) =>
+            card.wordId === word.id && card.document.card.deckId === deckId,
         );
-        await db.cards.update(card.id, { deckId });
+        if (existing) {
+          const { card, note } = existing.document;
+          if (isGeneratedFrequencyCard(card, note, savedWord))
+            await updateFrequencyVariants(
+              savedWord,
+              card,
+              (await db.notes.get(note.id))!,
+            );
+        } else {
+          const card = await ensureReaderCard(savedWord);
+          await db.cards.update(card.id, { deckId });
+          await updateFrequencyVariants(
+            savedWord,
+            { ...card, deckId },
+            (await db.notes.get(card.noteId))!,
+          );
+        }
       }
       await deleteCards(
         cards
@@ -426,14 +476,7 @@ async function refreshFrequencyDeck(
               !importedCardIds.has(card.id) &&
               !card.known &&
               !card.card?.reps &&
-              (!coveredByImport(card) ||
-                (!card.mined &&
-                  !card.suspended &&
-                  card.document.note.version === 0 &&
-                  !Object.keys(card.definitionOverrides ?? {}).length &&
-                  !card.meanings.some(
-                    (meaning) => meaning.dictionaryId === "personal",
-                  ))) &&
+              !coveredByImport(card) &&
               (!card.wordId || !selectedIds.has(card.wordId)),
           )
           .map((card) => card.id),
