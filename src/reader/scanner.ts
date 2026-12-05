@@ -3,6 +3,7 @@ import { dictionariesClient } from "@/dictionaries/client";
 import type { Occurrence } from "@/languages/analysis";
 import type { LookupPage } from "@/lookup/model";
 import { numeralAt, parseNumeral } from "@/languages/numerals";
+import { sentenceSegments } from "@/languages/sentences";
 import {
   detectLanguages,
   languageSample,
@@ -552,9 +553,7 @@ export function createScanner(
         continue;
       }
       const sentences = [
-        ...new Intl.Segmenter(block.language, {
-          granularity: "sentence",
-        }).segment(block.text),
+        ...sentenceSegments(block.text, block.language),
       ].filter((sentence) => sentence.segment === text);
       if (!sentences.length) continue;
       const spans = block.spans
@@ -827,10 +826,9 @@ export function createScanner(
     const source = block.parts[0]?.node.parentElement?.closest<HTMLElement>(
       "[data-reading-source-url]",
     );
-    const segments = new Intl.Segmenter(block.language, {
-      granularity: "sentence",
-    }).segment(block.text);
-    const containing = segments.containing(span.start);
+    const containing = sentenceSegments(block.text, block.language).containing(
+      span.start,
+    );
     const segment =
       containing && span.end <= containing.index + containing.segment.length
         ? containing

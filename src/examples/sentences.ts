@@ -9,8 +9,9 @@ import type { ScanSpan } from "@/reader/scan";
 import type { ReadingContext, Vocabulary } from "@/vocabulary/model";
 import { wordExamples } from "@/examples/query";
 import type { SentenceExample } from "@/examples/model";
-import { exampleFormRank } from "@/examples/matching";
+import { exampleFormRank, isCompleteExample } from "@/examples/matching";
 import { analyzeWords } from "@/languages/morphology";
+import { sentenceSegments } from "@/languages/sentences";
 import { folded } from "@/languages/text";
 
 async function storeSentences(records: CachedSentence[]) {
@@ -42,11 +43,11 @@ export async function cacheScannedTexts(
   language: string,
 ) {
   const records: CachedSentence[] = [];
-  const sentences = new Intl.Segmenter(language, { granularity: "sentence" });
   const words = new Intl.Segmenter(language, { granularity: "word" });
   for (const [index, text] of texts.entries()) {
-    for (const part of sentences.segment(text)) {
+    for (const part of sentenceSegments(text, language)) {
       const sentence = part.segment.trim();
+      if (!isCompleteExample(sentence)) continue;
       const wordParts = [...words.segment(sentence)].filter(
         (word) => word.isWordLike,
       );
@@ -94,14 +95,15 @@ export async function cacheScannedTexts(
 export async function sentenceExamples(
   word: Vocabulary,
 ): Promise<SentenceExample[]> {
-  const [records, vocabulary, corpus] = await Promise.all([
+  const [cached, vocabulary, corpus] = await Promise.all([
     db.sentences.where("wordIds").equals(word.id).toArray(),
     db.vocabulary.where("language").equals(word.language).toArray(),
     wordExamples(word.lemma, word.language, word.lemma, 5),
   ]);
-  const tatoeba = corpus.examples.map(({ context }) =>
-    sentenceFromContext(word.language, context, word.id),
-  );
+  const records = cached.filter(({ sentence }) => isCompleteExample(sentence));
+  const tatoeba = corpus.examples
+    .filter(({ context }) => isCompleteExample(context.sentence))
+    .map(({ context }) => sentenceFromContext(word.language, context, word.id));
   const forms = new Set<string>();
   for (const record of records)
     for (const { start, end, ids } of record.tokens)

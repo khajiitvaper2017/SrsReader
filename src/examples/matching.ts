@@ -1,5 +1,12 @@
 import { folded, normalize } from "@/languages/text";
 
+export function isCompleteExample(sentence: string) {
+  return (
+    !/^[\s\p{P}\p{S}]*\p{Ll}/u.test(sentence) &&
+    /(?:\p{Sentence_Terminal}|…)[\s\p{Pe}\p{Quotation_Mark}]*$/u.test(sentence)
+  );
+}
+
 export function exampleFormRank(
   sentence: string,
   start: number,

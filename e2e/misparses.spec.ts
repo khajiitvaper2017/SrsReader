@@ -8,7 +8,8 @@ import {
   germanReflexiveBase,
   separateGermanPeriods,
 } from "../src/languages/text";
-import { exampleFormRank } from "../src/examples/matching";
+import { exampleFormRank, isCompleteExample } from "../src/examples/matching";
+import { sentenceSegments } from "../src/languages/sentences";
 import {
   frequencyHeadwordRank,
   importedFrequencyCoverage,
@@ -65,6 +66,57 @@ test("German dialogue keeps the original offsets and identifies Mia as a name", 
       partsOfSpeech: ["PROPN"],
     }),
   ]);
+});
+
+test("wrapped Grimm sentences keep both sides of the highlight", () => {
+  const dialogue =
+    "»Ich sehe,\ndas geht nicht,« sprach der Mann, »spinn lieber, vielleicht kannst du\ndas besser.«";
+  const story =
+    "Und dann kam die alte Großmutter auch\r\nnoch lebendig heraus und konnte kaum atmen.";
+  const text = `${dialogue} Sie setzte sich hin.\u2029${story}`;
+  const segments = sentenceSegments(text, "de");
+  expect([...segments].map(({ segment }) => segment.trim())).toEqual([
+    dialogue,
+    "Sie setzte sich hin.",
+    story,
+  ]);
+  for (const [word, expected] of [
+    ["vielleicht", dialogue],
+    ["kaum", story],
+  ]) {
+    const start = text.indexOf(word!);
+    const sentence = segments.containing(start)!;
+    const offset = start - sentence.index;
+    expect(sentence.segment.trim()).toBe(expected);
+    expect(sentence.segment.slice(offset, offset + word!.length)).toBe(word);
+  }
+  const paragraphs =
+    "Ein Titel\r\n  \r\nEin Absatz ohne Punkt\u2029Ein neuer Absatz.";
+  expect(
+    [...sentenceSegments(paragraphs, "de")]
+      .map(({ segment }) => segment.trim())
+      .filter(Boolean),
+  ).toEqual(["Ein Titel", "Ein Absatz ohne Punkt", "Ein neuer Absatz."]);
+});
+
+test("automatic review examples require a complete-looking start and end", () => {
+  for (const fragment of [
+    "das geht nicht,« sprach der Mann, »spinn lieber, vielleicht kannst du",
+    "noch lebendig heraus und konnte kaum atmen.",
+    "»noch lebendig heraus und konnte kaum atmen.«",
+    "Er konnte kaum atmen,«",
+    "Er konnte kaum atmen;",
+    "Er konnte kaum atmen",
+  ])
+    expect(isCompleteExample(fragment)).toBe(false);
+
+  for (const sentence of [
+    "»Du kannst das besser.«",
+    "Warum konnte er kaum atmen?",
+    "「そうだったの？」",
+    "2026 war ein gutes Jahr.",
+  ])
+    expect(isCompleteExample(sentence)).toBe(true);
 });
 
 test("sentence-ending periods stay outside German word spans", () => {
