@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.9 (2026-12-05)
+
+### Fixes
+
+- Spread new cards through the first 90% of due reviews and reserve at least one review for the end. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438211147)
+- Mix learning cards from earlier study days, including cards returning after burial, into the scheduled review queue. Same-day learning steps still take priority when due. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438211147)
+- Keep wrapped lines together when capturing sentences and skip incomplete snippets in automatic review examples. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438174676)
+
 ## 0.3.8 (2026-12-03)
 
 ### Fixes
