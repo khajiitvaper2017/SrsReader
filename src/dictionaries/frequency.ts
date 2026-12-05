@@ -105,6 +105,19 @@ export async function wordFrequencies(
   return matchingFrequencies(word, await frequencyData([word], settings));
 }
 
+export async function wordFrequencyRanks(
+  words: Pick<LookupWord, "id" | "lemma" | "reading" | "language">[],
+  settings: Settings,
+) {
+  const data = await frequencyData(words, settings);
+  return new Map(
+    words.map((word) => [
+      word.id,
+      harmonicRank(matchingFrequencies(word, data).map((row) => row.rank)),
+    ]),
+  );
+}
+
 export async function orderNewWords<
   T extends Pick<
     Vocabulary,

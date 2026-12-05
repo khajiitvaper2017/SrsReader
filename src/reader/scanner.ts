@@ -10,7 +10,7 @@ import {
   languageTag,
   knownLanguage,
 } from "@/languages/detection";
-import type { ScanResult } from "@/reader/contracts";
+import type { ReadingCoverage, ScanResult } from "@/reader/contracts";
 import {
   folded,
   germanHyphenatedCompounds,
@@ -26,6 +26,7 @@ import {
   selectForLookup,
 } from "@/reader/blocks";
 import { readerClient } from "@/reader/client";
+import { trackReadingCoverage } from "@/reader/coverage";
 import type { ReaderHighlights } from "@/reader/highlights";
 import { createScanScheduler } from "@/reader/scan-scheduler";
 import type {
@@ -76,8 +77,11 @@ export function createScanner(
   getSettings: () => Settings,
   isActive: () => boolean,
   highlights: ReaderHighlights,
+  reportCoverage?: (coverage: ReadingCoverage) => void,
 ) {
   const blocks = new Map<Element, Block>();
+  const coverage =
+    reportCoverage && trackReadingCoverage(blocks, reportCoverage);
   const queued = new Set<Element>();
   const website = !options.onLookup && options.scope !== "extensionPages";
   const visible = new Set<Element>();
@@ -195,15 +199,19 @@ export function createScanner(
     for (const range of old.ranges)
       for (const highlight of highlights.values()) highlight.delete(range);
     blocks.delete(element);
+    coverage?.update(element);
   }
   function updateSpanState(span: ScanSpan) {
     for (const candidate of span.candidates) {
       const snapshot = wordStates.get(candidate.id);
       if (snapshot)
-        candidate.state = stateForEncounter(
-          snapshot,
-          span.encounterKey,
-          getSettings().matureIntervalDays,
+        Object.assign(
+          candidate,
+          stateForEncounter(
+            snapshot,
+            span.encounterKey,
+            getSettings().matureIntervalDays,
+          ),
         );
     }
     const candidate = span.candidates[0];
@@ -232,7 +240,7 @@ export function createScanner(
       `(?<![\\p{L}\\p{M}\\p{N}_])${escaped}(?![\\p{L}\\p{M}\\p{N}_])`,
       "giu",
     );
-    for (const block of blocks.values())
+    for (const [element, block] of blocks)
       if (block.language === language)
         for (const match of block.text.matchAll(pattern)) {
           const start = match.index;
@@ -287,6 +295,7 @@ export function createScanner(
           else block.spans.splice(index, previous ? 1 : 0, span);
           block.ranges.push(range);
           highlights.get(span.state)!.add(range);
+          coverage?.update(element);
         }
   }
   function applyParsedOccurrence(
@@ -306,12 +315,13 @@ export function createScanner(
     };
     for (const result of parsed.values())
       for (const span of result.spans) if (matches(span)) update(span);
-    for (const block of blocks.values())
+    for (const [element, block] of blocks)
       for (const span of block.spans) {
         if (!matches(span)) continue;
         highlights.get(span.state).delete(span.range);
         update(span);
         highlights.get(span.state).add(span.range);
+        coverage?.update(element);
       }
   }
   function queueBlock(element: Element, rebuildRanges = false) {
@@ -525,6 +535,7 @@ export function createScanner(
     for (const range of previous?.ranges || [])
       if (!retained.has(range))
         for (const highlight of highlights.values()) highlight.delete(range);
+    coverage?.update(element);
   }
   function applyScanResult(
     id: string,
@@ -1352,6 +1363,7 @@ export function createScanner(
     queued.clear();
     wordStates.clear();
     for (const element of blocks.keys()) deleteBlock(element);
+    coverage?.clear();
   }
   function reset() {
     clear();
@@ -1496,11 +1508,12 @@ export function createScanner(
     if (!queued.size) starting = false;
   }
   function refreshTags() {
-    for (const block of blocks.values())
+    for (const [element, block] of blocks)
       for (const span of block.spans) {
         highlights.get(span.state).delete(span.range);
         updateSpanState(span);
         highlights.get(span.state).add(span.range);
+        coverage?.update(element);
       }
   }
   function updateWord(id: string, snapshot: WordStateUpdate) {
@@ -1508,11 +1521,12 @@ export function createScanner(
     for (const result of parsed.values())
       for (const span of result.spans)
         if (span.ids.includes(id)) updateSpanState(span);
-    for (const block of blocks.values())
+    for (const [element, block] of blocks)
       for (const span of block.spans) {
         if (!span.ids.includes(id)) continue;
         const previous = span.state;
         updateSpanState(span);
+        coverage?.update(element);
         if (span.state === previous) continue;
         highlights.get(previous).delete(span.range);
         highlights.get(span.state).add(span.range);
@@ -1525,6 +1539,7 @@ export function createScanner(
     prepareLookup,
     reset,
     refreshTags,
+    restoreCoverage: () => coverage?.restore(),
     updateWord,
     applyParsedTerm,
     applyParsedOccurrence,

@@ -16,7 +16,10 @@ import { clearExtensionData } from "@/backups/reset";
 import { handleSync } from "@/sync/commands";
 import { resetDrivePreview, resetExtension } from "@/sync/service";
 
-export async function handle(request: Request, warn?: ScanWarning) {
+export async function handle(
+  request: Exclude<Request, { action: "readerCoverage" }>,
+  warn?: ScanWarning,
+) {
   switch (request.action) {
     case "resetDrivePreview":
       return resetDrivePreview(request.account);

@@ -1,5 +1,6 @@
 import { logScanWarning, type RuntimeEvent } from "@/platform/messaging/events";
 import { excludedSelector } from "@/reader/blocks";
+import { readerClient } from "@/reader/client";
 import { createHighlights } from "@/reader/highlights";
 import { installReaderInput } from "@/reader/input";
 import { installInputPrevention } from "@/reader/input-prevention";
@@ -32,6 +33,14 @@ export function startReader(
     () => settings,
     () => active,
     highlights,
+    scope === "webpages" && window === window.top
+      ? (coverage) => {
+          if (!ctx.isInvalid)
+            void readerClient({ action: "readerCoverage", coverage }).catch(
+              () => {},
+            );
+        }
+      : undefined,
   );
   const popup = createPopup(options, () => settings, highlights, scanner);
   const input = installReaderInput(
@@ -161,6 +170,9 @@ export function startReader(
   ctx.addEventListener(document, "visibilitychange", () => {
     if (document.hidden && !popup.element) popup.close(true);
     if (!document.hidden) preloadPopup();
+  });
+  ctx.addEventListener(window, "pageshow", (event) => {
+    if (event.persisted) scanner.restoreCoverage();
   });
   ctx.onInvalidated(() => {
     active = false;

@@ -8,8 +8,9 @@ import type {
   RuntimeEvent,
 } from "@/platform/messaging/events";
 import { getSettings, refreshUISettings } from "@/settings/store";
-import { stateOf, type WordStateUpdate } from "@/vocabulary/state";
+import { readingWordState, type WordStateUpdate } from "@/vocabulary/state";
 import { browser } from "wxt/browser";
+import { updateMiningMenuTitle } from "@/mining/context-menu";
 
 export async function broadcast(message: RuntimeEvent) {
   void browser.runtime.sendMessage(message).catch(() => {});
@@ -30,6 +31,8 @@ export async function notify(
     scope === "dictionaries"
   )
     await refreshUISettings().catch(console.warn);
+  if (scope === "settings" || scope === "collection")
+    await updateMiningMenuTitle();
   const word = wordId ? await getWord(wordId) : undefined;
   const matureIntervalDays = wordId
     ? (await getSettings()).matureIntervalDays
@@ -40,7 +43,7 @@ export async function notify(
       card.encounterKey !== undefined &&
       encounterStates[card.encounterKey] === undefined
     )
-      encounterStates[card.encounterKey] = stateOf(
+      encounterStates[card.encounterKey] = readingWordState(
         word,
         matureIntervalDays,
         card.encounterKey,
@@ -51,7 +54,7 @@ export async function notify(
     word: wordId
       ? {
           id: wordId,
-          state: stateOf(word, matureIntervalDays),
+          ...readingWordState(word, matureIntervalDays),
           encounterStates,
           nonEncounterCards: word?.linkedCards
             .filter((card) => card.encounterKey === undefined)

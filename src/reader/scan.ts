@@ -31,7 +31,7 @@ import {
 } from "@/languages/text";
 import type { Occurrence, SurfaceAnalysis } from "@/languages/analysis";
 import { getWords } from "@/vocabulary/storage";
-import { stateOf } from "@/vocabulary/state";
+import { readingWordState, type ReadingWordState } from "@/vocabulary/state";
 import { getSettings } from "@/settings/store";
 import type { WordState } from "@/vocabulary/state";
 import { cardEncounterKey, cardsForEncounter } from "@/cards/encounter-key";
@@ -59,7 +59,7 @@ export type ScanSpan = {
   end: number;
   term: string;
   ids: string[];
-  candidates: { id: string; tags: string[]; state: WordState }[];
+  candidates: ({ id: string; tags: string[] } & ReadingWordState)[];
   state: WordState | "ignored" | "unparsed";
   occurrence?: Occurrence;
   encounterKey?: string;
@@ -81,17 +81,45 @@ export type DictionaryScanTiming = DictionaryLookupTiming & {
   buildSpansMs: number;
 };
 
+export function dictionaryScanTiming(): DictionaryScanTiming {
+  return {
+    dictionaryListMs: 0,
+    segmentMs: 0,
+    phraseQueryMs: 0,
+    phraseRows: 0,
+    phraseDatabaseRows: 0,
+    phraseMatchMs: 0,
+    termLookupMs: 0,
+    entryQueryMs: 0,
+    entryQueries: 0,
+    savedWordQueryMs: 0,
+    wordStateMs: 0,
+    buildSpansMs: 0,
+  };
+}
+
 export async function scanTexts(
   texts: string[],
   language: string,
   settings: Settings,
   analyses: SurfaceAnalysis[][],
-  explicitLookup: boolean,
   warn: ScanWarning,
   timing: DictionaryScanTiming,
-  onProgress: (index: number, spans: ScanSpan[]) => Promise<void>,
-  onComplete: (spans: ScanSpan[][]) => void,
+  options: {
+    online?: {
+      explicitLookup: boolean;
+      onProgress: (index: number, spans: ScanSpan[]) => Promise<void>;
+      onComplete: (spans: ScanSpan[][]) => void;
+    };
+    onMatch?: (
+      index: number,
+      span: ScanSpan & { encounterKey: string },
+      word: LookupWord | undefined,
+      analysis: SurfaceAnalysis | undefined,
+    ) => void;
+  },
 ) {
+  const { online, onMatch } = options;
   const started = performance.now();
   const ordered = await listDictionaries(settings);
   const segmentStarted = performance.now();
@@ -316,7 +344,7 @@ export async function scanTexts(
     blocks.some((candidates) =>
       candidates.some((candidate) => !candidate.analysis),
     ),
-    false,
+    !!onMatch,
     timing,
   );
   for (const [candidate, dotted] of dottedTerms) {
@@ -511,7 +539,7 @@ export async function scanTexts(
         [...partTerms],
         language,
         false,
-        false,
+        !!onMatch,
         timing,
       ))
         matches.set(term, result);
@@ -526,7 +554,9 @@ export async function scanTexts(
   );
   const buildStarted = performance.now();
   timing.wordStateMs = buildStarted - wordStateStarted;
-  function present(candidates: (typeof blocks)[number], text: string) {
+  function present(index: number) {
+    const candidates = blocks[index]!;
+    const text = texts[index]!;
     const spans: ScanSpan[] = [];
     let end = -1;
     for (const candidate of candidates.sort(
@@ -583,14 +613,16 @@ export async function scanTexts(
         });
         if (preferred > 0) words.unshift(...words.splice(preferred, 1));
       }
-      const state = words.length
-        ? stateOf(
-            vocabulary.get(words[0]!.id),
-            settings.matureIntervalDays,
-            encounterKey,
-          )
-        : "unparsed";
-      spans.push({
+      const wordCandidates = words.map((word) => ({
+        id: word.id,
+        tags: word.meanings.flatMap(meaningTags),
+        ...readingWordState(
+          vocabulary.get(word.id),
+          settings.matureIntervalDays,
+          encounterKey,
+        ),
+      }));
+      const span = {
         start: candidate.start,
         end: candidate.end,
         term: candidate.term,
@@ -600,27 +632,20 @@ export async function scanTexts(
         properName: candidate.analysis?.properName,
         compoundPart: candidate.compoundPart,
         ids: words.map((w) => w.id),
-        candidates: words.map((word) => ({
-          id: word.id,
-          tags: word.meanings.flatMap(meaningTags),
-          state: stateOf(
-            vocabulary.get(word.id),
-            settings.matureIntervalDays,
-            encounterKey,
-          ),
-        })),
-        state,
-      });
+        candidates: wordCandidates,
+        state: wordCandidates[0]?.state ?? "unparsed",
+      } satisfies ScanSpan;
+      spans.push(span);
+      onMatch?.(index, span, words[0], candidate.analysis);
       end = candidate.end;
     }
     return spans;
   }
-  const results = blocks.map((candidates, index) =>
-    present(candidates, texts[index]!),
-  );
+  const results = blocks.map((_, index) => present(index));
   timing.buildSpansMs = performance.now() - buildStarted;
   if (
-    (explicitLookup || settings.wordLoading[language] !== "onLookup") &&
+    online &&
+    (online.explicitLookup || settings.wordLoading[language] !== "onLookup") &&
     ordered.some(
       (dictionary) =>
         dictionary.language === language &&
@@ -641,7 +666,8 @@ export async function scanTexts(
       for (const [term, indices] of terms) {
         const current = await getSettings();
         if (
-          (!explicitLookup && current.wordLoading[language] === "onLookup") ||
+          (!online.explicitLookup &&
+            current.wordLoading[language] === "onLookup") ||
           !current.studyLanguages.includes(language)
         )
           break;
@@ -653,18 +679,18 @@ export async function scanTexts(
         for (const word of await getWords(result.words.map((word) => word.id)))
           if (word) vocabulary.set(word.id, word);
         for (const index of indices) {
-          const spans = present(blocks[index]!, texts[index]!);
+          const spans = present(index);
           const value = JSON.stringify(spans);
           if (emitted[index] === value) continue;
           emitted[index] = value;
           results[index] = spans;
-          await onProgress(index, spans);
+          await online.onProgress(index, spans);
         }
       }
-      onComplete(results);
+      online.onComplete(results);
     })().catch((error) =>
       warn("Online word loading failed", { error: String(error) }),
     );
-  } else onComplete(results);
+  } else online?.onComplete(results);
   return results;
 }

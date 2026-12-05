@@ -2,6 +2,14 @@ import type { DictionaryScanTiming, ScanSpan } from "@/reader/scan";
 import { languageSchema } from "@/languages/model";
 import { z } from "zod";
 
+const readingCoverage = z
+  .object({
+    total: z.number().int().nonnegative(),
+    unlearned: z.number().int().nonnegative(),
+  })
+  .refine(({ total, unlearned }) => unlearned <= total);
+export type ReadingCoverage = z.infer<typeof readingCoverage>;
+
 export const requests = [
   z.object({
     action: z.literal("scan"),
@@ -9,6 +17,10 @@ export const requests = [
     lookup: z.boolean(),
     session: z.string(),
     texts: z.array(z.string()),
+  }),
+  z.object({
+    action: z.literal("readerCoverage"),
+    coverage: readingCoverage,
   }),
 ] as const;
 export type Request = z.infer<(typeof requests)[number]>;
@@ -30,4 +42,5 @@ type ScanTiming = DictionaryScanTiming & {
 };
 export type Responses = {
   scan: { results: ScanResult[]; timing?: ScanTiming };
+  readerCoverage: void;
 };

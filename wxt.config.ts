@@ -136,6 +136,7 @@ export default defineConfig({
       "storage",
       "unlimitedStorage",
       "alarms",
+      "contextMenus",
       ...(browser === "chrome"
         ? ["identity" as const, "offscreen" as const]
         : []),

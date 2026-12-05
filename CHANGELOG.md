@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.10 (2026-12-05)
+
+### Changes
+
+- Mine new words from pasted text, TXT, EPUB, HTML, or a web page. Preview a deck named for its source and choose which subdecks to keep by frequency or part of speech. Open page mining from the toolbar or right-click menu. [#30](https://github.com/khajiitvaper2017/SrsReader/issues/30)
+- See the share of parsed words you are still learning on the toolbar icon. Hover to see the word count for the current tab. [#30](https://github.com/khajiitvaper2017/SrsReader/issues/30)
+
 ## 0.3.9 (2026-12-05)
 
 ### Fixes

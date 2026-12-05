@@ -8,6 +8,7 @@ import {
   Text,
 } from "@mantine/core";
 import { dictionariesClient } from "@/dictionaries/client";
+import { miningPageUrl } from "@/mining/source";
 import { isWebsiteEnabled } from "@/reader/preferences";
 import { settingsClient } from "@/settings/client";
 import { useSettings } from "@/settings/hooks/useSettings";
@@ -20,6 +21,7 @@ import { useSync } from "@/sync/hooks/useSync";
 import {
   BookMarked,
   BookOpen,
+  LibraryBig,
   RefreshCw,
   Settings,
   SlidersHorizontal,
@@ -39,6 +41,7 @@ async function loadPopupData() {
     dictionaryCount: dictionaries.filter((d) => d.enabled && d.count > 0)
       .length,
     host: tab?.url?.startsWith("http") ? new URL(tab.url).hostname : "",
+    tabId: tab?.url?.startsWith("http") ? tab.id : undefined,
   };
 }
 
@@ -73,10 +76,14 @@ export function Popup() {
     "collection",
   ]);
   function open(page: string) {
-    void browser.tabs.create({
-      url: browser.runtime.getURL("/app.html") + `#${page}`,
-    });
-    window.close();
+    const url =
+      page === "mine"
+        ? miningPageUrl(data?.tabId)
+        : browser.runtime.getURL("/app.html") + `#${page}`;
+    void browser.tabs.create({ url }).then(
+      () => window.close(),
+      (error: Error) => setError(error.message),
+    );
   }
   async function toggle(site: boolean) {
     try {
@@ -158,6 +165,16 @@ export function Popup() {
               <Loader size="xs" color="currentColor" aria-hidden="true" />
             )
           )}
+        </Button>
+      )}
+      {settings.setupComplete && (
+        <Button
+          onClick={() => open("mine")}
+          disabled={!data && !error}
+          variant="light"
+          leftSection={<LibraryBig aria-hidden size={16} />}
+        >
+          {t(data?.tabId === undefined ? "mining_title" : "mining_this_page")}
         </Button>
       )}
       <Stack gap="xs">

@@ -3,17 +3,17 @@ import { broadcast } from "@/background/events";
 import { analyzeTexts } from "@/languages/udpipe";
 import { udpipePermission } from "@/languages/udpipe-permission";
 import { udpipeModel } from "@/languages/codes";
-import { scanTexts } from "@/reader/scan";
+import { dictionaryScanTiming, scanTexts } from "@/reader/scan";
 import type { Request } from "@/reader/contracts";
 import { scanCache } from "@/reader/cache";
 import type { Settings } from "@/settings/model";
 import { cacheScannedTexts } from "@/examples/sentences";
 import { getWords } from "@/vocabulary/storage";
-import { stateOf } from "@/vocabulary/state";
+import { readingWordState } from "@/vocabulary/state";
 
 export const handleReader = execute;
 async function execute(
-  request: Request,
+  request: Extract<Request, { action: "scan" }>,
   settings: Settings,
   warn: ScanWarning = logScanWarning,
 ) {
@@ -53,10 +53,13 @@ async function execute(
         for (const result of cached)
           for (const span of result.spans) {
             for (const candidate of span.candidates)
-              candidate.state = stateOf(
-                words.get(candidate.id),
-                settings.matureIntervalDays,
-                span.encounterKey,
+              Object.assign(
+                candidate,
+                readingWordState(
+                  words.get(candidate.id),
+                  settings.matureIntervalDays,
+                  span.encounterKey,
+                ),
               );
             span.state = span.candidates[0]?.state ?? "unparsed";
           }
@@ -87,58 +90,49 @@ async function execute(
         : [];
       const udpipeMs = udpipeAllowed ? performance.now() - analysisStarted : 0;
       const dictionaryStarted = performance.now();
-      const dictionary = {
-        dictionaryListMs: 0,
-        segmentMs: 0,
-        phraseQueryMs: 0,
-        phraseRows: 0,
-        phraseDatabaseRows: 0,
-        phraseMatchMs: 0,
-        termLookupMs: 0,
-        entryQueryMs: 0,
-        entryQueries: 0,
-        savedWordQueryMs: 0,
-        wordStateMs: 0,
-        buildSpansMs: 0,
-      };
+      const dictionary = dictionaryScanTiming();
       const spans = await scanTexts(
         request.texts,
         request.language,
         settings,
         analyses.map((analysis) => analysis.surfaces),
-        request.lookup,
         warn,
         dictionary,
-        async (index, spans) => {
-          if (cache !== scanCache.results) return;
-          await broadcast({
-            event: "scanResult",
-            session: request.session,
-            text: request.texts[index]!,
-            result: {
-              language: request.language,
-              spans,
-              retryAt: analyses[index]?.retryAt,
+        {
+          online: {
+            explicitLookup: request.lookup,
+            async onProgress(index, spans) {
+              if (cache !== scanCache.results) return;
+              await broadcast({
+                event: "scanResult",
+                session: request.session,
+                text: request.texts[index]!,
+                result: {
+                  language: request.language,
+                  spans,
+                  retryAt: analyses[index]?.retryAt,
+                },
+              });
+              if (cache !== scanCache.results) return;
+              await cacheScannedTexts(
+                [request.texts[index]!],
+                [spans],
+                request.language,
+              );
             },
-          });
-          if (cache !== scanCache.results) return;
-          await cacheScannedTexts(
-            [request.texts[index]!],
-            [spans],
-            request.language,
-          );
-        },
-        (completed) => {
-          if (cache !== scanCache.results) return;
-          if (cache.size >= 64) cache.delete(cache.keys().next().value!);
-          cache.set(
-            key,
-            completed.map((spans, index) => ({
-              language: request.language,
-              spans,
-              retryAt: analyses[index]?.retryAt,
-            })),
-          );
+            onComplete(completed) {
+              if (cache !== scanCache.results) return;
+              if (cache.size >= 64) cache.delete(cache.keys().next().value!);
+              cache.set(
+                key,
+                completed.map((spans, index) => ({
+                  language: request.language,
+                  spans,
+                  retryAt: analyses[index]?.retryAt,
+                })),
+              );
+            },
+          },
         },
       );
       const storageStarted = performance.now();

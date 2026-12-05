@@ -15,7 +15,7 @@ import {
 import { srsWrite } from "@/platform/locks";
 import type { Settings } from "@/settings/model";
 import { getSettings } from "@/settings/store";
-import { stateOf } from "@/vocabulary/state";
+import { readingWordState } from "@/vocabulary/state";
 import { getWords } from "@/vocabulary/storage";
 import { cardEncounterKey, grammarFeatures } from "@/cards/encounter-key";
 
@@ -73,7 +73,7 @@ async function execute(request: Request, settings: Settings) {
                     {
                       id: word.id,
                       tags: word.meanings.flatMap(meaningTags),
-                      state: stateOf(
+                      ...readingWordState(
                         saved[index],
                         settings.matureIntervalDays,
                         encounterKey,

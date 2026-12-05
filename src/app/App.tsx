@@ -26,6 +26,7 @@ import { useSync, useSyncLifecycle } from "@/sync/hooks/useSync";
 import {
   BookMarked,
   BookOpen,
+  LibraryBig,
   Search,
   Settings as SettingsIcon,
 } from "lucide-react";
@@ -55,10 +56,15 @@ const loadSearchPage = () =>
   import("@/app/pages/SearchPage").then((module) => ({
     default: module.SearchPage,
   }));
+const loadMiningPage = () =>
+  import("@/mining/components/MiningPage").then((module) => ({
+    default: module.MiningPage,
+  }));
 const StudyPage = React.lazy(loadStudyPage);
 const SettingsPage = React.lazy(loadSettingsPage);
 const WordsPage = React.lazy(loadWordsPage);
 const SearchPage = React.lazy(loadSearchPage);
+const MiningPage = React.lazy(loadMiningPage);
 const ChangelogPage = React.lazy(() =>
   import("@/app/pages/ChangelogPage").then((module) => ({
     default: module.ChangelogPage,
@@ -69,6 +75,7 @@ const menuPages = {
   settings: loadSettingsPage,
   words: loadWordsPage,
   search: loadSearchPage,
+  mine: loadMiningPage,
 };
 const warmedMenuPages = new Set<keyof typeof menuPages>();
 
@@ -84,6 +91,7 @@ export function App() {
   const [hash, setHash] = useState(location.hash.slice(1) || "review");
   const [page = "review", query] = hash.split("?");
   const params = new URLSearchParams(query);
+  const miningTab = params.get("tab");
   const [settings, setSettings] = useSettings();
   const tasks = useSettingsTask();
   const theme = useMantineTheme();
@@ -155,6 +163,7 @@ export function App() {
     { id: "review", label: t("study_languages"), icon: BookOpen },
     { id: "words", label: t("words"), icon: BookMarked },
     { id: "search", label: t("search"), icon: Search },
+    { id: "mine", label: t("mining_title"), icon: LibraryBig },
     { id: "settings", label: t("settings"), icon: SettingsIcon },
   ] as const;
   const settingsSection =
@@ -335,6 +344,16 @@ export function App() {
                 />
               ) : page === "search" ? (
                 <SearchPage settings={settings} />
+              ) : page === "mine" ? (
+                <MiningPage
+                  key={hash}
+                  settings={settings}
+                  tabId={
+                    miningTab && /^\d+$/u.test(miningTab)
+                      ? Number(miningTab)
+                      : undefined
+                  }
+                />
               ) : inReviewSession ? (
                 <ReviewPage
                   key={`${reviewLanguage}:${deckId || ""}`}

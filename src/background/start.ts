@@ -10,9 +10,15 @@ import { srsWrite } from "@/platform/locks";
 import { connectImportHost, handleImports } from "@/imports/commands";
 import { startSync } from "@/sync/service";
 import { runFrequencyUpgrade } from "@/srs/frequency-upgrade";
+import { registerMiningMenu } from "@/mining/context-menu";
+import { setReaderBadge } from "@/background/reader-badge";
 
 export function startBackground() {
-  void refreshUISettings().catch(console.warn);
+  registerMiningMenu();
+  const uiReady = refreshUISettings().catch(console.warn);
+  browser.tabs.onUpdated.addListener((tabId, change) => {
+    if (change.status === "loading") void setReaderBadge(tabId).catch(() => {});
+  });
   const ready = runFrequencyUpgrade().catch(console.error);
   void ready
     .then(() => {
@@ -44,6 +50,23 @@ export function startBackground() {
   browser.runtime.onMessage.addListener((message: unknown, sender) => {
     const parsed = requestSchema.safeParse(message);
     if (!parsed.success) return undefined;
+    const request = parsed.data;
+    if (request.action === "readerCoverage") {
+      const tabId = sender.tab?.id;
+      if (
+        sender.id !== browser.runtime.id ||
+        sender.frameId !== 0 ||
+        tabId === undefined ||
+        (sender.documentLifecycle && sender.documentLifecycle !== "active")
+      )
+        return;
+      return uiReady
+        .then(() => setReaderBadge(tabId, request.coverage))
+        .then(
+          () => ({ value: undefined }),
+          (error) => ({ error: String(error) }),
+        );
+    }
     const fromExtensionPage =
       sender.id === browser.runtime.id &&
       !!sender.url?.startsWith(browser.runtime.getURL("/"));
@@ -76,7 +99,7 @@ export function startBackground() {
       };
     }
     return ready
-      .then(() => handle(parsed.data, warn))
+      .then(() => handle(request, warn))
       .then(
         (value) => ({ value }),
         (error) => ({

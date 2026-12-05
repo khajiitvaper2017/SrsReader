@@ -36,6 +36,7 @@ export function stateOf(
   word: { known: boolean; linkedCards?: readonly LearningCard[] } | undefined,
   matureIntervalDays: number,
   encounterKey?: string,
+  includeDue = true,
 ): WordState {
   if (!word) return "unknown";
   if (word.known) return "known";
@@ -56,6 +57,7 @@ export function stateOf(
   const active = cards.filter((card) => !card.suspended);
   if (!active.length) return "suspended";
   if (
+    includeDue &&
     active.some(
       (card) =>
         card.schedule &&
@@ -75,9 +77,32 @@ export function stateOf(
     : "review";
 }
 
-export type WordStateUpdate = {
+export type ReadingWordState = {
   state: WordState;
-  encounterStates: Record<string, WordState>;
+  unlearned: boolean;
+};
+
+export function readingWordState(
+  word: Parameters<typeof stateOf>[0],
+  matureIntervalDays: number,
+  encounterKey?: string,
+): ReadingWordState {
+  const state = stateOf(word, matureIntervalDays, encounterKey);
+  const learningState =
+    state === "due"
+      ? stateOf(word, matureIntervalDays, encounterKey, false)
+      : state;
+  return {
+    state,
+    unlearned:
+      learningState === "unknown" ||
+      learningState === "new" ||
+      learningState === "learning",
+  };
+}
+
+export type WordStateUpdate = ReadingWordState & {
+  encounterStates: Record<string, ReadingWordState>;
   nonEncounterCards?: LearningCard[];
 };
 
@@ -85,11 +110,11 @@ export function stateForEncounter(
   update: WordStateUpdate,
   encounterKey?: string,
   matureIntervalDays = 0,
-): WordState {
+): ReadingWordState {
   return encounterKey === undefined || update.state === "known"
-    ? update.state
+    ? { state: update.state, unlearned: update.unlearned }
     : (update.encounterStates[encounterKey] ??
-        stateOf(
+        readingWordState(
           { known: false, linkedCards: update.nonEncounterCards },
           matureIntervalDays,
           encounterKey,
