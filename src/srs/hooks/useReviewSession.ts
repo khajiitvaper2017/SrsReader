@@ -10,7 +10,9 @@ import { useReviewClock } from "@/srs/hooks/useReviewClock";
 import { useReviewControls } from "@/srs/hooks/useReviewControls";
 import { useReviewPreload } from "@/srs/hooks/useReviewPreload";
 import { useTimedReview } from "@/srs/hooks/useTimedReview";
-import { studyDay } from "@/srs/study-day";
+import type { Schedule } from "@/srs/model";
+import { queueGroup, type QueueProgress } from "@/srs/queue-order";
+import { dayStart, studyDay } from "@/srs/study-day";
 import { syncClient } from "@/sync/client";
 import { reviewSyncLock } from "@/sync/contracts";
 import { startReader } from "@/reader/controller";
@@ -46,7 +48,11 @@ export function useReviewSession({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const queueRevision = useRef(0);
-  const previous = useRef<"fresh" | "reviews" | undefined>(undefined);
+  const previous = useRef<QueueProgress | undefined>(undefined);
+  const beforeLastGrade = useRef<{
+    id: string;
+    previous?: QueueProgress;
+  }>(undefined);
   const [last, setLast] = useState(sessionStorage.getItem("last-review") || "");
   const [example, setExample] = useState(0);
   const readingRef = useRef<HTMLDivElement>(null);
@@ -201,6 +207,7 @@ export function useReviewSession({
   const refresh = useCallback(() => loadQueue(true), [loadQueue]);
   useEffect(() => {
     previous.current = undefined;
+    beforeLastGrade.current = undefined;
   }, [deckId, settings.studyLanguage]);
   useEffect(() => {
     load();
@@ -250,6 +257,15 @@ export function useReviewSession({
     );
     return () => clearTimeout(timer);
   }, [queue, refresh]);
+  function recordQueueTurn(card: Schedule, time: number) {
+    const day = studyDay(time, settings.rolloverHour);
+    const group = queueGroup(card, dayStart(day, settings.rolloverHour));
+    if (group === "learning") return;
+    previous.current =
+      group === "fresh"
+        ? { ...previous.current, newReview: "fresh" }
+        : { newReview: "reviews", interdayReview: group };
+  }
   async function gradeWord(rating: number) {
     if (!word || !revealed || busyRef.current) return;
     busyRef.current = true;
@@ -272,8 +288,11 @@ export function useReviewSession({
       });
       if (result.autoBuried) notifyAutoBury(result.reviewId);
       const card = word.card!;
-      if (card.state === 0) previous.current = "fresh";
-      else if (card.state === 2 || card.interday) previous.current = "reviews";
+      beforeLastGrade.current = {
+        id: result.reviewId,
+        previous: previous.current,
+      };
+      recordQueueTurn(card, time);
       setLast(result.reviewId);
       sessionStorage.setItem("last-review", result.reviewId);
       await fetchQueue()
@@ -323,10 +342,9 @@ export function useReviewSession({
     setError("");
     cancelAudio();
     try {
+      const time = Date.now();
       await srsClient({ action: "bury", cardId: word.id });
-      const card = word.card!;
-      if (card.state === 0) previous.current = "fresh";
-      else if (card.state === 2 || card.interday) previous.current = "reviews";
+      recordQueueTurn(word.card!, time);
       const value = await fetchQueue();
       if (revision === queueRevision.current) {
         setRevealed(false);
@@ -374,7 +392,10 @@ export function useReviewSession({
     setError("");
     try {
       await srsClient({ action: "undo", id: last });
-      previous.current = undefined;
+      const checkpoint = beforeLastGrade.current;
+      previous.current =
+        checkpoint?.id === last ? checkpoint.previous : undefined;
+      beforeLastGrade.current = undefined;
       notifications.hide(last);
       setAnswers((answers) => answers.filter((answer) => answer.id !== last));
       setLast("");

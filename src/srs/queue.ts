@@ -7,7 +7,7 @@ import { db } from "@/platform/database/db";
 import { studyGroups } from "@/srs/deck-words";
 import { deckQueueScope } from "@/srs/deck-queue";
 import { deckIdsInTree } from "@/srs/deck-tree";
-import { queueRandom } from "@/srs/queue-order";
+import { queueRandom, type QueueProgress } from "@/srs/queue-order";
 import { studyDay } from "@/srs/study-day";
 import { queueEntries, type QueueEntry } from "@/srs/queue-entries";
 import type { SchedulingPreferences } from "@/srs/preferences";
@@ -18,7 +18,7 @@ export async function reviewQueue(
   deckId?: string,
   limits?: Pick<SchedulingPreferences, "newLimit" | "reviewLimit">,
   currentCardId?: string,
-  previous?: "fresh" | "reviews",
+  previous?: QueueProgress,
 ) {
   const defaults = {
     ...(await getSettings()),

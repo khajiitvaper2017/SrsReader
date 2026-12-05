@@ -2,9 +2,10 @@ import type { SchedulingPreferences } from "@/srs/preferences";
 import { dayStart, studyDay } from "@/srs/study-day";
 import type { ReviewWord } from "@/vocabulary/model";
 import {
-  interleaveNewAndReviews,
   mergeQueues,
+  queueGroup,
   queueRandom,
+  type QueueProgress,
 } from "@/srs/queue-order";
 
 export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
@@ -19,7 +20,7 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
     kind: "fresh" | "reviews",
     consume: boolean,
   ) => boolean,
-  previous?: "fresh" | "reviews",
+  previous?: QueueProgress,
 ) {
   const available = Math.max(
     0,
@@ -28,6 +29,8 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
   const byDue = (a: T, b: T) =>
     a.card!.dueAt - b.card!.dueAt || a.id.localeCompare(b.id);
   const day = studyDay(now, settings.rolloverHour);
+  const startOfDay = dayStart(day, settings.rolloverHour);
+  const rollover = dayStart(day + 1, settings.rolloverHour);
   const byRandom = (a: T, b: T) =>
     queueRandom(a.id, day) - queueRandom(b.id, day) || a.id.localeCompare(b.id);
   const byDeck = (a: T, b: T) =>
@@ -46,14 +49,24 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
       b.card!.scheduledDays - a.card!.scheduledDays || byDue(a, b),
     random: byRandom,
   };
-  const learning = words
-    .filter(
-      (word) =>
-        (word.card!.state === 1 || word.card!.state === 3) &&
-        !word.card!.interday &&
-        word.card!.dueAt <= now,
-    )
-    .sort(byDue);
+  const learning: T[] = [];
+  const interday: T[] = [];
+  const reviews: T[] = [];
+  const future: T[] = [];
+  let nextInterdayDue = rollover;
+  for (const word of words) {
+    const card = word.card!;
+    const group = queueGroup(card, startOfDay);
+    if (card.dueAt <= now) {
+      if (group === "learning") learning.push(word);
+      else if (group === "interday") interday.push(word);
+      else if (group === "reviews") reviews.push(word);
+    } else if (card.dueAt < rollover) {
+      if (group === "learning") future.push(word);
+      else if (group === "interday")
+        nextInterdayDue = Math.min(nextInterdayDue, card.dueAt);
+    }
+  }
   function take(entries: T[], limit: number, kind: "fresh" | "reviews") {
     if (!withinDeckLimit) return entries.slice(0, limit);
     const selected: T[] = [];
@@ -63,24 +76,17 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
     }
     return selected;
   }
-  const interdayDue = words
-    .filter((word) => word.card!.interday && word.card!.dueAt <= now)
-    .sort(byDue);
-  const interday = take(interdayDue, available, "reviews");
-  const reviewsDue = words
-    .filter((word) => word.card!.state === 2 && word.card!.dueAt <= now)
-    .sort(reviewOrder[settings.reviewSortOrder]);
-  const reviews = take(
-    reviewsDue,
-    Math.max(0, available - interday.length),
+  const scheduled = take(
+    mergeQueues(
+      interday.sort(byDue),
+      reviews.sort(reviewOrder[settings.reviewSortOrder]),
+      settings.interdayReviewOrder,
+      previous?.interdayReview === "reviews",
+    ),
+    available,
     "reviews",
   );
-  const scheduled = mergeQueues(
-    interday,
-    reviews,
-    settings.interdayReviewOrder,
-    day,
-  );
+  learning.sort(byDue);
   const due = [...learning, ...scheduled];
   const fresh =
     available > 0
@@ -96,61 +102,47 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
         queueRandom(a.id, day + 1) - queueRandom(b.id, day + 1) ||
         a.id.localeCompare(b.id),
     );
-  const future = words
-    .filter(
-      (word) =>
-        (word.card!.state === 1 || word.card!.state === 3) &&
-        !word.card!.interday &&
-        word.card!.dueAt > now &&
-        studyDay(word.card!.dueAt, settings.rolloverHour) === day,
-    )
-    .sort(byDue);
+  future.sort(byDue);
   const hasReadyCards = due.length > 0 || fresh.length > 0;
   const learnAhead = settings.learnAheadMinutes * 60000;
   const ahead = hasReadyCards
     ? []
     : future.filter((word) => word.card!.dueAt <= now + learnAhead);
-  const rollover = dayStart(
-    studyDay(now, settings.rolloverHour) + 1,
-    settings.rolloverHour,
-  );
-  const waiting = Math.min(
-    rollover,
-    ...future.map((word) => {
-      const dueAt = word.card!.dueAt;
-      // Learn-ahead cannot affect the queue while other cards are ready.
-      return hasReadyCards || dueAt <= now + learnAhead
-        ? dueAt
-        : dueAt - learnAhead;
-    }),
-  );
+  const nextLearningDue = future[0]?.card!.dueAt ?? rollover;
+  // Learn-ahead cannot affect the queue while other cards are ready.
+  const waiting =
+    !hasReadyCards && future.length && nextLearningDue > now + learnAhead
+      ? nextLearningDue - learnAhead
+      : nextLearningDue;
   const queued = [
     ...learning,
-    ...(settings.newReviewOrder === "mix"
-      ? interleaveNewAndReviews(fresh, scheduled, previous)
-      : mergeQueues(fresh, scheduled, settings.newReviewOrder, day + 1)),
+    ...mergeQueues(
+      fresh,
+      scheduled,
+      settings.newReviewOrder,
+      previous?.newReview === "reviews",
+    ),
     ...ahead,
   ];
+  const steps = [...learning, ...scheduled, ...future];
   return {
     words: queued,
-    learning: [...learning, ...interday, ...future].filter(
-      (word) => word.card!.state === 1,
-    ).length,
-    relearning: [...learning, ...interday, ...future].filter(
-      (word) => word.card!.state === 3,
-    ).length,
+    learning: steps.filter((word) => word.card!.state === 1).length,
+    relearning: steps.filter((word) => word.card!.state === 3).length,
     reviews: queued.filter((word) => word.card!.state === 2).length,
     ahead: ahead.length,
     due: due.length,
     fresh: fresh.length,
     waiting: future.length ? waiting : null,
-    wakeAt: waiting,
-    canStudyMore: words.some((word) =>
-      word.card!.state === 0
-        ? (withinDeckLimit?.(word.id, "fresh", false) ?? true)
-        : (word.card!.state === 2 || word.card!.interday) &&
-          word.card!.dueAt <= now &&
-          (withinDeckLimit?.(word.id, "reviews", false) ?? true),
-    ),
+    wakeAt: Math.min(waiting, nextInterdayDue),
+    canStudyMore:
+      words.some(
+        (word) =>
+          word.card!.state === 0 &&
+          (withinDeckLimit?.(word.id, "fresh", false) ?? true),
+      ) ||
+      [...reviews, ...interday].some(
+        (word) => withinDeckLimit?.(word.id, "reviews", false) ?? true,
+      ),
   };
 }

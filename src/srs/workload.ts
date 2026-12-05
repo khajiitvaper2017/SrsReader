@@ -1,8 +1,10 @@
 import type { Settings } from "@/settings/model";
 import { db } from "@/platform/database/db";
 import type { Review } from "@/srs/history";
+import { scheduleSchema } from "@/srs/model";
 import { historyForDay } from "@/srs/storage";
 import { dayStart, studyDay } from "@/srs/study-day";
+import { queueGroup } from "@/srs/queue-order";
 
 const autoBuryThreshold = 3;
 
@@ -60,12 +62,17 @@ export async function dailyCounts(
       counts.introduced = 1;
       introduced++;
     }
-    if (
-      review.before?.schedule?.state === 2 ||
-      review.before?.schedule?.interday
-    ) {
-      counts.reviews++;
-      reviews++;
+    const schedule = review.before?.schedule;
+    if (schedule) {
+      const before =
+        "lastReviewAt" in schedule
+          ? schedule
+          : (scheduleSchema.safeParse(schedule).data ?? schedule);
+      const group = queueGroup(before, start);
+      if (group === "reviews" || group === "interday") {
+        counts.reviews++;
+        reviews++;
+      }
     }
     byCard.set(review.cardId, counts);
   }

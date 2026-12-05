@@ -1,4 +1,20 @@
+import type { Schedule } from "@/srs/model";
 import type { SchedulingPreferences } from "@/srs/preferences";
+
+export type QueueProgress = {
+  newReview?: "fresh" | "reviews";
+  interdayReview?: "interday" | "reviews";
+};
+
+export function queueGroup(card: Schedule, startOfDay: number) {
+  if (card.state === 0) return "fresh";
+  if (card.state === 2) return "reviews";
+  // An unanswered same-day step can outlive the day on which it was scheduled.
+  return card.interday ||
+    (card.lastReviewAt !== null && card.lastReviewAt < startOfDay)
+    ? "interday"
+    : "learning";
+}
 
 export function queueRandom(key: string, day: number) {
   let hash = 2166136261 ^ day;
@@ -7,40 +23,16 @@ export function queueRandom(key: string, day: number) {
   return (hash >>> 0) / 2 ** 32;
 }
 
-export function mergeQueues<T extends { id: string }>(
+export function mergeQueues<T>(
   cards: T[],
   reviews: T[],
   order: SchedulingPreferences["newReviewOrder"],
-  day: number,
+  startWithCards: boolean,
 ) {
   if (order === "before") return [...cards, ...reviews];
   if (order === "after") return [...reviews, ...cards];
-  const mixed: T[] = [];
-  let card = 0,
-    review = 0;
-  while (card < cards.length && review < reviews.length) {
-    // Stable choices preserve the mix when the queue reloads after an answer.
-    const choice = queueRandom(
-      `${cards[card]!.id}\0${reviews[review]!.id}`,
-      day,
-    );
-    const remaining = cards.length - card;
-    mixed.push(
-      choice < remaining / (remaining + reviews.length - review)
-        ? cards[card++]!
-        : reviews[review++]!,
-    );
-  }
-  return [...mixed, ...cards.slice(card), ...reviews.slice(review)];
-}
-
-export function interleaveNewAndReviews<T>(
-  fresh: T[],
-  reviews: T[],
-  previous?: "fresh" | "reviews",
-) {
-  const first = previous === "reviews" ? fresh : reviews;
-  const second = previous === "reviews" ? reviews : fresh;
+  const first = startWithCards ? cards : reviews;
+  const second = startWithCards ? reviews : cards;
   const pairs = Math.min(first.length, second.length);
   const mixed: T[] = [];
   for (let index = 0; index < pairs; index++)

@@ -29,7 +29,12 @@ export const requests = [
   z.object({
     action: z.literal("queue"),
     currentCardId: z.string().optional(),
-    previous: z.enum(["fresh", "reviews"]).optional(),
+    previous: z
+      .object({
+        newReview: z.enum(["fresh", "reviews"]).optional(),
+        interdayReview: z.enum(["interday", "reviews"]).optional(),
+      })
+      .optional(),
     language: languageSchema,
     deckId: z.string().optional(),
     limits: z
