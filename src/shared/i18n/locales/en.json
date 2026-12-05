@@ -541,7 +541,7 @@
   "srs_new_review_order": "New/review order",
   "srs_interday_review_order": "Learning from earlier days",
   "srs_review_sort_order": "Review order",
-  "srs_display_order_help": "Due learning steps from this study day come first. Random order stays fixed for the study day.",
+  "srs_display_order_help": "Due learning steps from this study day come first. Mixed new cards appear within the first 90% of due reviews. Random order stays fixed for the study day.",
   "srs_order_frequency": "Most common first",
   "srs_order_deck": "Deck → oldest",
   "srs_order_deck_random": "Deck → random",

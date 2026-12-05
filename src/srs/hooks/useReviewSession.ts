@@ -261,10 +261,18 @@ export function useReviewSession({
     const day = studyDay(time, settings.rolloverHour);
     const group = queueGroup(card, dayStart(day, settings.rolloverHour));
     if (group === "learning") return;
+    const progress =
+      previous.current?.day === day
+        ? previous.current
+        : { day, newSeen: 0, reviewsSeen: 0 };
     previous.current =
       group === "fresh"
-        ? { ...previous.current, newReview: "fresh" }
-        : { newReview: "reviews", interdayReview: group };
+        ? { ...progress, newSeen: progress.newSeen + 1 }
+        : {
+            ...progress,
+            reviewsSeen: progress.reviewsSeen + 1,
+            interdayReview: group,
+          };
   }
   async function gradeWord(rating: number) {
     if (!word || !revealed || busyRef.current) return;
@@ -420,6 +428,8 @@ export function useReviewSession({
     setBusy(true);
     setError("");
     const before = limits.current;
+    const beforeProgress = previous.current;
+    previous.current = undefined;
     limits.current = {
       newLimit: queue.limits.newLimit + 10,
       reviewLimit:
@@ -430,12 +440,14 @@ export function useReviewSession({
     try {
       const value = await fetchQueue();
       if (revision === queueRevision.current) {
+        beforeLastGrade.current = undefined;
         setRevealed(false);
         setExample(0);
         setQueue(value);
       }
     } catch (error) {
       limits.current = before;
+      previous.current = beforeProgress;
       setError((error as Error).message);
     } finally {
       busyRef.current = false;

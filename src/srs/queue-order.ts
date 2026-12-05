@@ -2,7 +2,9 @@ import type { Schedule } from "@/srs/model";
 import type { SchedulingPreferences } from "@/srs/preferences";
 
 export type QueueProgress = {
-  newReview?: "fresh" | "reviews";
+  day: number;
+  newSeen: number;
+  reviewsSeen: number;
   interdayReview?: "interday" | "reviews";
 };
 
@@ -38,4 +40,31 @@ export function mergeQueues<T>(
   for (let index = 0; index < pairs; index++)
     mixed.push(first[index]!, second[index]!);
   return [...mixed, ...first.slice(pairs), ...second.slice(pairs)];
+}
+
+export function orderNewAndReviews<T>(
+  fresh: T[],
+  reviews: T[],
+  order: SchedulingPreferences["newReviewOrder"],
+  progress?: QueueProgress,
+) {
+  if (order !== "mix") return mergeQueues(fresh, reviews, order, false);
+  if (!fresh.length || !reviews.length) return [...reviews, ...fresh];
+
+  const newSeen = progress?.newSeen ?? 0;
+  const reviewsSeen = progress?.reviewsSeen ?? 0;
+  const totalNew = newSeen + fresh.length;
+  // Include the cards already shown so a queue refresh preserves the spacing.
+  const reviewsInMix = Math.floor(((reviewsSeen + reviews.length) * 9) / 10);
+  const mixed: T[] = [];
+  let nextReview = 0;
+  for (const [index, card] of fresh.entries()) {
+    const reviewsBefore = Math.floor(
+      (reviewsInMix * (newSeen + index + 1)) / totalNew,
+    );
+    while (reviewsSeen + nextReview < reviewsBefore)
+      mixed.push(reviews[nextReview++]!);
+    mixed.push(card);
+  }
+  return [...mixed, ...reviews.slice(nextReview)];
 }

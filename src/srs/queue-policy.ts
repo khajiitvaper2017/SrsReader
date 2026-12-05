@@ -3,6 +3,7 @@ import { dayStart, studyDay } from "@/srs/study-day";
 import type { ReviewWord } from "@/vocabulary/model";
 import {
   mergeQueues,
+  orderNewAndReviews,
   queueGroup,
   queueRandom,
   type QueueProgress,
@@ -29,6 +30,7 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
   const byDue = (a: T, b: T) =>
     a.card!.dueAt - b.card!.dueAt || a.id.localeCompare(b.id);
   const day = studyDay(now, settings.rolloverHour);
+  const progress = previous?.day === day ? previous : undefined;
   const startOfDay = dayStart(day, settings.rolloverHour);
   const rollover = dayStart(day + 1, settings.rolloverHour);
   const byRandom = (a: T, b: T) =>
@@ -81,7 +83,7 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
       interday.sort(byDue),
       reviews.sort(reviewOrder[settings.reviewSortOrder]),
       settings.interdayReviewOrder,
-      previous?.interdayReview === "reviews",
+      progress?.interdayReview === "reviews",
     ),
     available,
     "reviews",
@@ -116,12 +118,7 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
       : nextLearningDue;
   const queued = [
     ...learning,
-    ...mergeQueues(
-      fresh,
-      scheduled,
-      settings.newReviewOrder,
-      previous?.newReview === "reviews",
-    ),
+    ...orderNewAndReviews(fresh, scheduled, settings.newReviewOrder, progress),
     ...ahead,
   ];
   const steps = [...learning, ...scheduled, ...future];

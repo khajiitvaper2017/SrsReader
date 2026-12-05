@@ -31,7 +31,9 @@ export const requests = [
     currentCardId: z.string().optional(),
     previous: z
       .object({
-        newReview: z.enum(["fresh", "reviews"]).optional(),
+        day: z.number().int(),
+        newSeen: z.number().int().nonnegative(),
+        reviewsSeen: z.number().int().nonnegative(),
         interdayReview: z.enum(["interday", "reviews"]).optional(),
       })
       .optional(),
