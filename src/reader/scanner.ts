@@ -20,6 +20,10 @@ import {
   spacedGermanAbbreviation,
 } from "@/languages/text";
 import {
+  asbplayerSubtitleLanguages,
+  asbplayerSubtitleTrack,
+} from "@/reader/asbplayer";
+import {
   blockSelector,
   createBlockReader,
   makeRange,
@@ -664,7 +668,7 @@ export function createScanner(
           deleteBlock(element);
           continue;
         }
-        const { text } = readBlock(element);
+        const { text, parts } = readBlock(element);
         if (!text.trim()) {
           queued.delete(element);
           deleteBlock(element);
@@ -681,7 +685,12 @@ export function createScanner(
           (marked !== root || marked.hasAttribute("data-reading-language"))
             ? languageTag(marked)
             : null;
-        snapshots.push({ element, text, declared });
+        const subtitleTrack = website
+          ? asbplayerSubtitleTrack(
+              parts.find(({ node }) => node.data.trim())?.node.parentElement,
+            )
+          : undefined;
+        snapshots.push({ element, text, declared, subtitleTrack });
         if (snapshots.length >= blockLimit) break;
       }
 
@@ -705,6 +714,12 @@ export function createScanner(
       ]);
       if (!current()) return;
       if (detectPage) pageLanguage = detected.shift() ?? null;
+      const subtitleLanguages = unmarked.some(
+        ({ subtitleTrack }, index) => subtitleTrack != null && !detected[index],
+      )
+        ? await asbplayerSubtitleLanguages(root)
+        : undefined;
+      if (!current()) return;
       stats.detectionMs += performance.now() - detectionStarted;
 
       const preferences = getSettings();
@@ -729,10 +744,13 @@ export function createScanner(
           stats.firstVisibleSinceNavigationMs = Math.round(performance.now());
         }
       }
-      for (const { element, text, declared } of snapshots) {
+      for (const { element, text, declared, subtitleTrack } of snapshots) {
         const language = readingLanguage(
           declared ||
-            (!declared ? detected.shift() : null) ||
+            detected.shift() ||
+            (subtitleTrack != null
+              ? subtitleLanguages?.get(subtitleTrack)
+              : undefined) ||
             fallback ||
             pageLanguage,
         );

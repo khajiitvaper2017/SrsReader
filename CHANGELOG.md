@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.12 (2026-12-06)
+
+### Changes
+
+- Restore a Google Drive collection directly from the first-run setup screen.
+
+### Fixes
+
+- Use the subtitle track’s language when short asbplayer cues are too brief to identify, and keep dictionary lookups accessible in fullscreen.
+- Keep the selected collection when retrying interrupted Google Drive sync, avoid duplicate uploads, and restore the chosen copy’s synced settings while preserving device-only preferences.
+
 ## 0.3.11 (2026-12-06)
 
 ### Fixes

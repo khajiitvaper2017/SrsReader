@@ -211,6 +211,8 @@ async function assertAccount() {
   return auth.account;
 }
 const collectionKind = "collection";
+const decisionId = "collection-decision";
+type SavedDecision = SyncDecision & { id: typeof decisionId; name: string };
 const collectionProperties = (hash: string) => ({
   srsKind: collectionKind,
   hash,
@@ -335,6 +337,7 @@ async function acknowledgeUpload(
       id: "collection-base",
       account: outgoing.account,
       file: file.id,
+      hash: outgoing.hash,
       generation: outgoing.generation,
       mediaGeneration: outgoing.mediaGeneration,
     });
@@ -386,7 +389,7 @@ async function synchronize(decision?: SyncDecision) {
     CollectionBase | undefined;
   const { generation, mediaGeneration } = await localVersions();
   const current = base?.account === account ? base : undefined;
-  const empty = !current && (await collectionIsEmpty());
+  const empty = !current && generation === 0 && (await collectionIsEmpty());
   const dirty = current ? generation !== current.generation : !empty;
   const legacy =
     !heads.length &&
@@ -397,17 +400,28 @@ async function synchronize(decision?: SyncDecision) {
     );
   const parents = copies.map(({ id }) => id).sort();
   const head = heads[0];
-  const conflict =
-    heads.length > 1 || (head && dirty && head.id !== current?.file);
+  const headHash = head?.appProperties?.hash;
+  // A cloud conflict winner can be republished with identical bytes under a new Drive ID.
+  const matchesBase =
+    !!current &&
+    !!head &&
+    (head.id === current.file || (!!headHash && headHash === current.hash));
+  const conflict = heads.length > 1 || (head && dirty && !matchesBase);
   const kind = legacy ? "upgrade" : conflict ? "conflict" : undefined;
   const canUpload = legacy ? !(await collectionIsEmpty()) : !empty;
-  const token = JSON.stringify([account, generation, kind, parents, canUpload]);
+  const token = JSON.stringify([account, generation, kind, parents]);
+  let saved = (await db.syncMeta.get(decisionId)) as SavedDecision | undefined;
+  if (saved && saved.token !== token) {
+    await db.syncMeta.delete(decisionId);
+    saved = undefined;
+  }
+  const requested = decision ?? saved;
   if (
     kind &&
-    (decision?.token !== token ||
-      !(decision.keep === "local"
+    (requested?.token !== token ||
+      !(requested.keep === "local"
         ? canUpload
-        : heads.some(({ id }) => id === decision.keep)))
+        : heads.some(({ id }) => id === requested.keep)))
   ) {
     choice = {
       kind,
@@ -424,10 +438,20 @@ async function synchronize(decision?: SyncDecision) {
     choice = null;
     return;
   }
+  if (kind && requested && saved?.keep !== requested.keep) {
+    // Reuse the same publication name if resolving a conflict is interrupted.
+    saved = {
+      id: decisionId,
+      token: requested.token,
+      keep: requested.keep,
+      name: `collection.${crypto.randomUUID()}.json.gz`,
+    };
+    await db.syncMeta.put(saved);
+  }
   choice = null;
 
-  const selected = kind ? heads.find(({ id }) => id === decision?.keep) : head;
-  const uploadLocal = kind ? decision?.keep === "local" : dirty;
+  const selected = kind ? heads.find(({ id }) => id === saved?.keep) : head;
+  const uploadLocal = kind ? saved?.keep === "local" : dirty;
   const remove = new Set(replaced);
   if (uploadLocal) {
     if (
@@ -444,16 +468,20 @@ async function synchronize(decision?: SyncDecision) {
         generation,
         parents,
         mediaGeneration,
-        includeMediaHashes: mediaGeneration !== current?.mediaGeneration,
+        includeMediaHashes:
+          !matchesBase || mediaGeneration !== current?.mediaGeneration,
       });
       outgoing = (await db.syncMeta.get(outgoingId)) as PackedSync;
     }
     if (generation !== (await localVersions()).generation)
       throw new Error("sync_collection_changed");
-    const file = await publishCollection(outgoing, files);
+    const matching =
+      heads.length === 1 && headHash === outgoing.hash ? head : undefined;
+    if (matching) await discardDriveUpload(outgoing.account, outgoing.name);
+    const file = matching ?? (await publishCollection(outgoing, files));
     await acknowledgeUpload(outgoing, file, files);
-    for (const id of parents) remove.add(id);
-  } else if (selected && (selected.id !== current?.file || kind)) {
+    for (const id of parents) if (id !== file.id) remove.add(id);
+  } else if (selected && (!matchesBase || kind)) {
     const hash = selected.appProperties?.hash;
     if (!hash || !/^[a-f0-9]{64}$/.test(hash))
       throw new Error("sync_invalid_snapshot");
@@ -472,17 +500,15 @@ async function synchronize(decision?: SyncDecision) {
         id: "collection-base",
         account,
         file: selected.id,
+        hash,
         generation,
         mediaGeneration,
       },
     });
-    if (outgoing) {
-      await discardDriveUpload(outgoing.account, outgoing.name);
-      await clearOutgoing();
-    }
+    if (outgoing) await discardDriveUpload(outgoing.account, outgoing.name);
     await notify();
     await notify(undefined, "settings");
-    if (heads.length > 1) {
+    if (heads.length > 1 && saved) {
       const pinned = await publishCollection(
         {
           id: outgoingId,
@@ -492,7 +518,7 @@ async function synchronize(decision?: SyncDecision) {
           mediaGeneration,
           hash,
           blob,
-          name: `collection.${crypto.randomUUID()}.json.gz`,
+          name: saved.name,
         },
         files,
       );
@@ -500,6 +526,7 @@ async function synchronize(decision?: SyncDecision) {
         id: "collection-base",
         account,
         file: pinned.id,
+        hash,
         generation,
         mediaGeneration,
       });
@@ -515,9 +542,10 @@ async function synchronize(decision?: SyncDecision) {
     files.splice(files.indexOf(file), 1);
   }
   if (obsolete.length) await saveDriveFiles(account, files);
-  transfer.lastSuccess = Date.now();
   await transferMedia(account, files);
   await cleanupMedia();
+  await db.syncMeta.delete(decisionId);
+  transfer.lastSuccess = Date.now();
   transfer.storage = driveStorageUsage(files);
   transfer.failures = 0;
   transfer.retryAt = 0;
@@ -570,6 +598,7 @@ async function recordFailure(error: unknown, reportError = true) {
     await browser.alarms.create(retryAlarm, { when: transfer.retryAt });
   }
   await persist();
+  return temporary;
 }
 export async function syncStatus(): Promise<SyncStatus> {
   await initialize();
@@ -644,7 +673,9 @@ export async function syncNow(decision?: SyncDecision) {
         await synchronize({ token: "", keep: "" });
       }
     } catch (error) {
-      await recordFailure(error);
+      const retryable = await recordFailure(error);
+      if (!retryable && !cancelled && !transfer.authorizationRequired)
+        await db.syncMeta.delete(decisionId);
       throw error;
     } finally {
       progress = null;

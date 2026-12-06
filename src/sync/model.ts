@@ -32,6 +32,7 @@ export type CollectionBase = {
   id: "collection-base";
   account: string;
   file: string;
+  hash?: string;
   generation: number;
   mediaGeneration: number;
 };

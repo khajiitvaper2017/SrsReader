@@ -108,6 +108,14 @@ export async function prepareMedia() {
 }
 
 export async function applyMediaList(items: MediaItem[]) {
+  const retainedHashes = new Set(items.map(({ hash }) => hash));
+  const uploads = await db.syncMeta
+    .where("id")
+    .startsWith(uploadPrefix)
+    .primaryKeys();
+  await db.syncMeta.bulkDelete(
+    uploads.filter((id) => !retainedHashes.has(id.slice(uploadPrefix.length))),
+  );
   const prior = new Map(
     (await db.syncMedia.toArray()).map((row) => [row.key, row]),
   );

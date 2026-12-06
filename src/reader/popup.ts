@@ -68,7 +68,7 @@ export function createPopup(
     container.dataset.srsReaderPopup = "";
     container.hidden = true;
     container.append(popup);
-    document.documentElement.append(container);
+    (document.fullscreenElement ?? document.documentElement).append(container);
     return popup;
   }
   function release() {
@@ -238,7 +238,9 @@ export function createPopup(
     };
     if (!container.isConnected) {
       container.append(popup);
-      document.documentElement.append(container);
+      (document.fullscreenElement ?? document.documentElement).append(
+        container,
+      );
     }
     reposition();
     observer.observe(container);

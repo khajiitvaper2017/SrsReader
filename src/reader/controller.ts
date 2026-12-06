@@ -172,6 +172,10 @@ export function startReader(
     if (document.hidden && !popup.element) popup.close(true);
     if (!document.hidden) preloadPopup();
   });
+  ctx.addEventListener(document, "fullscreenchange", () => {
+    popup.close(true);
+    preloadPopup();
+  });
   ctx.addEventListener(window, "pageshow", (event) => {
     if (event.persisted) scanner.restoreCoverage();
   });

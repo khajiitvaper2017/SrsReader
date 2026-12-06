@@ -1,5 +1,5 @@
 import { db } from "@/platform/database/db";
-import { authStatus, GoogleAuthError } from "@/sync/auth";
+import { authStatus, driveProject, GoogleAuthError } from "@/sync/auth";
 import { readSyncRows, replaceSyncRows } from "@/sync/metadata";
 import {
   DriveError,
@@ -15,6 +15,7 @@ const fileRows = "drive-cursor:files:";
 type DriveCursor = {
   id: typeof indexId;
   account: string;
+  project: string;
   pageToken: string;
 };
 type DriveIndex = DriveCursor & { files: DriveFile[] };
@@ -36,12 +37,13 @@ async function assertAccount(account: string, signal?: AbortSignal) {
 
 async function baseline(
   account: string,
+  project: string,
   signal: AbortSignal,
 ): Promise<DriveIndex> {
   // Establish the cursor first so events during the full scan cannot be lost.
   const pageToken = await getStartPageToken(account, signal);
   const files = await listFiles(account, signal);
-  return { id: indexId, account, files, pageToken };
+  return { id: indexId, account, project, files, pageToken };
 }
 
 async function applyChanges(
@@ -86,9 +88,11 @@ async function applyChanges(
 export async function readDriveFiles(account: string): Promise<DriveFile[]> {
   const signal = driveTransferSignal();
   await assertAccount(account, signal);
+  const project = driveProject();
+  if (!project) throw new GoogleAuthError("SYNC_NOT_CONFIGURED");
   const cached = await db.transaction("r", db.syncMeta, async () => {
     const cursor = (await db.syncMeta.get(indexId)) as DriveCursor | undefined;
-    if (cursor?.account !== account) return;
+    if (cursor?.account !== account || cursor.project !== project) return;
     return { ...cursor, files: await readSyncRows<DriveFile>(fileRows) };
   });
   let index: DriveIndex;
@@ -99,17 +103,25 @@ export async function readDriveFiles(account: string): Promise<DriveFile[]> {
       cached.pageToken &&
       Array.isArray(cached.files)
         ? cached
-        : await baseline(account, signal);
+        : await baseline(account, project, signal);
     index = await applyChanges(initial, signal);
   } catch (error) {
     if (!(error instanceof DriveError) || error.status !== 410) throw error;
     // A rejected cursor invalidates the whole baseline, not just its last page.
-    index = await applyChanges(await baseline(account, signal), signal);
+    index = await applyChanges(
+      await baseline(account, project, signal),
+      signal,
+    );
   }
   await assertAccount(account, signal);
   if (cached?.files !== index.files) await writeIndex(index);
   else if (cached.pageToken !== index.pageToken)
-    await db.syncMeta.put({ id: indexId, account, pageToken: index.pageToken });
+    await db.syncMeta.put({
+      id: indexId,
+      account,
+      project,
+      pageToken: index.pageToken,
+    });
   return index.files;
 }
 
@@ -120,7 +132,7 @@ export async function saveDriveFiles(
   await assertAccount(account);
   await db.transaction("rw", db.syncMeta, async () => {
     const index = (await db.syncMeta.get(indexId)) as DriveCursor | undefined;
-    if (index?.account !== account) return;
+    if (index?.account !== account || index.project !== driveProject()) return;
     // Own uploads/deletions are replayed idempotently by the next change poll.
     await writeIndex({
       ...index,

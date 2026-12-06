@@ -189,6 +189,7 @@ export async function applyCollection(
             await putSyncBatches(rows, data[table]);
           }
           await applyMediaList(data.media);
+          await clearOutgoing();
           await saveSettings(settings);
           for (const [id, preference] of Object.entries(
             settings.dictionaryPreferences,

@@ -1,4 +1,4 @@
-import { settingsSchema, type Settings } from "@/settings/model";
+import { defaults, settingsSchema, type Settings } from "@/settings/model";
 import { rwkvStatus } from "@/srs/engines/rwkv/cache";
 
 // Appearance, device voices, downloaded parser models and grants stay on this device.
@@ -23,12 +23,15 @@ export async function applyPortableSettings(
   current: Settings,
   value: Record<string, unknown>,
 ): Promise<Settings> {
-  const allowed = portableSettings(current);
+  const allowed = portableSettings(defaults);
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(allowed, key)) throw new Error("sync_invalid_data");
   }
   // Keep preferences for unavailable dictionaries: installations are local, IDs are portable.
-  const next = settingsSchema.parse({ ...current, ...value });
+  const deviceSettings = Object.fromEntries(
+    Object.entries(current).filter(([key]) => localOnly[key]),
+  );
+  const next = settingsSchema.parse({ ...deviceSettings, ...value });
   if (next.algorithm === "rwkv" && !(await rwkvStatus(next)).ready) {
     next.algorithm = current.algorithm;
   }

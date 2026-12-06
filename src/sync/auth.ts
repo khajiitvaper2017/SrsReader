@@ -93,6 +93,11 @@ function nativeIdentity() {
   return identity;
 }
 
+export function driveProject() {
+  const client = configuration()?.client;
+  return client?.match(/^(\d+)-/)?.[1] ?? client;
+}
+
 async function storedCredentials(): Promise<Credentials | undefined> {
   const [local, session] = await Promise.all([
     browser.storage.local.get(CREDENTIALS),

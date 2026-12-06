@@ -55,7 +55,9 @@ export function SettingsPage({
   const selected = sections.some((section) => section.value === tab)
     ? tab
     : "general";
-  const needsLanguageData = setup || selected === "dictionaries";
+  const setupSync = setup && selected === "sync";
+  const needsLanguageData =
+    (setup && !setupSync) || selected === "dictionaries";
   const needsDictionaries =
     needsLanguageData || selected === "reading" || selected === "review";
   const [visitedSections, setVisitedSections] = useState<string[]>([]);
@@ -199,8 +201,22 @@ export function SettingsPage({
       />
     </DictionarySettings>
   );
-  const content = setup ? (
+  const content = setupSync ? (
     <>
+      <SyncSettings />
+      <Group>
+        <Button component="a" href="#setup" variant="default">
+          {t("sync_back_to_setup")}
+        </Button>
+      </Group>
+    </>
+  ) : setup ? (
+    <>
+      <Group>
+        <Button component="a" href="#settings/sync" variant="default">
+          {t("sync_restore_during_setup")}
+        </Button>
+      </Group>
       <LanguageSettings settings={settings} onChange={update} setup />
       {withLanguagePicker(
         <Stack>
@@ -349,7 +365,7 @@ export function SettingsPage({
     <Stack>
       <PageHeader
         title={t(
-          setup
+          setup && !setupSync
             ? "setup"
             : sections.find((section) => section.value === selected)!.label,
         )}

@@ -70,6 +70,19 @@ export default defineConfig({
     ],
   }),
   hooks: {
+    "build:before"({ logger }) {
+      const projects = new Set(
+        [
+          process.env.WXT_GOOGLE_TEST_CLIENT_ID,
+          process.env.WXT_GOOGLE_PRODUCTION_CLIENT_ID,
+          process.env.WXT_GOOGLE_FIREFOX_CLIENT_ID,
+        ].flatMap((client) => client?.trim().match(/^(\d+)-/)?.[1] ?? []),
+      );
+      if (projects.size > 1)
+        logger.warn(
+          "Google Drive sync clients are configured in different Google Cloud projects. Builds can share a collection only when their clients belong to the same project.",
+        );
+    },
     "entrypoints:grouped"(_wxt, groups) {
       // Shared chunks make every page wait on many slow Android file-picker reads.
       for (let index = groups.length - 1; index >= 0; index--) {

@@ -301,6 +301,7 @@ export function App() {
                   settings={settings}
                   setSettings={setSettings}
                   tasks={tasks}
+                  tab={page === "settings/sync" ? "sync" : undefined}
                   language={params.get("language") || undefined}
                   dictionaryTab={params.get("dictionary") || undefined}
                   setup
