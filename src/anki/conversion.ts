@@ -4,7 +4,6 @@ import { lookupCardWord } from "@/cards/dictionary-word";
 import { reviewAnswerMaxLength, type FieldBindings } from "@/cards/model";
 import { germanNounField } from "@/cards/noun-article";
 import { prepareDictionarySnapshot } from "@/cards/snapshot";
-import { fieldText as noteFieldText } from "@/cards/storage";
 import { fieldText } from "@/cards/template";
 import {
   matchesImportedGender,
@@ -75,7 +74,7 @@ export function ankiPartOfSpeech(values: string[], bindings: FieldBindings) {
 
 export function ankiReviewAnswer(values: string[], bindings: FieldBindings) {
   if (bindings.definitions === undefined) return;
-  const answer = noteFieldText(
+  const answer = fieldText(
     (values[bindings.definitions] ?? "")
       .replace(/\[sound:[^\]]*\]/g, "")
       .replace(/<\/(?:div|p|li)>/gi, "<br>"),

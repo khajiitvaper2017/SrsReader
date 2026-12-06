@@ -66,9 +66,13 @@ const emptyTransfer = (): SyncTransferState => ({
   error: null,
   authorizationRequired: false,
   failures: 0,
+  authFailures: 0,
   retryAt: 0,
   storage: null,
 });
+// Silent renewal can fail briefly (startup, offline, a stale Chrome token).
+// Background syncs retry before asking the user to sign in again.
+const silentAuthAttempts = 4;
 let transfer = emptyTransfer();
 let initialized: Promise<void> | undefined;
 let active: Promise<void> | undefined;
@@ -391,13 +395,6 @@ async function synchronize(decision?: SyncDecision) {
   const current = base?.account === account ? base : undefined;
   const empty = !current && generation === 0 && (await collectionIsEmpty());
   const dirty = current ? generation !== current.generation : !empty;
-  const legacy =
-    !heads.length &&
-    files.some(
-      (file) =>
-        file.appProperties?.srsKind === "snapshot" ||
-        file.appProperties?.srsKind === "media-snapshot",
-    );
   const parents = copies.map(({ id }) => id).sort();
   const head = heads[0];
   const headHash = head?.appProperties?.hash;
@@ -406,10 +403,9 @@ async function synchronize(decision?: SyncDecision) {
     !!current &&
     !!head &&
     (head.id === current.file || (!!headHash && headHash === current.hash));
-  const conflict = heads.length > 1 || (head && dirty && !matchesBase);
-  const kind = legacy ? "upgrade" : conflict ? "conflict" : undefined;
-  const canUpload = legacy ? !(await collectionIsEmpty()) : !empty;
-  const token = JSON.stringify([account, generation, kind, parents]);
+  const conflict = heads.length > 1 || (!!head && dirty && !matchesBase);
+  const canUpload = !empty;
+  const token = JSON.stringify([account, generation, conflict, parents]);
   let saved = (await db.syncMeta.get(decisionId)) as SavedDecision | undefined;
   if (saved && saved.token !== token) {
     await db.syncMeta.delete(decisionId);
@@ -417,14 +413,13 @@ async function synchronize(decision?: SyncDecision) {
   }
   const requested = decision ?? saved;
   if (
-    kind &&
+    conflict &&
     (requested?.token !== token ||
       !(requested.keep === "local"
         ? canUpload
         : heads.some(({ id }) => id === requested.keep)))
   ) {
     choice = {
-      kind,
       token,
       canUpload,
       copies: heads.map(({ id, createdTime }) => ({
@@ -434,11 +429,11 @@ async function synchronize(decision?: SyncDecision) {
     };
     return;
   }
-  if (!kind && decision) {
+  if (!conflict && decision) {
     choice = null;
     return;
   }
-  if (kind && requested && saved?.keep !== requested.keep) {
+  if (conflict && requested && saved?.keep !== requested.keep) {
     // Reuse the same publication name if resolving a conflict is interrupted.
     saved = {
       id: decisionId,
@@ -450,8 +445,8 @@ async function synchronize(decision?: SyncDecision) {
   }
   choice = null;
 
-  const selected = kind ? heads.find(({ id }) => id === saved?.keep) : head;
-  const uploadLocal = kind ? saved?.keep === "local" : dirty;
+  const selected = conflict ? heads.find(({ id }) => id === saved?.keep) : head;
+  const uploadLocal = conflict ? saved?.keep === "local" : dirty;
   const remove = new Set(replaced);
   if (uploadLocal) {
     if (
@@ -481,7 +476,7 @@ async function synchronize(decision?: SyncDecision) {
     const file = matching ?? (await publishCollection(outgoing, files));
     await acknowledgeUpload(outgoing, file, files);
     for (const id of parents) if (id !== file.id) remove.add(id);
-  } else if (selected && (!matchesBase || kind)) {
+  } else if (selected && (!matchesBase || conflict)) {
     const hash = selected.appProperties?.hash;
     if (!hash || !/^[a-f0-9]{64}$/.test(hash))
       throw new Error("sync_invalid_snapshot");
@@ -548,6 +543,7 @@ async function synchronize(decision?: SyncDecision) {
   transfer.lastSuccess = Date.now();
   transfer.storage = driveStorageUsage(files);
   transfer.failures = 0;
+  transfer.authFailures = 0;
   transfer.retryAt = 0;
   transfer.error = null;
   transfer.authorizationRequired = false;
@@ -555,20 +551,23 @@ async function synchronize(decision?: SyncDecision) {
   await persist();
 }
 
-async function recordFailure(error: unknown, reportError = true) {
+async function recordFailure(error: unknown, background = false) {
   const code = errorCode(error);
   const status =
     error instanceof Error && "status" in error ? Number(error.status) : 0;
-  transfer.authorizationRequired =
-    status === 401 ||
-    [
-      "SYNC_AUTH_REQUIRED",
-      "SYNC_AUTH_SCOPE",
-      "SYNC_ACCOUNT_CHANGED",
-      "SYNC_PERMISSION_REQUIRED",
-    ].includes(code);
-  if (reportError || transfer.authorizationRequired) transfer.error = code;
+  const userAction = [
+    "SYNC_AUTH_SCOPE",
+    "SYNC_ACCOUNT_CHANGED",
+    "SYNC_PERMISSION_REQUIRED",
+  ].includes(code);
+  const renewalFailed = status === 401 || code === "SYNC_AUTH_REQUIRED";
+  if (renewalFailed && background) transfer.authFailures++;
+  const retryAuth =
+    renewalFailed && background && transfer.authFailures < silentAuthAttempts;
+  transfer.authorizationRequired = userAction || (renewalFailed && !retryAuth);
+  if (!retryAuth) transfer.error = code;
   const temporary =
+    retryAuth ||
     code === "SYNC_NETWORK" ||
     isLargeValueReadError(error) ||
     error instanceof TypeError ||
@@ -581,7 +580,7 @@ async function recordFailure(error: unknown, reportError = true) {
   if (
     temporary &&
     !transfer.authorizationRequired &&
-    transfer.automatic &&
+    (transfer.automatic || retryAuth) &&
     !cancelled
   ) {
     transfer.failures++;
@@ -636,13 +635,14 @@ export async function refreshSyncStorage() {
         checkCancelled();
         await assertAccount();
         transfer.storage = driveStorageUsage(files);
+        transfer.authFailures = 0;
         if (transfer.authorizationRequired) {
           transfer.authorizationRequired = false;
           transfer.error = null;
         }
         await persist();
       } catch (error) {
-        await recordFailure(error);
+        await recordFailure(error, true);
         throw error;
       }
     },
@@ -655,7 +655,7 @@ export async function refreshSyncStorage() {
     await changed();
   }
 }
-export async function syncNow(decision?: SyncDecision) {
+export async function syncNow(decision?: SyncDecision, background = false) {
   await initialize();
   if (storageRequest) await storageRequest.catch(() => {});
   if (active) return active;
@@ -673,7 +673,7 @@ export async function syncNow(decision?: SyncDecision) {
         await synchronize({ token: "", keep: "" });
       }
     } catch (error) {
-      const retryable = await recordFailure(error);
+      const retryable = await recordFailure(error, background);
       if (!retryable && !cancelled && !transfer.authorizationRequired)
         await db.syncMeta.delete(decisionId);
       throw error;
@@ -708,6 +708,7 @@ export async function connectSync(replaceAccount = false) {
     transfer.authorizationRequired = false;
     transfer.error = null;
     transfer.failures = 0;
+    transfer.authFailures = 0;
     transfer.retryAt = 0;
     await persist();
   } catch (error) {
@@ -833,7 +834,7 @@ export async function automaticSync(reconnect = false) {
     reviewSyncLock,
     { ifAvailable: true },
     async (lock) => {
-      if (lock) await syncNow().catch(() => {});
+      if (lock) await syncNow(undefined, true).catch(() => {});
     },
   );
 }

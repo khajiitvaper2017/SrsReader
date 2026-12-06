@@ -148,14 +148,24 @@ export function createPopup(
     anchor = (
       node instanceof Element ? node : node.parentElement
     ) as HTMLElement;
+    const rootStyle = getComputedStyle(document.documentElement);
+    // Body overflow moves to the viewport when the root's overflow is visible.
+    const bodyClips =
+      rootStyle.overflowX !== "visible" || rootStyle.overflowY !== "visible";
     for (
       let parent: Element | null = anchor;
-      parent && parent !== document.scrollingElement;
+      parent &&
+      parent !== document.scrollingElement &&
+      parent !== document.documentElement;
       parent = parent.parentElement
     ) {
       const style = getComputedStyle(parent);
-      const x = style.overflowX !== "visible";
-      const y = style.overflowY !== "visible";
+      // Overflow does not clip inline or display: contents elements.
+      const clips =
+        (parent !== document.body || bodyClips) &&
+        !["inline", "contents"].includes(style.display);
+      const x = clips && style.overflowX !== "visible";
+      const y = clips && style.overflowY !== "visible";
       if (x || y) clipping.push({ element: parent, x, y });
       if (style.position === "fixed") break;
     }

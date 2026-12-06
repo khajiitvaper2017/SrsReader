@@ -9,7 +9,10 @@ import {
 } from "@zip.js/zip.js";
 import Dexie, { type Table } from "dexie";
 import { exportDB, importInto, peakImportFile } from "dexie-export-import";
-import { installMigrations } from "@/platform/database/migrations";
+import {
+  defineSchema,
+  oldestSupportedVersion,
+} from "@/platform/database/schema";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { getSettings } from "@/settings/store";
@@ -158,7 +161,10 @@ export async function readFull(
     const manifest = fullManifestSchema.parse(
       JSON.parse(await manifestFile.getData(new TextWriter())),
     );
-    if (manifest.databaseVersion < 23 || manifest.databaseVersion > db.verno)
+    if (
+      manifest.databaseVersion < oldestSupportedVersion ||
+      manifest.databaseVersion > db.verno
+    )
       throw new Error(t("full_backup_version"));
     const database = await databaseFile.getData(
       new BlobWriter("application/json"),
@@ -172,7 +178,7 @@ export async function readFull(
       throw new Error(t("full_backup_invalid"));
     const meta = await peakImportFile(database);
     staged = new Dexie(name);
-    installMigrations(staged, manifest.databaseVersion);
+    defineSchema(staged, manifest.databaseVersion);
     const expected = staged.tables.filter(
       (table) => !transientTables.includes(table.name),
     );
@@ -244,7 +250,7 @@ export async function readFull(
     if (staged.verno < db.verno) {
       staged.close();
       staged = new Dexie(name);
-      installMigrations(staged);
+      defineSchema(staged);
       await staged.open();
     }
     validateCardReferences(

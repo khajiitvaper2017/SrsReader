@@ -3,7 +3,7 @@ import type { DBCoreTransaction, Dexie } from "dexie";
 export const mediaLinkPrefix = "sync-merge-media:";
 export type MediaLink = { syncMedia: string; mime?: string };
 
-export function isMediaLink(value: unknown): value is MediaLink {
+function isMediaLink(value: unknown): value is MediaLink {
   return (
     !!value &&
     typeof value === "object" &&
@@ -13,7 +13,7 @@ export function isMediaLink(value: unknown): value is MediaLink {
   );
 }
 
-export function resolveMediaLink(link: MediaLink, row: unknown): Blob {
+function resolveMediaLink(link: MediaLink, row: unknown): Blob {
   if (
     !row ||
     typeof row !== "object" ||

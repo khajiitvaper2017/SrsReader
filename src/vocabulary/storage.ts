@@ -5,7 +5,6 @@ import { cardEncounterKey, readingCardIdentity } from "@/cards/encounter-key";
 import {
   deleteCards,
   ensureReaderCard,
-  fieldText,
   noteHeadword,
   getCardDocument,
   readingCard,
@@ -13,6 +12,7 @@ import {
   saveCustomFields,
   selectCardForReading,
 } from "@/cards/storage";
+import { fieldText } from "@/cards/template";
 import { escapeHtml } from "@/cards/defaults";
 import { definitionSenses } from "@/dictionaries/definitions";
 import { t } from "@/shared/i18n/i18n";

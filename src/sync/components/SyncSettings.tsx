@@ -279,25 +279,13 @@ export function SyncSettings() {
         <Modal
           opened={choice.token !== dismissed && !replaceAccount}
           onClose={() => setDismissed(choice.token)}
-          title={t(
-            choice.kind === "upgrade"
-              ? "sync_upgrade_title"
-              : "sync_choose_copy",
-          )}
+          title={t("sync_choose_copy")}
           withCloseButton={false}
           centered
           data-srs-reader
         >
           <Stack gap="sm">
-            <Text variant="supporting">
-              {t(
-                choice.kind === "upgrade"
-                  ? choice.canUpload
-                    ? "sync_upgrade_help"
-                    : "sync_upgrade_empty"
-                  : "sync_choice_help",
-              )}
-            </Text>
+            <Text variant="supporting">{t("sync_choice_help")}</Text>
             {choice.copies.length > 1 && (
               <Radio.Group
                 value={selected}

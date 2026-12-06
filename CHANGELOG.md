@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.13 (2026-12-06)
+
+### Changes
+
+- Chromium builds, unpacked or from the Chrome Web Store, now share the Web Store extension ID and one Google Drive sign-in. Installs under the previous unpacked ID start empty: restore a full backup or your Google Drive collection after updating.
+
+### Fixes
+
+- Show that Google Drive needs you to sign in again only when automatic sync cannot recover on its own. Brief sign-in failures now retry in the background.
+- Parse asbplayer subtitle cues once, ahead of playback, so the player and subtitle list color words immediately.
+- Keep the lookup popup visible on pages such as YouTube whose body or inline elements report overflow without clipping.
+- Read card fields the same way everywhere, including named HTML entities such as `&eacute;`.
+- Stop writing translated text to the browser console.
+- Full backups from before database version 28 can no longer be restored.
+
 ## 0.3.12 (2026-12-06)
 
 ### Changes

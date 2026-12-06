@@ -9,7 +9,7 @@ export const timestampSchema = z
   .finite()
   .min(-8640000000000000)
   .max(8640000000000000);
-export const currentScheduleSchema = z
+const currentScheduleSchema = z
   .object({
     dueAt: timestampSchema,
     lastReviewAt: timestampSchema.nullable(),

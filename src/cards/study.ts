@@ -45,7 +45,7 @@ function lexicalClass(meanings: Meaning[], imported: string[]) {
   return noun === verb ? undefined : noun ? "noun" : "verb";
 }
 
-export function cardStudyDetails(
+function cardStudyDetails(
   language: string,
   meanings: Meaning[],
   inflections: DictionaryInflection[],

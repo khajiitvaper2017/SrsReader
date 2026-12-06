@@ -63,8 +63,9 @@
 
 ## Google Drive build configuration
 
+- Every Chromium build, unpacked or Store, uses the Chrome Web Store extension ID `oephpfiglpdbghjnodbidmhikgdeoepl`. They share browser data and one OAuth client.
 - For Drive-enabled builds, enable the Drive API and register both OAuth clients in one Google Cloud project. Keep these build-time values in an untracked `.env.local`:
-  - `WXT_GOOGLE_TEST_CLIENT_ID`: Chrome Extension OAuth client for extension ID `nlmfchmfabficodmhaioejabcbdaekjh`.
+  - `WXT_GOOGLE_CHROMIUM_CLIENT_ID`: Chrome Extension OAuth client for extension ID `oephpfiglpdbghjnodbidmhikgdeoepl`.
   - `WXT_GOOGLE_FIREFOX_CLIENT_ID`: Web application OAuth client for Firefox.
   - `WXT_GOOGLE_REDIRECT_URI`: Exact HTTPS callback registered for Firefox on an authorized, verified domain.
 - Both clients request `drive.appdata`, `openid`, and `email`. Do not include a client secret. Without client configuration, sync connection is disabled.
@@ -77,7 +78,7 @@
 - `src/app/` contains app navigation and pages. `src/reader/` scans text and controls website lookups. `src/lookup/` renders word details and nested dictionary lookups.
 - Keep feature code in its own folder, such as `dictionaries/`, `languages/`, `vocabulary/`, `srs/`, or `audio/`. Put React components in `components/` and hooks in `hooks/`.
 - Follow each feature's existing `client.ts`, `contracts.ts`, and `commands.ts` pattern for background requests. `src/background/` routes requests and broadcasts changes.
-- `src/platform/` contains browser messaging, database storage, migrations, and write locks. Reuse these services.
+- `src/platform/` contains browser messaging, database storage and schema, and write locks. Reuse these services.
 - `src/shared/` contains shared UI, the Mantine theme, styles, and translations. Update both `src/shared/i18n/locales/en.json` and `uk.json` for UI text.
 - `wxt.config.ts` defines extension permissions, browser settings, and bundled assets. `public/` contains static assets.
 

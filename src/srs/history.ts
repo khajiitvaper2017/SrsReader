@@ -8,7 +8,7 @@ import { cardSchema } from "@/cards/model";
 import { z } from "zod";
 import { fsrsVersionSchema } from "@/srs/fsrs-config";
 
-export const fsrsLogSchema = z.object({
+const fsrsLogSchema = z.object({
   cardId: z.union([z.string(), z.number()]),
   dueAt: timestampSchema,
   lastReviewAt: timestampSchema.nullable(),

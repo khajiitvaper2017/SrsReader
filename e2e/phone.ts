@@ -97,6 +97,7 @@ try {
         throw new AggregateError(
           [error, restoreError],
           `Update and rollback failed. The original extension backup remains at ${backup}.`,
+          { cause: restoreError },
         );
       }
       throw error;

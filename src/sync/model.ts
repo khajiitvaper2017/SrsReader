@@ -24,7 +24,6 @@ export type MediaIndexRow = {
 };
 export type SyncChoice = {
   token: string;
-  kind: "conflict" | "upgrade";
   canUpload: boolean;
   copies: { id: string; created?: string }[];
 };
@@ -81,6 +80,8 @@ export type SyncTransferState = {
   error: string | null;
   authorizationRequired: boolean;
   failures: number;
+  /** Consecutive silent token renewals that failed in background syncs. */
+  authFailures: number;
   retryAt: number;
   storage: SyncStorage | null;
 };

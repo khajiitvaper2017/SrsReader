@@ -4,46 +4,36 @@ import { escapeHtml } from "@/cards/snapshot";
 import { isPhoneticReading } from "@/dictionaries/pronunciation";
 import { t } from "@/shared/i18n/i18n";
 
-export function fieldText(value: string): string {
-  return value
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
-    .replace(/<(rt|rp)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(
-      /&(?:amp|lt|gt|quot|apos|#39|nbsp|#(\d+)|#x([\da-f]+));/gi,
-      (entity, decimal, hex) => {
-        if (decimal || hex) {
-          const code = parseInt(decimal || hex, hex ? 16 : 10);
-          return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
-        }
-        return (
-          {
-            "&amp;": "&",
-            "&lt;": "<",
-            "&gt;": ">",
-            "&quot;": '"',
-            "&apos;": "'",
-            "&#39;": "'",
-            "&nbsp;": " ",
-          }[entity.toLowerCase()] || entity
-        );
-      },
-    )
-    .trim();
+function decodeEntities(text: string) {
+  return text.includes("&")
+    ? (
+        parseHTML(`<html><body>${text}</body></html>`).document.body
+          .textContent ?? ""
+      ).replaceAll("\u00a0", " ")
+    : text;
+}
+
+// Plain text of an HTML note field: furigana annotations and scripts are dropped.
+export function fieldText(value: string, trim = true): string {
+  const text = decodeEntities(
+    value
+      .replace(
+        /<!--[\s\S]*?-->|<(script|style|rt|rp)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+        "",
+      )
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]*>/g, ""),
+  );
+  return trim ? text.trim() : text;
 }
 
 function templateText(value: string): string {
-  const stripped = value.replace(
-    /<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>|<[^>]*>/gi,
-    "",
+  return decodeEntities(
+    value.replace(
+      /<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>|<[^>]*>/gi,
+      "",
+    ),
   );
-  return stripped.includes("&")
-    ? (
-        parseHTML(`<html><body>${stripped}</body></html>`).document.body
-          .textContent ?? ""
-      ).replaceAll("\u00a0", " ")
-    : stripped;
 }
 
 export type RenderOptions = {

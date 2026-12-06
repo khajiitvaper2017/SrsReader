@@ -1,6 +1,19 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignore": [".trail/**"],
-  // WXT copies this package's worker files in build:publicAssets.
-  "ignoreDependencies": ["@browsermt/bergamot-translator"],
+  "workspaces": {
+    ".": {
+      // validation.ts: the `zod` build alias in wxt.config.ts.
+      // wxt.store.config.ts: `pnpm zip:store` passes it through --config.
+      "entry": ["src/platform/validation.ts", "wxt.store.config.ts"],
+      // WXT copies this package's worker files in build:publicAssets.
+      "ignoreDependencies": ["@browsermt/bergamot-translator"],
+      // Android platform tool used by `pnpm phone:update`.
+      "ignoreBinaries": ["adb"],
+    },
+    "site": {
+      // SSR entry in the site's build script.
+      "entry": ["src/prerender.tsx"],
+    },
+  },
 }

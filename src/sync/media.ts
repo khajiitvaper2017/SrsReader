@@ -5,11 +5,11 @@ import { withoutSyncTracking } from "@/sync/tracking";
 import { outgoingHashes, putSyncBatches } from "@/sync/metadata";
 import { mediaHash } from "@/sync/transfer";
 
-export const mediaTables = ["audio", "cardAssets"] as const;
+const mediaTables = ["audio", "cardAssets"] as const;
 export const contentPrefix = mediaLinkPrefix + "sha256:";
 export const uploadPrefix = "collection-media-upload:";
 
-export function indexRow(item: MediaItem, missing?: 1): MediaIndexRow {
+function indexRow(item: MediaItem, missing?: 1): MediaIndexRow {
   return {
     table: item.table,
     key: mediaKey(item.table, item.data.id),
@@ -20,7 +20,7 @@ export function indexRow(item: MediaItem, missing?: 1): MediaIndexRow {
   };
 }
 
-export async function saveContent(hash: string, blob: Blob) {
+async function saveContent(hash: string, blob: Blob) {
   const id = contentPrefix + hash;
   if (!(await db.syncMeta.where("id").equals(id).count()))
     await db.syncMeta.put({ id, blob });

@@ -11,10 +11,6 @@ import { audioInfoSchema } from "@/audio/model";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { discardStagedAnkiMedia } from "@/sync/tracking";
-import {
-  detachRetiredDictionary,
-  removeRetiredDictionaryPreferences,
-} from "@/platform/database/migrations";
 import { settingsSchema } from "@/settings/model";
 import { getSettings } from "@/settings/store";
 import { saveBlob } from "@/shared/download";
@@ -69,7 +65,6 @@ export async function readSettings(file: File) {
       settings: settingsSchema,
     })
     .parse(JSON.parse(await file.text()));
-  removeRetiredDictionaryPreferences(settings);
   return settings;
 }
 
@@ -215,7 +210,6 @@ export function validateLearningRows(data: z.infer<typeof learningRowsSchema>) {
     )
   )
     throw new Error(t("invalid_word_identities_in_learning_archive"));
-  for (const deck of data.decks) detachRetiredDictionary(deck);
   validateCardReferences(
     data.noteTypes,
     data.notes,

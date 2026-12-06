@@ -1,6 +1,7 @@
 import { detectLanguages } from "@/languages/detection";
 
 const cueSelector = "[data-asb-subtitle-index][data-track]";
+const sourceSelector = ".asbplayer-offscreen";
 const trackLanguages = new WeakMap<
   Element,
   Promise<Map<string, string | null>>
@@ -10,9 +11,15 @@ export function asbplayerSubtitleTrack(element: Element | null | undefined) {
   return element?.closest(cueSelector)?.getAttribute("data-track");
 }
 
+// The offscreen copy holds every cue but is never shown. Parse it ahead of
+// playback for the player and subtitle list instead of coloring it.
+export function isAsbplayerSource(element: Element) {
+  return !!element.closest(sourceSelector);
+}
+
 export function asbplayerSubtitleLanguages(root: HTMLElement) {
   // asbplayer replaces this container when a new set of subtitles is loaded.
-  const source = root.querySelector(".asbplayer-offscreen");
+  const source = root.querySelector(sourceSelector);
   if (!source) return;
   const cached = trackLanguages.get(source);
   if (cached) return cached;

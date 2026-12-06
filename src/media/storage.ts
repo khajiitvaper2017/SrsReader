@@ -5,10 +5,10 @@ import { cardMediaId, cardMediaSchema, type CardMedia } from "@/media/model";
 import { assetId, type Card } from "@/cards/model";
 import {
   ensureReaderCard,
-  fieldText,
   getCardDocument,
   readingCard,
 } from "@/cards/storage";
+import { fieldText } from "@/cards/template";
 import { escapeHtml } from "@/cards/snapshot";
 
 const bindingFor = (kind: CardMedia["kind"]) =>

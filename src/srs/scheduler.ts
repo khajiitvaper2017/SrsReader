@@ -108,7 +108,7 @@ const weights = {
 
 export const fsrsScheduler = (version: Settings["fsrsVersion"]) =>
   `ts-fsrs@6.0.0/FSRS-${version}` as const;
-export const fsrsConfig = (version: Settings["fsrsVersion"]): FsrsConfig => ({
+const fsrsConfig = (version: Settings["fsrsVersion"]): FsrsConfig => ({
   version,
   weights: [...weights[version]],
 });
@@ -147,9 +147,9 @@ export function createScheduler(
   if (model.version === "7") return definitions["7"].create({ config });
   return definitions["6"].create({ config });
 }
-export type Fsrs = ReturnType<(typeof definitions)["6"]["create"]>;
-export type FsrsCard = ReturnType<Fsrs["newCard"]> & { stabilityFast?: number };
-export type FsrsLog = ReturnType<Fsrs["review"]>["revlog"] & {
+type Fsrs = ReturnType<(typeof definitions)["6"]["create"]>;
+type FsrsCard = ReturnType<Fsrs["newCard"]> & { stabilityFast?: number };
+type FsrsLog = ReturnType<Fsrs["review"]>["revlog"] & {
   stabilityFast?: number;
 };
 export type StoredFsrsLog = Omit<
@@ -179,7 +179,7 @@ export function toFsrsCard(id: string, card: Schedule, model: FsrsConfig) {
         : 0,
   };
 }
-export function fromFsrsCard(
+function fromFsrsCard(
   card: FsrsCard,
   model: FsrsConfig,
   settings: Settings,

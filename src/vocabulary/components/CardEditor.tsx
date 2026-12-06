@@ -13,7 +13,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { liveQuery } from "dexie";
 import type { CardDocument } from "@/cards/model";
-import { fieldText, getCardDocument, readingCard } from "@/cards/storage";
+import { getCardDocument, readingCard } from "@/cards/storage";
+import { fieldText } from "@/cards/template";
 import { NoteFieldsEditor } from "@/cards/components/NoteFieldsEditor";
 import type { ReadingContext, WordWithCards } from "@/vocabulary/model";
 import { CardFieldsEditor } from "@/vocabulary/components/CardFieldsEditor";

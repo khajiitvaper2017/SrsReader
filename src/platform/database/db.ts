@@ -10,7 +10,7 @@ import type {
   Phrase,
   Tag,
 } from "@/dictionaries/model";
-import { installMigrations } from "@/platform/database/migrations";
+import { defineSchema } from "@/platform/database/schema";
 import {
   installMediaLinks,
   type MediaLink,
@@ -86,7 +86,7 @@ class ReaderDatabase extends Dexie {
 
   constructor() {
     super("srs-reader");
-    installMigrations(this);
+    defineSchema(this);
     installMediaLinks(this);
     installSyncTracking(this);
   }

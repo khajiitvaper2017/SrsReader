@@ -25,7 +25,7 @@ const baseFields = [
   "Examples",
 ];
 export type CustomField = { name: string; value: string };
-export const readerLayoutCss =
+const readerLayoutCss =
   ".srs-sentence,.srs-definitions>[data-srs-pos]{text-align:center}";
 
 export function readerNoteType(customFields: CustomField[] = []): NoteType {

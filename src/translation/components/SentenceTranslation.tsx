@@ -82,15 +82,7 @@ export function TextTranslation({
   async function translate() {
     setShown(true);
     const cached = translationRef.current;
-    if (cached?.language === settings.nativeLanguage) {
-      console.info("[translation] text cache hit", {
-        text,
-        sourceLanguage: language,
-        targetLanguage: settings.nativeLanguage,
-        response: cached.text,
-      });
-      return;
-    }
+    if (cached?.language === settings.nativeLanguage) return;
     if (activeRequest.current) return;
     const request = {};
     activeRequest.current = request;

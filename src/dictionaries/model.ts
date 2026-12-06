@@ -87,7 +87,7 @@ export function isInflectionReference(definition: [string, string[]]) {
   );
 }
 
-export function entryLemmaReferences(
+function entryLemmaReferences(
   entry: Pick<Entry, "revisionId" | "definitions">,
 ) {
   const references = new Set<string>();

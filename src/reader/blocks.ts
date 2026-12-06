@@ -1,5 +1,6 @@
 import type { Part, ReaderConfiguration as Settings } from "@/reader/types";
 import { languageTag } from "@/languages/detection";
+import { isAsbplayerSource } from "@/reader/asbplayer";
 
 export const blockSelector =
   "p,li,h1,h2,h3,h4,h5,h6,td,th,blockquote,pre,figcaption,div,section,article,main,body";
@@ -57,6 +58,8 @@ export function createBlockReader(
       element,
       NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
     );
+    // The hidden subtitle source is read ahead of playback.
+    const source = isAsbplayerSource(element);
     let text = "";
     const parts: Part[] = [];
     const layoutContainers = new WeakMap<Element, Element>();
@@ -102,7 +105,7 @@ export function createBlockReader(
           parent.closest(excluded) ||
           (!includeOtherLanguages && !matchesLanguage(parent)) ||
           parent.matches("details:not([open])") ||
-          !parent.checkVisibility({ checkVisibilityCSS: true })
+          (!source && !parent.checkVisibility({ checkVisibilityCSS: true }))
             ? null
             : layoutContainer(parent);
         textContainers.set(parent, container);

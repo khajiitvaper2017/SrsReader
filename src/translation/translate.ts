@@ -164,11 +164,7 @@ async function translateText(
   targetLanguage: string,
   progress: (message: string) => void,
 ): Promise<string> {
-  console.info("[translation] input", { text, sourceLanguage, targetLanguage });
-  if (sourceLanguage === targetLanguage) {
-    console.info("[translation] same-language response", { text });
-    return text;
-  }
+  if (sourceLanguage === targetLanguage) return text;
   if (text.length > 30000)
     throw new Error(t("this_sentence_is_too_long_to_translate"));
   const options = { sourceLanguage, targetLanguage };
@@ -203,14 +199,7 @@ async function translateText(
         progress,
       );
       progress(t("translating"));
-      console.info("[translation] browser request", { text, ...options });
-      const response = await translator.translate(text);
-      console.info("[translation] browser response", {
-        text,
-        ...options,
-        response,
-      });
-      return response;
+      return await translator.translate(text);
     } catch (error) {
       console.warn("[translation] browser failed; using Bergamot", error);
       // Chrome can report a downloadable pair that it cannot create on this device.
@@ -231,7 +220,6 @@ async function translateText(
       const cache = await caches.open("translation-models");
       const key = `${url}?sha256=${checksum}`;
       const saved = await cache.match(key);
-      console.info("[translation] model cache", { key, hit: !!saved });
       if (saved) return saved.arrayBuffer();
       progress(t("downloading_translation_model"));
       const buffer = await super.fetch(url, checksum, options);
@@ -254,9 +242,7 @@ async function translateText(
       text,
       html: false,
     };
-    console.info("[translation] Bergamot request", request);
     const response = await translator.translate(request);
-    console.info("[translation] Bergamot response", { request, response });
     return response.target.text;
   } catch (error) {
     console.warn("[translation] Bergamot failed", error);

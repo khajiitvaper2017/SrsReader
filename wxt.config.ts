@@ -4,18 +4,14 @@ import { defineConfig } from "wxt";
 import en from "./src/shared/i18n/locales/en.json";
 import uk from "./src/shared/i18n/locales/uk.json";
 
-// Public key only: fixes the unpacked Chromium ID used by the Google Chrome
-// extension OAuth client. No signing key or OAuth client secret is bundled.
+// Public key only: gives every Chromium build the Chrome Web Store ID, so
+// unpacked and Store installs share data and the Drive OAuth client.
+// No signing key or OAuth client secret is bundled.
 const chromiumKey =
-  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyxu+YaR5pEgMuX0vWacW0ag8Ic36AA74q14jBYxChU0l8CtgYbOx4PmSUaW7e+z8gqKeEYCq47r/lWRF03joFYgnRLtOfsyUrZGuJVCznp7TyyWJdozvjiqjPZSirHc0+MZQ7Smw8fMZvNRuXyAy/5JKmx6m7+vAZtszIaqTs2MABSh5onlZWWep5dPEtPgz7qCHvD4/A75dxOAg1jc+/oql5dVutT4tWY+1lqWFuC8ssLOuz2jvW6/ziB19OEc8qUIz+10LnidvQtqSurlxHSb+E+tRaMVPEuF9Iud/cefvc7t7WWZ7ON1QLbZqS1mVha7z4gGzcHNxaiM762EIHwIDAQAB";
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3vgjQhccQe8aWQPT2iPShmkMKJpfFPn2t1iKWsoG6snXKJtVTBIV6B0bKCTTGFO0pNgbx3fPCLeaLYPaS8zGnbC8fAKZ6NFiJb9dZIYO2pvQ5nWrnERKYu66Sr6fadQqYhxjVt/fs6fQCFNsWchHe1C6dZA5NjvD5eSloGaGyifLI1xV5NWAgMvaZ6Xibotlis+MLCsye596xSZxpgOtVpg/T6s5oltZVcO6HvYgTpKpRh/0YBKwJIy90RJy7FKNfhTn+YaE8gzA7BcHpufI4cUv2hndfBoGNvDbMkvuCafS52Ib1eQM7a11m46FNf1YEG4VBrmdF/YgIqBu9U/nAQIDAQAB";
 
-function chromiumOAuth(mode: string) {
-  const clientId =
-    process.env[
-      mode === "store"
-        ? "WXT_GOOGLE_PRODUCTION_CLIENT_ID"
-        : "WXT_GOOGLE_TEST_CLIENT_ID"
-    ]?.trim();
+function chromiumOAuth() {
+  const clientId = process.env.WXT_GOOGLE_CHROMIUM_CLIENT_ID?.trim();
   if (!clientId) return {};
   return {
     oauth2: {
@@ -73,8 +69,7 @@ export default defineConfig({
     "build:before"({ logger }) {
       const projects = new Set(
         [
-          process.env.WXT_GOOGLE_TEST_CLIENT_ID,
-          process.env.WXT_GOOGLE_PRODUCTION_CLIENT_ID,
+          process.env.WXT_GOOGLE_CHROMIUM_CLIENT_ID,
           process.env.WXT_GOOGLE_FIREFOX_CLIENT_ID,
         ].flatMap((client) => client?.trim().match(/^(\d+)-/)?.[1] ?? []),
       );
@@ -134,13 +129,13 @@ export default defineConfig({
       });
     },
   },
-  manifest: ({ browser, mode }) => ({
+  manifest: ({ browser }) => ({
     name: "SrsReader",
     ...(browser === "chrome"
       ? {
           minimum_chrome_version: "125",
           key: chromiumKey,
-          ...chromiumOAuth(mode),
+          ...chromiumOAuth(),
         }
       : {}),
     default_locale: "en",

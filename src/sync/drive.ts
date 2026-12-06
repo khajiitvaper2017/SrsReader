@@ -12,7 +12,7 @@ export type DriveFile = {
   quotaBytesUsed?: string;
   trashed?: boolean;
 };
-export type DriveChange = {
+type DriveChange = {
   fileId: string;
   removed?: boolean;
   file?: DriveFile;

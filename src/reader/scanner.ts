@@ -22,7 +22,9 @@ import {
 import {
   asbplayerSubtitleLanguages,
   asbplayerSubtitleTrack,
+  isAsbplayerSource,
 } from "@/reader/asbplayer";
+import { createScanCache } from "@/reader/scan-cache";
 import {
   blockSelector,
   createBlockReader,
@@ -109,7 +111,7 @@ export function createScanner(
   let generation = 0;
   let session = crypto.randomUUID();
   // Live highlights can contain just one lookup. Cache only scan results.
-  const parsed = new Map<string, ScanResult>();
+  const parsed = createScanCache();
   const scanScheduler = createScanScheduler(() => void drain());
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let observer: MutationObserver | undefined;
@@ -400,7 +402,7 @@ export function createScanner(
       );
     }
     queued.add(element);
-    if (viewport && !observed.has(element)) {
+    if (viewport && !observed.has(element) && !isAsbplayerSource(element)) {
       observed.add(element);
       viewport.observe(element);
     }
@@ -552,7 +554,7 @@ export function createScanner(
     const key = scanKey(result.language, text);
     if (!target && JSON.stringify(parsed.get(key)) === JSON.stringify(result))
       return;
-    remember(key, result);
+    parsed.set(key, result);
     if (result.retryAt) scheduleRetry();
     const targets = target ? [[target, blocks.get(target)] as const] : blocks;
     for (const [element, block] of targets) {
@@ -605,27 +607,18 @@ export function createScanner(
   function scanKey(language: string, text: string) {
     return JSON.stringify([language, text]);
   }
-  const retries = new Map<string, number>();
-  function remember(key: string, result: ScanResult) {
-    if (result.retryAt) retries.set(key, result.retryAt);
-    else retries.delete(key);
-    parsed.delete(key);
-    parsed.set(key, result);
-    if (parsed.size > 256) parsed.delete(parsed.keys().next().value!);
-  }
   function scheduleRetry() {
     clearTimeout(retryTimer);
-    if (!retries.size) return;
+    if (!parsed.retries.size) return;
     let next = Infinity;
-    for (const time of retries.values()) next = Math.min(next, time);
+    for (const time of parsed.retries.values()) next = Math.min(next, time);
     retryTimer = setTimeout(
       () => {
         const now = Date.now();
         const expired = new Set<string>();
-        for (const [key, time] of retries) {
+        for (const [key, time] of parsed.retries) {
           if (time > now) continue;
           expired.add(key);
-          retries.delete(key);
           parsed.delete(key);
         }
         for (const [element, block] of blocks)
@@ -642,13 +635,7 @@ export function createScanner(
     scanning = true;
     const version = generation;
     const started = performance.now();
-    if (!profile) {
-      profile = newProfile();
-      console.log("[SrsReader] Scan started", {
-        context: website ? "website" : "popup",
-        queuedBlocks: queued.size,
-      });
-    }
+    profile ??= newProfile();
     const stats = profile;
     stats.batches++;
     stats.queueMs += queuedAt === undefined ? 0 : started - queuedAt;
@@ -724,8 +711,14 @@ export function createScanner(
 
       const preferences = getSettings();
       const groups = new Map<string, Map<string, Element[]>>();
+      const subtitleKeys = new Set<string>();
       function paint(element: Element, text: string, result: ScanResult) {
-        if (!element.isConnected || queued.has(element)) return;
+        if (
+          !element.isConnected ||
+          queued.has(element) ||
+          isAsbplayerSource(element)
+        )
+          return;
         const snapshot = readBlock(element);
         if (snapshot.text !== text) {
           queueBlock(element);
@@ -761,6 +754,7 @@ export function createScanner(
         }
         if (prioritize) firstVisibleBatch = false;
         const key = scanKey(language, text);
+        if (subtitleTrack != null) subtitleKeys.add(key);
         const hit = parsed.get(key);
         if (hit && (!hit.retryAt || hit.retryAt > Date.now())) {
           stats.readerCacheHits++;
@@ -808,7 +802,7 @@ export function createScanner(
             for (const [index, text] of missing.entries()) {
               const key = scanKey(language, text);
               const result = parsed.get(key) ?? results[index]!;
-              remember(key, result);
+              parsed.set(key, result, subtitleKeys.has(key));
               for (const element of texts.get(text)!)
                 paint(element, text, result);
             }
@@ -1370,7 +1364,6 @@ export function createScanner(
     queuedAt = undefined;
     profile = undefined;
     parsed.clear();
-    retries.clear();
     viewport?.disconnect();
     viewport = undefined;
     observed.clear();

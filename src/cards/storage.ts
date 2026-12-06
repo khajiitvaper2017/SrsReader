@@ -1,4 +1,4 @@
-import { parseHTML } from "linkedom";
+import { fieldText } from "@/cards/template";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { t } from "@/shared/i18n/i18n";
@@ -28,17 +28,6 @@ import {
 } from "@/cards/encounter-key";
 import { prepareDictionarySnapshot } from "@/cards/snapshot";
 import { invalidateRwkv } from "@/srs/engines/rwkv/storage";
-
-export function fieldText(value: string, trim = true) {
-  const { document } = parseHTML(
-    `<html><body>${value.replace(/<br\s*\/?>/gi, "\n")}</body></html>`,
-  );
-  document
-    .querySelectorAll("script,style,rt,rp")
-    .forEach((element) => element.remove());
-  const text = document.body.textContent ?? "";
-  return trim ? text.trim() : text;
-}
 
 export function noteHeadword(
   note: CardDocument["note"],
