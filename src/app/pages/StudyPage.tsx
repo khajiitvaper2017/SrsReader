@@ -30,6 +30,7 @@ import { i18n, number, t } from "@/shared/i18n/i18n";
 import { TaskAlerts } from "@/shared/ui/TaskAlerts";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { srsClient } from "@/srs/client";
+import { rescheduleCards } from "@/srs/optimize";
 import { DeckEditor } from "@/srs/components/DeckEditor";
 import { DeckReviewEditor } from "@/srs/components/DeckReviewEditor";
 import { deckPathLabel } from "@/srs/deck-tree";
@@ -188,20 +189,12 @@ export function StudyPage({
     setError("");
     setNotice("");
     try {
-      let rescheduled = 0;
+      let rescheduled = { count: 0, optimized: false };
       if (action.operation === "reschedule") {
-        let after = "";
-        while (true) {
-          const result = await srsClient({
-            action: "reschedule",
-            language: action.language,
-            deckId: action.deckId,
-            after,
-          });
-          rescheduled += result.count;
-          if (result.cursor === null) break;
-          after = result.cursor;
-        }
+        rescheduled = await rescheduleCards(settings, {
+          language: action.language,
+          deckId: action.deckId,
+        });
       } else {
         await srsClient({
           action: "manageDeck",
@@ -216,7 +209,12 @@ export function StudyPage({
         action.operation === "refresh"
           ? t("study_deck_refreshed", { name: action.name })
           : action.operation === "reschedule"
-            ? t("study_deck_rescheduled", { count: rescheduled })
+            ? [
+                rescheduled.optimized && t("srs_fsrs_optimized"),
+                t("study_deck_rescheduled", { count: rescheduled.count }),
+              ]
+                .filter(Boolean)
+                .join(" ")
             : "",
       );
     } catch (error) {

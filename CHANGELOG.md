@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.14 (2026-12-06)
+
+### Changes
+
+- Rescheduling cards with FSRS first fits its parameters to your review history. With too little history, the current parameters stay.
+
+### Fixes
+
+- Reading pages no longer starts a Google Drive sync. Example sentences collected while reading are saved with your next real change, such as a review or a new card.
+- A Google Drive sync rewrites only the records that changed instead of replacing the whole local collection, and RWKV rebuilds its review state only when cards or review history changed.
+- Lowercase German nouns, as in automatic YouTube subtitles, open the dictionary entry (mathematik → Mathematik) instead of an empty lowercase word.
+- The RWKV model downloads again after its release archive was repackaged. Each model file is still verified.
+
 ## 0.3.13 (2026-12-06)
 
 ### Changes

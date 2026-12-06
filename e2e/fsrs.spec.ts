@@ -1,9 +1,9 @@
-import { test, expect, rpc, records, seedLegacy } from "./extension";
+import { test, expect, rpc, records, seedFsrs6 } from "./extension";
 import type { Card } from "../src/cards/model";
 import type { Review } from "../src/srs/history";
 
 async function prepare(page: import("@playwright/test").Page, url: string) {
-  const source = await seedLegacy(page);
+  const source = await seedFsrs6(page);
   await page.goto(`${url}/app.html#settings/review`);
   await expect(
     page.getByRole("combobox", { name: "FSRS version", exact: true }),
@@ -11,7 +11,7 @@ async function prepare(page: import("@playwright/test").Page, url: string) {
   return source;
 }
 
-test("upgrades old storage and migrates memory without altering dates or history", async ({
+test("migrates FSRS-6 memory to FSRS-7 without altering dates or history", async ({
   extension: { page, url },
 }) => {
   const source = await prepare(page, url);
@@ -32,11 +32,11 @@ test("upgrades old storage and migrates memory without altering dates or history
   const cards = await records<Card>(page, "cards");
   for (const card of cards) {
     const before = source.cards.find((old) => old.id === card.id)!;
-    expect(card.schedule!.dueAt).toBe(before.schedule.due);
-    expect(card.schedule!.lastReviewAt).toBe(before.schedule.last_review);
+    expect(card.schedule!.dueAt).toBe(before.schedule.dueAt);
+    expect(card.schedule!.lastReviewAt).toBe(before.schedule.lastReviewAt);
     expect(card.schedule!.reps).toBe(before.schedule.reps);
     expect(card.schedule!.lapses).toBe(before.schedule.lapses);
-    expect(card.schedule!.learningStep).toBe(before.schedule.learning_steps);
+    expect(card.schedule!.learningStep).toBe(before.schedule.learningStep);
     expect(card.schedule!.state).toBe(before.schedule.state);
     expect(card.suspended).toBe(before.suspended);
     expect(card.schedule!.fsrs.version).toBe(

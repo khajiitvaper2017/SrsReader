@@ -171,7 +171,9 @@ export async function lookup(
   const hasNoun = result.words.some((word) =>
     bases.some((base) => normalize(word.lemma) === normalize(base)),
   );
-  let nounLemma = normalize(lookupTerm);
+  let nounLemma = normalize(lookupTerm).replace(/^\p{Ll}/u, (letter) =>
+    letter.toLocaleUpperCase("de"),
+  );
   if (germanNoun && !hasNoun && !hasGermanSuspensionHyphen(nounLemma)) {
     const last = (await lookupGermanCompounds([nounLemma]))
       .get(nounLemma)

@@ -567,6 +567,25 @@ test("Wird Lernen als ein Prozess definiert? → Lernen", () => {
   expect(surface?.terms).toEqual(["Lernen"]);
 });
 
+test("verwandte wunderschöne mathematik dafür → Mathematik", () => {
+  const text =
+    "Gott erschuf die Welt und verwandte wunderschöne mathematik dafür.";
+  const token = {
+    ...band,
+    form: "mathematik",
+    lemma: "mathematik",
+    start: 49,
+    end: 59,
+  };
+  const [surface] = analysisTerms(
+    [{ metadata: { text }, tokens: [token] }],
+    text,
+    "0".repeat(64),
+    "de",
+  );
+  expect(surface?.terms).toEqual(["Mathematik", "mathematik"]);
+});
+
 test("groß with an imported IPA reading keeps its card and dictionary definition", () => {
   const lemma = "groß";
   const general = {

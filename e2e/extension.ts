@@ -2,6 +2,7 @@ import { test as base, type Page } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { FSRS6_DEFAULT_WEIGHTS } from "ts-fsrs/models/fsrs-6";
 import type { Request, Responses } from "../src/background/contracts";
 
 declare const chrome: {
@@ -73,7 +74,9 @@ export function records<T>(page: Page, table: string): Promise<T[]> {
   }, table) as Promise<T[]>;
 }
 
-export async function seedLegacy(page: Page) {
+// Seeds FSRS-6 cards in the current schema. Review history keeps the older
+// schedule shape that existing collections still contain.
+export async function seedFsrs6(page: Page) {
   const now = Date.now();
   const day = 86400000;
   const oldSchedule = (
@@ -92,6 +95,22 @@ export async function seedLegacy(page: Page) {
     last_review_day: last === null ? null : Math.floor(last / day),
     interday: false,
     fsrs: { stability: reps ? 3 : 0, difficulty: reps ? 5 : 0 },
+  });
+  const currentSchedule = (old: ReturnType<typeof oldSchedule>) => ({
+    dueAt: old.due,
+    lastReviewAt: old.state === 0 ? null : old.last_review,
+    lastReviewDay: old.last_review_day,
+    scheduledDays: old.scheduled_days,
+    learningStep: old.learning_steps,
+    state: old.state,
+    scheduleStatus:
+      old.state === 0 ? "new" : old.state === 2 ? "review" : "learning",
+    reps: old.reps,
+    lapses: old.lapses,
+    interday: old.interday,
+    stability: old.fsrs.stability,
+    difficulty: old.fsrs.difficulty,
+    fsrs: { version: "6", weights: [...FSRS6_DEFAULT_WEIGHTS] },
   });
   const cards = [];
   const reviews = [];
@@ -159,19 +178,20 @@ export async function seedLegacy(page: Page) {
       templateOrdinal: 0,
       deckId: null,
       language: "en",
-      schedule:
+      schedule: currentSchedule(
         before ??
-        oldSchedule(
-          state,
-          state === 0 ? 0 : 3,
-          state === 0 ? null : now - 3 * day,
-          now - 1000,
-        ),
+          oldSchedule(
+            state,
+            state === 0 ? 0 : 3,
+            state === 0 ? null : now - 3 * day,
+            now - 1000,
+          ),
+      ),
       suspended: id === "relearning",
       leech: false,
       retentionOverride: null,
-      srsVersion: before?.reps ?? 0,
-      version: before?.reps ?? 0,
+      srsVersion: (before?.reps ?? 0) + 1,
+      version: (before?.reps ?? 0) + 1,
       created: now - 10 * day,
       updated: now,
     });
@@ -220,7 +240,7 @@ export async function seedLegacy(page: Page) {
     notes,
     cards,
     reviews,
-    srsMeta: [{ id: "main", sequence, scheduledModel: "ts-fsrs@5.4.2/FSRS-6" }],
+    srsMeta: [{ id: "main", sequence }],
   };
   for (const other of page.context().pages())
     if (other !== page) await other.close();
@@ -243,17 +263,15 @@ export async function seedLegacy(page: Page) {
         name,
         keyPath: store.keyPath!,
         autoIncrement: store.autoIncrement,
-        indexes: [...store.indexNames]
-          .filter((name) => name !== "[time+sequence]")
-          .map((name) => {
-            const index = store.index(name);
-            return {
-              name,
-              keyPath: index.keyPath,
-              unique: index.unique,
-              multiEntry: index.multiEntry,
-            };
-          }),
+        indexes: [...store.indexNames].map((name) => {
+          const index = store.index(name);
+          return {
+            name,
+            keyPath: index.keyPath,
+            unique: index.unique,
+            multiEntry: index.multiEntry,
+          };
+        }),
       };
     });
     database.close();
@@ -263,7 +281,7 @@ export async function seedLegacy(page: Page) {
       request.onerror = () => reject(request.error);
     });
     await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open("srs-reader", 220);
+      const request = indexedDB.open("srs-reader", database.version);
       request.onupgradeneeded = () => {
         for (const schema of schemas) {
           const store = request.result.createObjectStore(schema.name, {

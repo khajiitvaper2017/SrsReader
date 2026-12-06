@@ -9,9 +9,6 @@ import { BlobReader, Uint8ArrayWriter, ZipReader } from "@zip.js/zip.js";
 const release =
   "https://github.com/JSchoreels/anki-rwkv/releases/download/small-model-sm56-2026-10-24/sm56-package.zip";
 
-const archiveHash =
-  "7b1790f49fdabf1279510247cc9bc3bf3ac461b67cf0135ab8e51589b5efe71a";
-
 export const weightHash =
   "479b3e2bc6a1c900ba8a4a45d629965c6df2a20cc8ff294583f5aeaeea3b4fdd";
 
@@ -38,9 +35,9 @@ export async function downloadModel() {
     return;
   const response = await fetch(release);
   if (!response.ok) throw new Error(t("rwkv_download_failed"));
+  // The release zip can be rebuilt with extra files. The model files used
+  // here are verified individually.
   const data = await response.arrayBuffer();
-  if ((await digest(data)) !== archiveHash)
-    throw new Error(t("rwkv_invalid_package"));
   const zip = new ZipReader(new BlobReader(new Blob([data])), {
     useWebWorkers: false,
   });

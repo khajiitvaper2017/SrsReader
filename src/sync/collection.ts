@@ -17,7 +17,7 @@ import {
   withoutSyncTracking,
 } from "@/sync/tracking";
 import { mediaHash } from "@/sync/transfer";
-import Dexie from "dexie";
+import Dexie, { type Table } from "dexie";
 
 const mediaFields = z.object({
   hash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -52,6 +52,44 @@ const studyTables = [
 ] as const;
 export const outgoingId = "collection-outgoing";
 const studyStores = studyTables.map((name) => db[name]);
+const readBatchSize = 500;
+
+// Rows parsed from a download and rows written locally list keys in different orders.
+function canonicalJson(value: unknown) {
+  return JSON.stringify(value, (_, item: unknown) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item).sort(([left], [right]) =>
+            left < right ? -1 : 1,
+          ),
+        )
+      : item,
+  );
+}
+
+/** Matches a table to the downloaded rows, writing only rows that differ. */
+async function applyRows<T extends { id: string }>(
+  table: Table<T, string>,
+  incoming: T[],
+) {
+  const ids = new Set(incoming.map((row) => row.id));
+  const stale = (await table.toCollection().primaryKeys()).filter(
+    (id) => !ids.has(id),
+  );
+  const changed: T[] = [];
+  for (let offset = 0; offset < incoming.length; offset += readBatchSize) {
+    const batch = incoming.slice(offset, offset + readBatchSize);
+    const local = await table.bulkGet(batch.map((row) => row.id));
+    batch.forEach((row, index) => {
+      if (canonicalJson(local[index]) !== canonicalJson(row)) changed.push(row);
+    });
+  }
+  // Removing changed rows first keeps unique indexes, such as the review
+  // sequence, from colliding while rows are rewritten.
+  await table.bulkDelete([...stale, ...changed.map((row) => row.id)]);
+  await putSyncBatches(table, changed);
+  return stale.length + changed.length > 0;
+}
 
 export async function collectionIsEmpty() {
   for (const name of [...studyTables, "audio", "cardAssets"] as const)
@@ -180,13 +218,15 @@ export async function applyCollection(
           const settings = await Dexie.waitFor(
             applyPortableSettings(current, data.settings),
           );
+          let history = false;
           for (const table of studyTables) {
             // Dexie needs each concrete table's row type when writing a union of tables.
             const rows = db.table<(typeof data)[typeof table][number], string>(
               table,
             );
-            await rows.clear();
-            await putSyncBatches(rows, data[table]);
+            const changed = await applyRows(rows, data[table]);
+            if (changed && /^(cards|reviews|ankiReviews)$/.test(table))
+              history = true;
           }
           await applyMediaList(data.media);
           await clearOutgoing();
@@ -205,7 +245,7 @@ export async function applyCollection(
               0,
             ),
           });
-          await invalidateRwkv();
+          if (history) await invalidateRwkv();
           await db.syncMeta.put(base);
         }),
     );

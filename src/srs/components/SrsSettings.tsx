@@ -18,6 +18,7 @@ import type { Dictionary } from "@/dictionaries/model";
 import type { Settings } from "@/settings/model";
 import { t } from "@/shared/i18n/i18n";
 import { srsClient } from "@/srs/client";
+import { rescheduleCards } from "@/srs/optimize";
 import { useSrsSettings } from "@/srs/hooks/useSrsSettings";
 import { SrsProgress } from "@/srs/components/SrsProgress";
 import { fsrsVersionSchema } from "@/srs/fsrs-config";
@@ -513,19 +514,17 @@ export function SrsSettings({
                 disabled={busy}
                 onClick={() =>
                   void task(async () => {
-                    let after = "",
-                      count = 0;
-                    do {
-                      const result = await srsClient({
-                        action: "reschedule",
-                        language: settings.studyLanguage,
-                        after,
-                      });
-                      count += result.count;
-                      after = result.cursor ?? "";
-                    } while (after);
+                    const { count, optimized } = await rescheduleCards(
+                      settings,
+                      { language: settings.studyLanguage },
+                    );
                     notifications.show({
-                      message: t("srs_rescheduled", { count }),
+                      message: [
+                        optimized && t("srs_fsrs_optimized"),
+                        t("srs_rescheduled", { count }),
+                      ]
+                        .filter(Boolean)
+                        .join(" "),
                       color: "green",
                       role: "status",
                     });

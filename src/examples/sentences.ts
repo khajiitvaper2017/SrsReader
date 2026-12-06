@@ -13,14 +13,20 @@ import { exampleFormRank, isCompleteExample } from "@/examples/matching";
 import { analyzeWords } from "@/languages/morphology";
 import { sentenceSegments } from "@/languages/sentences";
 import { folded } from "@/languages/text";
+import { withoutSyncTracking } from "@/sync/tracking";
 
-async function storeSentences(records: CachedSentence[]) {
+async function storeSentences(records: CachedSentence[], tracked = true) {
   if (!records.length) return;
   await db.transaction("rw", db.sentences, async () => {
-    for (const record of records)
-      await db.sentences.put(
-        mergeSentence(await db.sentences.get(record.id), record),
-      );
+    const write = async () => {
+      for (const record of records) {
+        const before = await db.sentences.get(record.id);
+        const next = mergeSentence(before, record);
+        if (JSON.stringify(before) !== JSON.stringify(next))
+          await db.sentences.put(next);
+      }
+    };
+    await (tracked ? write() : withoutSyncTracking(write));
   });
 }
 
@@ -89,7 +95,9 @@ export async function cacheScannedTexts(
       });
     }
   }
-  await storeSentences(records);
+  // Sentences seen while reading are a cache: they travel with the next
+  // real change instead of starting a sync of the whole collection.
+  await storeSentences(records, false);
 }
 
 export async function sentenceExamples(
