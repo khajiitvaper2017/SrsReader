@@ -33,7 +33,7 @@ export async function grade(
   );
   if (
     !before.schedule?.reps &&
-    minedCardDeferredUntil(before.minedAt, settings)
+    minedCardDeferredUntil(before.minedAt, settings, now)
   )
     throw new Error(t("mined_card_waits"));
   const saved = structuredClone(before);

@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useChanges } from "@/shared/hooks/useChanges";
+import { useSettings } from "@/settings/hooks/useSettings";
 import { srsClient } from "@/srs/client";
 import type { Responses } from "@/srs/contracts";
+import { dayStart, studyDay } from "@/srs/study-day";
 
 export function useStudyOverview(enabled: boolean) {
+  const [{ rolloverHour }] = useSettings();
   const [overview, setOverview] = useState<Responses["studyOverview"]>();
   const [error, setError] = useState("");
   const revision = useRef(0);
@@ -29,12 +32,24 @@ export function useStudyOverview(enabled: boolean) {
   ]);
   useEffect(() => {
     if (!enabled) return;
-    load();
-    const timer = setInterval(load, 60000);
+    let timer: ReturnType<typeof setTimeout>;
+    function refresh() {
+      clearTimeout(timer);
+      load();
+      const now = Date.now();
+      const rollover = dayStart(studyDay(now, rolloverHour) + 1, rolloverHour);
+      timer = setTimeout(refresh, Math.min(60000, rollover - now));
+    }
+    function resumed() {
+      if (!document.hidden) refresh();
+    }
+    refresh();
+    document.addEventListener("visibilitychange", resumed);
     return () => {
       revision.current++;
-      clearInterval(timer);
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resumed);
     };
-  }, [enabled, load]);
+  }, [enabled, load, rolloverHour]);
   return { overview, error };
 }

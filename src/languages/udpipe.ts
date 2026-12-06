@@ -6,20 +6,22 @@ import {
   type AnalysisRecord,
   type AnalysisSentence,
   type Occurrence,
-  type TextAnalysis,
+  type SurfaceAnalysis,
 } from "@/languages/analysis";
 import { parseConllu, udpipeInput } from "@/languages/conllu";
 import { udpipeModel } from "@/languages/codes";
 import { udpipePermission } from "@/languages/udpipe-permission";
 import { db } from "@/platform/database/db";
 import { getSettings } from "@/settings/store";
+import type { Settings } from "@/settings/model";
 
-const budget = 512 * 1024;
+const readerBudget = 512 * 1024;
+const miningBudget = 16 * 1024;
 const timeoutMs = 30_000;
 const encoder = new TextEncoder();
 const inFlight = new Map<string, Promise<AnalysisRecord>>();
 
-function analysisChunks(text: string, language: string) {
+function analysisChunks(text: string, language: string, budget: number) {
   const chunks: { text: string; start: number }[] = [];
   let start = 0;
   let current = "";
@@ -66,6 +68,7 @@ async function cacheKey(text: string, language: string, model: string) {
         "udpipe",
         model,
         text.includes("\u00ad") ? "ranges-without-soft-hyphens" : "ranges",
+        ...(text.includes("\u2029") ? ["paragraph-separators"] : []),
         ...(input.insertions.length
           ? ["separated-periods"]
           : input.text === text
@@ -88,52 +91,74 @@ export type UDPipeTiming = {
   sharedChunks: number;
 };
 
-async function processBatch(
-  records: AnalysisRecord[],
+function hasFullAnalysis(record: AnalysisRecord) {
+  if (!record.analysis) return false;
+  const lexicalText = /[\p{L}\p{M}\p{N}]/u;
+  let end = 0;
+  for (const sentence of record.analysis.sentences)
+    for (const token of sentence.tokens) {
+      if (token.start === undefined || token.end === undefined) continue;
+      if (lexicalText.test(record.text.slice(end, token.start))) return false;
+      end = Math.max(end, token.end);
+    }
+  return !lexicalText.test(record.text.slice(end));
+}
+
+export async function availableUdpipeModel(
+  settings: Pick<Settings, "udpipe" | "udpipeModels">,
   language: string,
-  model: string,
-  timing: UDPipeTiming | undefined,
-  warn: ScanWarning,
 ) {
+  const model =
+    settings.udpipe && udpipeModel(language, settings.udpipeModels[language]);
+  return model && (await udpipePermission()) ? model : undefined;
+}
+
+type AnalysisRequest = {
+  language: string;
+  model: string;
+  bulk: boolean;
+  timing?: UDPipeTiming;
+  warn: ScanWarning;
+};
+
+async function requestBatch(
+  records: AnalysisRecord[],
+  request: AnalysisRequest,
+) {
+  const { language, model, bulk, timing, warn } = request;
   const batch = records[0]!.key.slice(0, 8);
   const text = records.map((record) => record.text).join("\n\n");
   const input = udpipeInput(text, language);
-  let sentences: AnalysisSentence[] | undefined;
+  const delays = !bulk ? [0, 500, 1000] : records.length === 1 ? [0, 500] : [0];
+  const body = new FormData();
+  for (const [name, value] of Object.entries({
+    model,
+    tokenizer: "ranges",
+    tagger: "",
+    parser: "",
+    output: "conllu",
+  }))
+    body.set(name, value);
+  // Multipart string fields change LF to CRLF and invalidate token offsets.
+  body.set(
+    "data",
+    new Blob([input.text.replaceAll("\u00ad", "")], {
+      type: "text/plain;charset=utf-8",
+    }),
+    "text.txt",
+  );
+
+  let sentences: AnalysisSentence[] = [];
   let attempted = false;
-  let attempt = 0;
-  for (const delay of [0, 500, 1000]) {
+  for (const [index, delay] of delays.entries()) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-    const settings = await getSettings();
-    if (
-      !settings.udpipe ||
-      udpipeModel(language, settings.udpipeModels[language]) !== model ||
-      !(await udpipePermission())
-    ) {
+    if ((await availableUdpipeModel(await getSettings(), language)) !== model)
       break;
-    }
-    const requestStarted = performance.now();
-    attempt++;
+    const started = performance.now();
+    let responseAt: number | undefined;
+    attempted = true;
     if (timing) timing.requests++;
-    let responseReceived = false;
     try {
-      attempted = true;
-      const body = new FormData();
-      for (const [name, value] of Object.entries({
-        model,
-        tokenizer: "ranges",
-        tagger: "",
-        parser: "",
-        output: "conllu",
-      }))
-        body.set(name, value);
-      // Multipart string fields change LF to CRLF, which breaks token offsets.
-      body.set(
-        "data",
-        new Blob([input.text.replaceAll("\u00ad", "")], {
-          type: "text/plain;charset=utf-8",
-        }),
-        "text.txt",
-      );
       const response = await fetch(
         "https://lindat.mff.cuni.cz/services/udpipe/api/process",
         {
@@ -146,92 +171,116 @@ async function processBatch(
       );
       if (!response.ok) throw new Error(`UDPipe: ${response.status}`);
       const result = await response.json();
-      responseReceived = true;
-      if (timing) timing.httpWorkMs += performance.now() - requestStarted;
+      responseAt = performance.now();
       if (result.model !== model || typeof result.result !== "string")
         throw new Error("Invalid UDPipe response");
-      sentences = parseConllu(result.result, text, input);
-      if (!sentences.some((sentence) => sentence.tokens.length))
+      const parsed = parseConllu(result.result, text, input);
+      if (!parsed.some((sentence) => sentence.tokens.length))
         throw new Error("Empty UDPipe response");
+      sentences = parsed;
       break;
     } catch (error) {
-      if (timing && !responseReceived)
-        timing.httpWorkMs += performance.now() - requestStarted;
       warn("UDPipe attempt failed", {
         batch,
-        attempt,
-        elapsedMs: Math.round(performance.now() - requestStarted),
-        error:
-          error instanceof Error
-            ? `${error.name}: ${error.message}`
-            : String(error),
-        nextRetryInMs: attempt === 1 ? 500 : attempt === 2 ? 1000 : null,
+        attempt: index + 1,
+        elapsedMs: Math.round(performance.now() - started),
+        error: String(error),
+        nextRetryInMs: delays[index + 1] ?? null,
       });
+    } finally {
+      if (timing)
+        timing.httpWorkMs += (responseAt ?? performance.now()) - started;
     }
   }
-  let offset = 0;
-  for (const record of records) {
-    if (sentences) {
-      const local: AnalysisSentence[] = [];
-      for (const sentence of sentences) {
-        const ranged = sentence.tokens.filter(
-          (token) => token.start !== undefined,
-        );
-        if (
-          !ranged.some(
-            (token) =>
-              token.start! >= offset &&
-              token.start! < offset + record.text.length,
-          )
-        )
-          continue;
-        if (
-          ranged.some(
-            (token) =>
-              token.start! < offset || token.end! > offset + record.text.length,
-          )
-        )
-          continue;
-        local.push({
-          metadata: sentence.metadata,
-          tokens: sentence.tokens.map((token) => ({
-            ...token,
-            start: token.start === undefined ? undefined : token.start - offset,
-            end: token.end === undefined ? undefined : token.end - offset,
-          })),
-        });
-      }
-      if (local.length)
-        record.analysis = {
-          sentences: local,
-          surfaces: analysisTerms(local, record.text, record.key, language),
-        };
+
+  const offsets = [0];
+  for (const record of records)
+    offsets.push(offsets.at(-1)! + record.text.length + 2);
+  const groups: AnalysisSentence[][] = records.map(() => []);
+  let index = 0;
+  for (const sentence of sentences) {
+    let first = Infinity;
+    let last = 0;
+    for (const token of sentence.tokens) {
+      if (token.start === undefined) continue;
+      first = Math.min(first, token.start);
+      last = Math.max(last, token.end!);
     }
-    if (!record.analysis && attempted)
+    if (!Number.isFinite(first)) continue;
+    while (index + 1 < records.length && first >= offsets[index + 1]!) index++;
+    while (first < offsets[index]!) index--;
+    const offset = offsets[index]!;
+    if (last > offset + records[index]!.text.length) continue;
+    groups[index]!.push({
+      metadata: sentence.metadata,
+      tokens: sentence.tokens.map((token) => ({
+        ...token,
+        start: token.start === undefined ? undefined : token.start - offset,
+        end: token.end === undefined ? undefined : token.end - offset,
+      })),
+    });
+  }
+
+  const unresolved: AnalysisRecord[] = [];
+  for (const [index, record] of records.entries()) {
+    delete record.retryAt;
+    const local = groups[index]!;
+    if (local.length) record.analysis = { sentences: local };
+    if (attempted && (bulk ? !hasFullAnalysis(record) : !record.analysis)) {
       record.retryAt = Date.now() + 10 * 60 * 1000;
-    offset += record.text.length + 2;
+      unresolved.push(record);
+    }
   }
+  return unresolved;
+}
+
+async function processBatch(
+  records: AnalysisRecord[],
+  request: AnalysisRequest,
+) {
+  async function analyze(batch: AnalysisRecord[]): Promise<void> {
+    const unresolved = await requestBatch(batch, request);
+    if (request.bulk && batch.length > 1 && unresolved.length) {
+      // Split only missing text to isolate service failures and incomplete responses.
+      const middle = Math.ceil(unresolved.length / 2);
+      await analyze(unresolved.slice(0, middle));
+      if (middle < unresolved.length) await analyze(unresolved.slice(middle));
+    }
+  }
+  await analyze(records);
   const fallback = records.filter((record) => record.retryAt);
   if (fallback.length)
-    warn("UDPipe local fallback cached", {
-      batch,
-      blocks: fallback.length,
-      retryAt: new Date(fallback[0]!.retryAt!).toISOString(),
-    });
-  await db.analyses.bulkPut(records);
-  return records;
+    request.warn(
+      request.bulk ? "UDPipe local fallback" : "UDPipe local fallback cached",
+      {
+        batch: records[0]!.key.slice(0, 8),
+        blocks: fallback.length,
+        retryAt: new Date(fallback[0]!.retryAt!).toISOString(),
+      },
+    );
+  await db.analyses.bulkPut(
+    request.bulk ? records.filter(hasFullAnalysis) : records,
+  );
 }
 
 export async function analyzeTexts(
   texts: string[],
   language: string,
-  selectedModel?: string,
-  timing?: UDPipeTiming,
-  warn: ScanWarning = logScanWarning,
+  model: string,
+  {
+    mode,
+    timing,
+    warn = logScanWarning,
+  }: {
+    mode?: "bulk";
+    timing?: UDPipeTiming;
+    warn?: ScanWarning;
+  } = {},
 ) {
-  const model = udpipeModel(language, selectedModel);
-  if (!model) return [];
-  const chunks = texts.map((text) => analysisChunks(text, language));
+  const bulk = mode === "bulk";
+  const budget = bulk ? miningBudget : readerBudget;
+  const request = { language, model, bulk, timing, warn };
+  const chunks = texts.map((text) => analysisChunks(text, language, budget));
   const unique = [
     ...new Set(chunks.flatMap((parts) => parts.map((part) => part.text))),
   ];
@@ -244,85 +293,99 @@ export async function analyzeTexts(
   );
   const stored = await db.analyses.bulkGet(records.map((record) => record.key));
   const results = new Map<string, Promise<AnalysisRecord>>();
-  const missing: AnalysisRecord[] = [];
-  const complete = new Map<string, (record: AnalysisRecord) => void>();
-  const reject = new Map<string, (error: unknown) => void>();
+  const batches: AnalysisRecord[][] = [];
+  const flightKey = (record: AnalysisRecord) =>
+    bulk ? `bulk:${record.key}` : record.key;
+  let size = 0;
   for (const [index, record] of records.entries()) {
     const hit = stored[index];
-    if (hit?.analysis || (hit?.retryAt && hit.retryAt > Date.now())) {
-      if (hit.analysis) {
-        if (timing) timing.cacheHits++;
-        hit.analysis.surfaces = analysisTerms(
-          hit.analysis.sentences,
-          hit.text,
-          hit.key,
-          language,
-        );
-      }
+    const reusable = bulk
+      ? hit && hasFullAnalysis(hit)
+      : hit?.analysis || (hit?.retryAt && hit.retryAt > Date.now());
+    if (hit && reusable) {
+      if (timing && hit.analysis) timing.cacheHits++;
       results.set(record.text, Promise.resolve(hit));
-    } else if (inFlight.has(record.key)) {
-      if (timing) timing.sharedChunks++;
-      results.set(record.text, inFlight.get(record.key)!);
-    } else {
-      const pending = new Promise<AnalysisRecord>((resolve, fail) => {
-        complete.set(record.key, resolve);
-        reject.set(record.key, fail);
-      });
-      results.set(record.text, pending);
-      inFlight.set(record.key, pending);
-      missing.push(record);
+      continue;
     }
-  }
-  const batches: AnalysisRecord[][] = [];
-  let size = 0;
-  for (const record of missing) {
-    const length = encoder.encode(record.text).length;
-    if (!batches.length || size + length + 2 > budget) {
+    const pending = inFlight.get(flightKey(record));
+    if (pending) {
+      if (timing) timing.sharedChunks++;
+      results.set(record.text, pending);
+      continue;
+    }
+    const length = encoder.encode(record.text).length + 2;
+    if (!batches.length || size + length > budget) {
       batches.push([]);
       size = 0;
     }
-    batches[batches.length - 1]!.push(record);
-    size += length + 2;
+    batches.at(-1)!.push(record);
+    size += length;
   }
+
+  let previous = Promise.resolve();
   for (const batch of batches) {
-    void processBatch(batch, language, model, timing, warn)
-      .then(
-        (values) => {
-          for (const value of values) complete.get(value.key)!(value);
-        },
-        (error) => {
-          for (const record of batch) reject.get(record.key)!(error);
-        },
-      )
-      .finally(() => {
-        for (const record of batch) inFlight.delete(record.key);
-      });
+    const run = () => processBatch(batch, request);
+    const completion = bulk ? previous.then(run, run) : run();
+    previous = completion;
+    for (const record of batch) {
+      const key = flightKey(record);
+      const pending = completion
+        .then(() => record)
+        .finally(() => inFlight.delete(key));
+      inFlight.set(key, pending);
+      results.set(record.text, pending);
+    }
   }
+
   const resolved = new Map(
     await Promise.all(
-      [...results].map(async ([text, result]) => [text, await result] as const),
+      [...results.values()].map(async (pending) => {
+        const record = await pending;
+        const surfaces = record.analysis
+          ? analysisTerms(
+              record.analysis.sentences,
+              record.text,
+              record.key,
+              language,
+            )
+          : [];
+        return [
+          record.text,
+          {
+            surfaces,
+            retryAt: record.retryAt,
+            analyzed: bulk ? hasFullAnalysis(record) : !!record.analysis,
+          },
+        ] as const;
+      }),
     ),
   );
   return chunks.map((parts) => {
-    const surfaces: TextAnalysis["surfaces"] = [];
+    const surfaces: SurfaceAnalysis[] = [];
     let retryAt: number | undefined;
-    for (const part of parts) {
-      const record = resolved.get(part.text)!;
-      if (record.retryAt)
-        retryAt = Math.min(retryAt ?? Infinity, record.retryAt);
-      surfaces.push(
-        ...(record.analysis?.surfaces || []).map((surface) => ({
-          ...surface,
-          start: surface.start + part.start,
-          end: surface.end + part.start,
-          related: surface.related?.map((range) => ({
-            start: range.start + part.start,
-            end: range.end + part.start,
-          })),
-        })),
-      );
+    let analyzed = parts.length > 0;
+    for (const { text, start } of parts) {
+      const part = resolved.get(text)!;
+      analyzed &&= part.analyzed;
+      if (part.retryAt !== undefined)
+        retryAt = Math.min(retryAt ?? Infinity, part.retryAt);
+      for (const surface of part.surfaces) {
+        surfaces.push(
+          start === 0
+            ? { ...surface }
+            : {
+                ...surface,
+                start: surface.start + start,
+                end: surface.end + start,
+                related: surface.related?.map((range) => ({
+                  start: range.start + start,
+                  end: range.end + start,
+                })),
+              },
+        );
+      }
     }
-    return { surfaces, retryAt };
+    return { surfaces, retryAt, analyzed };
   });
 }
 

@@ -15,9 +15,21 @@ export function selectForLookup(target: EventTarget | null, excluded: string) {
   )
     return select;
 }
+function partAt(parts: Part[], offset: number) {
+  let low = 0;
+  let high = parts.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (parts[middle]!.end <= offset) low = middle + 1;
+    else high = middle;
+  }
+  const part = parts[low];
+  return part && part.start <= offset ? part : undefined;
+}
+
 export function makeRange(parts: Part[], start: number, end: number) {
-  const first = parts.find((p) => start >= p.start && start < p.end);
-  const last = parts.find((p) => end > p.start && end <= p.end);
+  const first = partAt(parts, start);
+  const last = partAt(parts, end - 1);
   if (!first || !last || !first.node.isConnected || !last.node.isConnected)
     return;
   const range = new Range();
@@ -40,14 +52,15 @@ export function createBlockReader(
     element: Element,
     includeOtherLanguages = false,
   ): { text: string; parts: Part[] } {
+    if (!element.matches(blockSelector)) return { text: "", parts: [] };
     const walker = document.createTreeWalker(
       element,
       NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
     );
-    let node: Node | null;
     let text = "";
     const parts: Part[] = [];
     const layoutContainers = new WeakMap<Element, Element>();
+    const textContainers = new WeakMap<Element, Element | null>();
     function layoutContainer(parent: Element): Element {
       const cached = layoutContainers.get(parent);
       if (cached) return cached;
@@ -59,34 +72,42 @@ export function createBlockReader(
       layoutContainers.set(parent, container);
       return container;
     }
+    function afterBlock() {
+      while (walker.currentNode !== element) {
+        const sibling = walker.nextSibling();
+        if (sibling) return sibling;
+        walker.parentNode();
+      }
+      return null;
+    }
     let previousContainer: Element | undefined;
-    while ((node = walker.nextNode())) {
+    for (let node = walker.nextNode(); node;) {
+      const nestedBlock =
+        node instanceof Element && node.matches(blockSelector);
+      const next = nestedBlock ? afterBlock() : walker.nextNode();
       if (node instanceof Element) {
-        if (node.tagName === "BR" && node.closest(blockSelector) === element)
-          text += "\n";
-        else if (
-          node.matches(blockSelector) &&
-          text &&
-          !text.endsWith("\u2029")
-        )
+        if (node.tagName === "BR") text += "\n";
+        else if (nestedBlock && text && !text.endsWith("\u2029"))
           text += "\u2029";
+        node = next;
         continue;
       }
       const parent = node.parentElement;
-      if (
-        !parent ||
-        parent.closest(excluded) ||
-        (!includeOtherLanguages && !matchesLanguage(parent)) ||
-        parent.closest(blockSelector) !== element
-      )
-        continue;
       const textNode = node as Text;
-      if (
-        parent.matches("details:not([open])") ||
-        !parent.checkVisibility({ checkVisibilityCSS: true })
-      )
-        continue;
-      const container = layoutContainer(parent);
+      node = next;
+      if (!parent) continue;
+      let container = textContainers.get(parent);
+      if (container === undefined) {
+        container =
+          parent.closest(excluded) ||
+          (!includeOtherLanguages && !matchesLanguage(parent)) ||
+          parent.matches("details:not([open])") ||
+          !parent.checkVisibility({ checkVisibilityCSS: true })
+            ? null
+            : layoutContainer(parent);
+        textContainers.set(parent, container);
+      }
+      if (!container) continue;
       if (
         previousContainer &&
         container !== previousContainer &&

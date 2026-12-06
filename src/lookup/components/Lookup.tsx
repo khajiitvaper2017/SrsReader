@@ -464,6 +464,7 @@ function LookupEntry({
                       saved,
                       settings.matureIntervalDays,
                       saved.encounterKey,
+                      settings.rolloverHour,
                     )
                   ],
                 )}

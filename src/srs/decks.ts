@@ -12,7 +12,7 @@ import { queueEntries } from "@/srs/queue-entries";
 import { deckQueueScope } from "@/srs/deck-queue";
 import type { Vocabulary } from "@/vocabulary/model";
 import { freshWord } from "@/vocabulary/service";
-import { snapshot } from "@/vocabulary/snapshot";
+import { dictionaryRevisions, snapshot } from "@/vocabulary/snapshot";
 import { studyGroups } from "@/srs/deck-words";
 import {
   frequencyHeadwordRank,
@@ -325,13 +325,14 @@ export async function createFrequencyDeck(
     ),
   );
   const vocabulary: Vocabulary[] = [];
+  const revisions = await dictionaryRevisions();
   for (const word of words) {
     if (
       !savedIds.has(word.id) &&
       (!coveredByImport(word) ||
         frequencyGenders(word.language, word.meanings).length > 1)
     ) {
-      const saved = freshWord(await snapshot(word));
+      const saved = freshWord(await snapshot(word, revisions));
       saved.mined = false;
       vocabulary.push(saved);
     }
@@ -423,7 +424,10 @@ async function refreshFrequencyDeck(
           (!byId.has(word.id) || byId.get(word.id)!.mined === false))),
   );
   const selectedIds = new Set(selected.map((word) => word.id));
-  const snapshots = await Promise.all(selected.map(snapshot));
+  const revisions = await dictionaryRevisions();
+  const snapshots = await Promise.all(
+    selected.map((word) => snapshot(word, revisions)),
+  );
   await db.transaction(
     "rw",
     [

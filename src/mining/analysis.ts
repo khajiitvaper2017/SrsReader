@@ -1,18 +1,17 @@
 import type { CardEncounter } from "@/cards/model";
+import type { SurfaceAnalysis } from "@/languages/analysis";
 import { wordFrequencyRanks } from "@/dictionaries/frequency";
 import { dictionaryTagValues } from "@/dictionaries/grammar";
 import { isProperNameMeaning, type LookupWord } from "@/dictionaries/model";
-import { udpipeModel } from "@/languages/codes";
 import { sentenceSegments } from "@/languages/sentences";
-import { analyzeTexts } from "@/languages/udpipe";
-import { udpipePermission } from "@/languages/udpipe-permission";
+import { analyzeTexts, availableUdpipeModel } from "@/languages/udpipe";
 import { miningTextLimit, type MiningSource } from "@/mining/source";
 import { db } from "@/platform/database/db";
 import { logScanWarning } from "@/platform/messaging/events";
 import { dictionaryScanTiming, scanTexts } from "@/reader/scan";
 import type { Settings } from "@/settings/model";
 import { t } from "@/shared/i18n/i18n";
-import { wordId } from "@/vocabulary/model";
+import { miningText } from "@/mining/text";
 
 export type MiningWord = {
   word: LookupWord;
@@ -23,7 +22,8 @@ export type MiningWord = {
   rank?: number;
 };
 
-const blockSize = 8_000;
+const blockSize = 4_000;
+const batchSize = 3;
 
 function* textBlocks(text: string, language: string) {
   let block = "";
@@ -53,55 +53,63 @@ export async function analyzeMiningSource(
   if (!source.text.trim()) throw new Error(t("mining_empty_text"));
   if (source.text.length > miningTextLimit)
     throw new Error(t("mining_text_too_large"));
-  const text = source.text
-    .replace(/\r\n?/gu, "\n")
-    .replace(/\n[^\S\n]*\n+/gu, "\u2029");
-  const contextual =
-    settings.udpipe && !!udpipeModel(language) && (await udpipePermission());
+  const text = miningText(source.text, language);
+  const model = await availableUdpipeModel(settings, language);
   const blocks = [...textBlocks(text, language)];
+  const batches = Array.from(
+    { length: Math.ceil(blocks.length / batchSize) },
+    (_, index) => blocks.slice(index * batchSize, (index + 1) * batchSize),
+  );
   const words = new Map<string, MiningWord>();
   const mined = Date.now();
-  let usedLocalFallback = false;
-  for (let offset = 0; offset < blocks.length; offset += 4) {
-    const batch = blocks.slice(offset, offset + 4);
-    const analyses = contextual
-      ? await analyzeTexts(
-          batch,
-          language,
-          settings.udpipeModels[language],
-        ).catch((error) => {
-          usedLocalFallback = true;
+  let contextualCharacters = 0;
+  function parseBatch(batch: string[] | undefined) {
+    if (model && batch)
+      return analyzeTexts(batch, language, model, { mode: "bulk" }).catch(
+        (error) => {
           logScanWarning("Contextual analysis unavailable", {
             error: String(error),
           });
           return [];
-        })
-      : [];
-    if (analyses.some((analysis) => analysis.retryAt)) usedLocalFallback = true;
+        },
+      );
+  }
+  // Keep one request ahead while matching the previous batch locally.
+  let current = parseBatch(batches[0]);
+  let next = parseBatch(batches[1]);
+  for (const [index, batch] of batches.entries()) {
+    const analyses = (await current) ?? [];
+    current = next;
+    next = parseBatch(batches[index + 2]);
+    for (const [index, analysis] of analyses.entries())
+      if (analysis.analyzed) contextualCharacters += batch[index]!.length;
+    await collectMatches(
+      batch,
+      analyses.map((analysis) => analysis.surfaces),
+    );
+    onProgress(index * batchSize + batch.length, blocks.length);
+  }
+  async function collectMatches(
+    batch: string[],
+    analyses: SurfaceAnalysis[][],
+  ) {
     const sentences = batch.map((block) => sentenceSegments(block, language));
     const counted = batch.map(() => new Set<string>());
     await scanTexts(
       batch,
       language,
       settings,
-      analyses.map((analysis) => analysis.surfaces),
+      analyses,
       logScanWarning,
       dictionaryScanTiming(),
       {
         onMatch(index, span, match, analysis) {
-          if (!match) {
-            const lemma = analysis?.terms[0];
-            if (!lemma || !/\p{L}/u.test(lemma)) return;
-            match = {
-              id: wordId(language, lemma, ""),
-              lemma,
-              language,
-              reading: "",
-              forms: [],
-              meanings: [],
-            };
-          }
-          if (!/\p{L}/u.test(match.lemma)) return;
+          if (
+            !match.meanings.some((meaning) => meaning.tags !== "ipa") ||
+            !/\p{L}/u.test(match.lemma) ||
+            /^[-‐‑]|[-‐‑]$/u.test(match.lemma)
+          )
+            return;
 
           // Separable verb components can refer to the same occurrence.
           const position = Math.min(
@@ -168,7 +176,6 @@ export async function analyzeMiningSource(
         },
       },
     );
-    onProgress(Math.min(offset + batch.length, blocks.length), blocks.length);
   }
   const candidates = [...words.values()];
   const saved = await db.vocabulary.bulkGet(
@@ -185,7 +192,10 @@ export async function analyzeMiningSource(
       if (Number.isFinite(rank)) ranks.set(id, rank);
   }
   return {
-    usedLocalFallback,
+    contextualCoverage:
+      model && text.length
+        ? Math.floor((contextualCharacters * 100) / text.length)
+        : undefined,
     hasRanks: ranks.size > 0,
     words: fresh.map((entry) => ({ ...entry, rank: ranks.get(entry.word.id) })),
   };

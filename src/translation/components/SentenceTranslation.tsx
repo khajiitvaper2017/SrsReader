@@ -1,4 +1,5 @@
 import { ActionIcon, Loader, Button, Stack, Text } from "@mantine/core";
+import { sentenceTranslationText } from "@/languages/sentences";
 import type { Settings } from "@/settings/model";
 import { t } from "@/shared/i18n/i18n";
 import { canAutoTranslate, translateSentence } from "@/translation/translate";
@@ -250,17 +251,27 @@ export function SentenceTranslation({
   ) => ReactNode;
 }) {
   const custom = context.customTranslations?.[settings.nativeLanguage];
+  const text = sentenceTranslationText(context.sentence);
   const initialTranslation = useMemo(
     () =>
       custom
         ? { text: custom, language: settings.nativeLanguage }
-        : context.translation,
-    [custom, context.translation, settings.nativeLanguage],
+        : text !== context.sentence &&
+            /[\r\n\u2028\u2029]/u.test(context.translation?.text ?? "")
+          ? undefined
+          : context.translation,
+    [
+      custom,
+      context.sentence,
+      context.translation,
+      settings.nativeLanguage,
+      text,
+    ],
   );
   return (
     <TextTranslation
       key={`${context.sentence}:${context.start}:${settings.nativeLanguage}`}
-      text={context.sentence}
+      text={text}
       language={language}
       settings={settings}
       autoTranslate={autoTranslate || !!custom}

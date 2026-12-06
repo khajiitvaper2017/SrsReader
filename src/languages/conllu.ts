@@ -21,7 +21,12 @@ export function udpipeInput(text: string, language: string) {
           insertions.push(offset),
         )
       : text;
-  return { text: input, insertions };
+  for (const separator of text.matchAll(/\u2029/gu))
+    insertions.push(separator.index);
+  return {
+    text: input.replaceAll("\u2029", "\n\n"),
+    insertions: insertions.sort((a, b) => a - b),
+  };
 }
 
 export function parseConllu(

@@ -117,7 +117,11 @@ export function MiningPage({
         selectedLanguage,
         settings,
         (processed, total) =>
-          setProgress(t("mining_progress", { processed, total })),
+          setProgress(
+            t("mining_progress", {
+              percent: Math.floor((processed * 100) / total),
+            }),
+          ),
       );
       setPreview(result);
       if (!result.hasRanks && split === "dictionary") setSplit("source");
@@ -271,9 +275,14 @@ export function MiningPage({
           </Stack>
         </Alert>
       )}
-      {preview?.usedLocalFallback && (
-        <Alert color="yellow">{t("mining_local_fallback")}</Alert>
-      )}
+      {preview?.contextualCoverage !== undefined &&
+        preview.contextualCoverage < 100 && (
+          <Alert color="yellow">
+            {t("mining_local_fallback", {
+              percent: preview.contextualCoverage,
+            })}
+          </Alert>
+        )}
       {preview && !preview.words.length && (
         <Text role="status">{t("mining_no_new_words")}</Text>
       )}

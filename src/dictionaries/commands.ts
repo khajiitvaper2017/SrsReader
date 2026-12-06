@@ -77,6 +77,7 @@ async function execute(request: Request, settings: Settings) {
                         saved[index],
                         settings.matureIntervalDays,
                         encounterKey,
+                        settings.rolloverHour,
                       ),
                     },
                   ]

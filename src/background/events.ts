@@ -34,9 +34,9 @@ export async function notify(
   if (scope === "settings" || scope === "collection")
     await updateMiningMenuTitle();
   const word = wordId ? await getWord(wordId) : undefined;
-  const matureIntervalDays = wordId
-    ? (await getSettings()).matureIntervalDays
-    : 0;
+  const settings = wordId ? await getSettings() : undefined;
+  const matureIntervalDays = settings?.matureIntervalDays ?? 0;
+  const rolloverHour = settings?.rolloverHour;
   const encounterStates: WordStateUpdate["encounterStates"] = {};
   for (const card of word?.linkedCards || [])
     if (
@@ -47,6 +47,7 @@ export async function notify(
         word,
         matureIntervalDays,
         card.encounterKey,
+        rolloverHour,
       );
   const message: ChangeMessage = {
     scope,
@@ -54,7 +55,12 @@ export async function notify(
     word: wordId
       ? {
           id: wordId,
-          ...readingWordState(word, matureIntervalDays),
+          ...readingWordState(
+            word,
+            matureIntervalDays,
+            undefined,
+            rolloverHour,
+          ),
           encounterStates,
           nonEncounterCards: word?.linkedCards
             .filter((card) => card.encounterKey === undefined)

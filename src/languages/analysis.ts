@@ -38,10 +38,6 @@ export type SurfaceAnalysis = {
   occurrence: Occurrence;
   related?: { start: number; end: number }[];
 };
-export type TextAnalysis = {
-  sentences: AnalysisSentence[];
-  surfaces: SurfaceAnalysis[];
-};
 export type OccurrenceGrammar = {
   splitAbbreviation?: boolean;
   sentence: AnalysisSentence;
@@ -57,12 +53,20 @@ export type AnalysisRecord = {
   key: string;
   language?: string;
   text: string;
-  analysis?: TextAnalysis;
+  analysis?: { sentences: AnalysisSentence[] };
   retryAt?: number;
 };
 
 function reflexive(token: AnalysisToken) {
   return token.deprel === "expl:pv" && /^(se|si)$/iu.test(token.form);
+}
+
+function separableParticle(token: AnalysisToken) {
+  return (
+    token.deprel === "compound:prt" &&
+    (token.xpos === "PTKVZ" || token.feats.PartType === "Vbp") &&
+    /^[\p{L}\p{M}]+$/u.test(token.lemma)
+  );
 }
 
 function componentsOf(token: AnalysisToken, tokens: AnalysisToken[]) {
@@ -74,6 +78,12 @@ function componentsOf(token: AnalysisToken, tokens: AnalysisToken[]) {
 }
 
 function predicateOf(token: AnalysisToken, tokens: AnalysisToken[]) {
+  if (separableParticle(token)) {
+    const verb = tokens.find(
+      (part) => part.id === token.head && part.upos === "VERB",
+    );
+    if (verb) token = verb;
+  }
   const seen = new Set<string>();
   while (/^aux(?::pass)?$/u.test(token.deprel) || reflexive(token)) {
     if (seen.has(token.id)) break;
@@ -93,11 +103,18 @@ function predicateOf(token: AnalysisToken, tokens: AnalysisToken[]) {
   return token;
 }
 
-function predicateTerms(predicate: AnalysisToken, tokens: AnalysisToken[]) {
-  const clitic = tokens.find(
+function predicateTerms(predicate: AnalysisToken, group: AnalysisToken[]) {
+  const clitic = group.find(
     (part) => part.head === predicate.id && reflexive(part),
   );
+  const particle = group.find(
+    (part) => part.head === predicate.id && separableParticle(part),
+  );
+  const prefix = particle?.lemma.toLocaleLowerCase("de");
   return [
+    ...(prefix && predicate.lemma !== "_" && !predicate.lemma.startsWith(prefix)
+      ? [prefix + predicate.lemma]
+      : []),
     ...(clitic && /^(VERB|AUX)$/u.test(predicate.upos)
       ? [`${predicate.lemma} ${clitic.form.toLocaleLowerCase("cs")}`]
       : []),
@@ -126,6 +143,7 @@ function constructionGroups(tokens: AnalysisToken[]) {
 export function occurrenceGrammar(
   sentence: AnalysisSentence,
   token: AnalysisToken,
+  groups = constructionGroups(sentence.tokens),
 ): OccurrenceGrammar {
   const { tokens } = sentence;
   const components = componentsOf(token, tokens);
@@ -141,7 +159,7 @@ export function occurrenceGrammar(
     predicate.feats.VerbForm !== "Part"
   )
     return grammar;
-  const group = constructionGroups(tokens).get(predicate.id)!;
+  const group = groups.get(predicate.id)!;
   if (group.length < 2) return grammar;
   const feats = { ...predicate.feats };
   const auxiliaries = group.filter((part) =>
@@ -173,7 +191,7 @@ export function occurrenceGrammar(
     feats.Polarity = "Neg";
   grammar.group = {
     form: group.map((part) => part.form).join(" "),
-    lemma: predicateTerms(predicate, tokens)[0]!,
+    lemma: predicateTerms(predicate, group)[0]!,
     feats,
     tokenIds: group.map((part) => part.id),
   };
@@ -323,12 +341,19 @@ export function analysisTerms(
         return [];
       if (!/[\p{L}\p{M}\p{N}]/u.test(token.form)) return [];
       const terms: string[] = [];
+      const detached =
+        separableParticle(token) && predicateOf(token, tokens) !== token;
       for (const part of components) {
-        terms.push(...predicateTerms(predicateOf(part, tokens), tokens));
-        if (part.lemma !== "_") terms.push(part.lemma);
+        const predicate = predicateOf(part, tokens);
+        const lemmas = predicateTerms(
+          predicate,
+          groups.get(predicate.id) ?? [],
+        );
+        terms.push(...(detached ? lemmas.slice(0, 1) : lemmas));
+        if (!detached && part.lemma !== "_") terms.push(part.lemma);
       }
       const surface = text.slice(token.start, token.end);
-      terms.push(surface);
+      if (!detached) terms.push(surface);
       const related = new Set(
         components
           .flatMap(
@@ -358,7 +383,7 @@ export function analysisTerms(
           ]),
           encounterKey: cardEncounterKey({
             context: { surface, language },
-            ...grammarFeatures(occurrenceGrammar(normalized, token)),
+            ...grammarFeatures(occurrenceGrammar(normalized, token, groups)),
           }),
           properName: components.some(
             (part) =>

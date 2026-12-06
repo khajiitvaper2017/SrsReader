@@ -68,7 +68,7 @@ export function displayedWords(
   settings: DisplaySettings,
   dictionaries: Dictionary[],
   preferredLemmas: string[],
-  saved: ReadonlyMap<string, unknown>,
+  saved: { has(id: string): boolean },
 ) {
   function mergeContent(
     target: LookupWord,

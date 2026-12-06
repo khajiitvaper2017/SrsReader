@@ -9,7 +9,11 @@ import {
   separateGermanPeriods,
 } from "../src/languages/text";
 import { exampleFormRank, isCompleteExample } from "../src/examples/matching";
-import { sentenceSegments } from "../src/languages/sentences";
+import {
+  sentenceSegments,
+  sentenceTranslationText,
+} from "../src/languages/sentences";
+import { miningText } from "../src/mining/text";
 import {
   frequencyHeadwordRank,
   importedFrequencyCoverage,
@@ -97,6 +101,57 @@ test("wrapped Grimm sentences keep both sides of the highlight", () => {
       .map(({ segment }) => segment.trim())
       .filter(Boolean),
   ).toEqual(["Ein Titel", "Ein Absatz ohne Punkt", "Ein neuer Absatz."]);
+});
+
+test("the wrapped Marienkind sentence is translated as one sentence", () => {
+  const sentence =
+    "Sie waren\r\naber so arm, daß sie nicht mehr das tägliche Brot hatten und nicht\nwußten, was sie ihm sollten zu essen geben.";
+  expect(sentenceTranslationText(sentence)).toBe(
+    "Sie waren aber so arm, daß sie nicht mehr das tägliche Brot hatten und nicht wußten, was sie ihm sollten zu essen geben.",
+  );
+});
+
+test("Grimm mining skips the Gutenberg boilerplate and English prose", () => {
+  const first = "Vor einem großen Walde lebte ein Holzhacker mit seiner Frau.";
+  const last = "Auch das Gold blieb an dem Finger und ging nicht ab.";
+  const text = [
+    "The Project Gutenberg eBook of Deutsche Märchen",
+    "*** START OF THE PROJECT GUTENBERG EBOOK DEUTSCHE MÄRCHEN ***",
+    first,
+    "This eBook is for the use of anyone anywhere in the United States.",
+    last,
+    "*** END OF THE PROJECT GUTENBERG EBOOK DEUTSCHE MÄRCHEN ***",
+    "Project Gutenberg License",
+  ].join("\n\n");
+  expect(miningText(text, "de")).toBe([first, last].join("\u2029"));
+});
+
+test("ging nicht ab resolves to abgehen and keeps offsets after a paragraph", () => {
+  const text = "Das Gold blieb.\u2029Es ging nicht ab.";
+  const input = udpipeInput(text, "de");
+  expect(input.text).toBe("Das Gold blieb.\n\nEs ging nicht ab.");
+  const token = (id: number, form: string, details: string) => {
+    const start = input.text.indexOf(form);
+    return `${id}\t${form}\t${details}\tTokenRange=${start}:${start + form.length}`;
+  };
+  const parsed = parseConllu(
+    [
+      token(1, "Es", "es\tPRON\tPPER\t_\t2\tnsubj\t_"),
+      token(2, "ging", "gehen\tVERB\tVVFIN\tVerbForm=Fin\t0\troot\t_"),
+      token(3, "nicht", "nicht\tPART\tPTKNEG\t_\t2\tadvmod\t_"),
+      token(4, "ab", "ab\tADP\tPTKVZ\tPartType=Vbp\t2\tcompound:prt\t_"),
+    ].join("\n"),
+    text,
+    input,
+  );
+  const spans = analysisTerms(parsed, text, "key", "de");
+  const [verb, particle] = ["ging", "ab"].map((form) =>
+    spans.find((span) => span.start === text.indexOf(form)),
+  );
+  expect(verb?.terms).toEqual(["abgehen", "gehen", "ging"]);
+  expect(particle?.terms).toEqual(["abgehen"]);
+  expect(particle?.partsOfSpeech).toEqual(["VERB"]);
+  expect(particle?.related).toEqual(verb?.related);
 });
 
 test("automatic review examples require a complete-looking start and end", () => {
@@ -483,19 +538,21 @@ test("saving and reviewing another Band form does not merge learning states", ()
 });
 
 test("live color updates and forgetting a Band card remain encounter-specific", () => {
+  const young = { state: "learning", unlearned: true } as const;
+  const fresh = { state: "new", unlearned: true } as const;
   const update = {
-    state: "new",
-    encounterStates: { [volumeKey]: "learning", [musicKey]: "new" },
-  } as const;
-  expect(stateForEncounter(update, volumeKey)).toBe("learning");
-  expect(stateForEncounter(update, musicKey)).toBe("new");
-  expect(stateForEncounter(update, ribbonKey)).toBe("unknown");
+    ...fresh,
+    encounterStates: { [volumeKey]: young, [musicKey]: fresh },
+  };
+  expect(stateForEncounter(update, volumeKey)).toEqual(young);
+  expect(stateForEncounter(update, musicKey)).toEqual(fresh);
+  expect(stateForEncounter(update, ribbonKey).state).toBe("unknown");
   const forgotten = {
-    state: "learning",
-    encounterStates: { [volumeKey]: "learning" },
-  } as const;
-  expect(stateForEncounter(forgotten, musicKey)).toBe("unknown");
-  expect(stateForEncounter(forgotten, volumeKey)).toBe("learning");
+    ...young,
+    encounterStates: { [volumeKey]: young },
+  };
+  expect(stateForEncounter(forgotten, musicKey).state).toBe("unknown");
+  expect(stateForEncounter(forgotten, volumeKey)).toEqual(young);
 });
 
 test("Wird Lernen als ein Prozess definiert? → Lernen", () => {
@@ -582,10 +639,15 @@ test("Anki nouns match reading encounters using the article's gender", () => {
   expect(stateOf(word, 28, ribbonKey)).toBe("unknown");
   expect(
     stateForEncounter(
-      { state: "new", encounterStates: {}, nonEncounterCards: importedCards },
+      {
+        state: "new",
+        unlearned: true,
+        encounterStates: {},
+        nonEncounterCards: importedCards,
+      },
       musicKey,
       28,
-    ),
+    ).state,
   ).toBe("new");
   expect(
     stateOf(

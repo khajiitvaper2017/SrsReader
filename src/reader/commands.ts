@@ -1,8 +1,6 @@
 import { logScanWarning, type ScanWarning } from "@/platform/messaging/events";
 import { broadcast } from "@/background/events";
-import { analyzeTexts } from "@/languages/udpipe";
-import { udpipePermission } from "@/languages/udpipe-permission";
-import { udpipeModel } from "@/languages/codes";
+import { analyzeTexts, availableUdpipeModel } from "@/languages/udpipe";
 import { dictionaryScanTiming, scanTexts } from "@/reader/scan";
 import type { Request } from "@/reader/contracts";
 import { scanCache } from "@/reader/cache";
@@ -59,6 +57,7 @@ async function execute(
                   words.get(candidate.id),
                   settings.matureIntervalDays,
                   span.encounterKey,
+                  settings.rolloverHour,
                 ),
               );
             span.state = span.candidates[0]?.state ?? "unparsed";
@@ -67,20 +66,14 @@ async function execute(
       }
       cache.delete(key);
       const started = performance.now();
-      const udpipeAllowed =
-        settings.udpipe &&
-        !!udpipeModel(request.language) &&
-        (await udpipePermission());
+      const model = await availableUdpipeModel(settings, request.language);
       const udp = { httpWorkMs: 0, requests: 0, cacheHits: 0, sharedChunks: 0 };
       const analysisStarted = performance.now();
-      const analyses = udpipeAllowed
-        ? await analyzeTexts(
-            request.texts,
-            request.language,
-            settings.udpipeModels[request.language],
-            udp,
+      const analyses = model
+        ? await analyzeTexts(request.texts, request.language, model, {
+            timing: udp,
             warn,
-          ).catch((error) => {
+          }).catch((error) => {
             warn("Contextual analysis unavailable", { error: String(error) });
             return request.texts.map(() => ({
               surfaces: [],
@@ -88,7 +81,7 @@ async function execute(
             }));
           })
         : [];
-      const udpipeMs = udpipeAllowed ? performance.now() - analysisStarted : 0;
+      const udpipeMs = model ? performance.now() - analysisStarted : 0;
       const dictionaryStarted = performance.now();
       const dictionary = dictionaryScanTiming();
       const spans = await scanTexts(

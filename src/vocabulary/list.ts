@@ -47,7 +47,12 @@ export async function listWords(
         (request.filter === "all" ||
           (request.filter === "leeches"
             ? word.leech
-            : stateOf(word, settings.matureIntervalDays) === request.filter)),
+            : stateOf(
+                word,
+                settings.matureIntervalDays,
+                undefined,
+                settings.rolloverHour,
+              ) === request.filter)),
     )
     .sort((a, b) => b.updated - a.updated);
   const page = Math.min(

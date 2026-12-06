@@ -211,6 +211,7 @@ export function createScanner(
             snapshot,
             span.encounterKey,
             getSettings().matureIntervalDays,
+            getSettings().rolloverHour,
           ),
         );
     }

@@ -30,6 +30,7 @@ import {
   swissGermanSpelling,
 } from "@/languages/text";
 import type { Occurrence, SurfaceAnalysis } from "@/languages/analysis";
+import { db } from "@/platform/database/db";
 import { getWords } from "@/vocabulary/storage";
 import { readingWordState, type ReadingWordState } from "@/vocabulary/state";
 import { getSettings } from "@/settings/store";
@@ -98,6 +99,29 @@ export function dictionaryScanTiming(): DictionaryScanTiming {
   };
 }
 
+type ScanMatch = Pick<ScanSpan, "start" | "end" | "properName" | "related"> & {
+  encounterKey: string;
+};
+
+type ScanOptions =
+  | {
+      online: {
+        explicitLookup: boolean;
+        onProgress: (index: number, spans: ScanSpan[]) => Promise<void>;
+        onComplete: (spans: ScanSpan[][]) => void;
+      };
+      onMatch?: never;
+    }
+  | {
+      online?: never;
+      onMatch: (
+        index: number,
+        span: ScanMatch,
+        word: LookupWord,
+        analysis: SurfaceAnalysis | undefined,
+      ) => void;
+    };
+
 export async function scanTexts(
   texts: string[],
   language: string,
@@ -105,19 +129,7 @@ export async function scanTexts(
   analyses: SurfaceAnalysis[][],
   warn: ScanWarning,
   timing: DictionaryScanTiming,
-  options: {
-    online?: {
-      explicitLookup: boolean;
-      onProgress: (index: number, spans: ScanSpan[]) => Promise<void>;
-      onComplete: (spans: ScanSpan[][]) => void;
-    };
-    onMatch?: (
-      index: number,
-      span: ScanSpan & { encounterKey: string },
-      word: LookupWord | undefined,
-      analysis: SurfaceAnalysis | undefined,
-    ) => void;
-  },
+  options: ScanOptions,
 ) {
   const { online, onMatch } = options;
   const started = performance.now();
@@ -344,7 +356,7 @@ export async function scanTexts(
     blocks.some((candidates) =>
       candidates.some((candidate) => !candidate.analysis),
     ),
-    !!onMatch,
+    false,
     timing,
   );
   for (const [candidate, dotted] of dottedTerms) {
@@ -539,7 +551,7 @@ export async function scanTexts(
         [...partTerms],
         language,
         false,
-        !!onMatch,
+        false,
         timing,
       ))
         matches.set(term, result);
@@ -550,8 +562,18 @@ export async function scanTexts(
     ...new Set([...matches.values()].flatMap((m) => m.words.map((w) => w.id))),
   ];
   const vocabulary = new Map(
-    (await getWords(ids)).filter((v) => v !== undefined).map((v) => [v.id, v]),
+    onMatch
+      ? []
+      : (await getWords(ids)).flatMap((word) =>
+          word ? [[word.id, word] as const] : [],
+        ),
   );
+  const saved = onMatch
+    ? new Set(await db.vocabulary.where("id").anyOf(ids).primaryKeys())
+    : vocabulary;
+  const displayedMatches = onMatch
+    ? new Map<string, LookupWord[]>()
+    : undefined;
   const buildStarted = performance.now();
   timing.wordStateMs = buildStarted - wordStateStarted;
   function present(index: number) {
@@ -563,30 +585,34 @@ export async function scanTexts(
       (a, b) => a.start - b.start || b.end - a.end,
     )) {
       if (candidate.start < end) continue;
-      let words: LookupWord[] = [];
-      for (const term of candidate.analysis?.terms || [candidate.term]) {
-        for (const word of matches.get(normalize(term))?.words || []) {
-          // Inflected phrase forms must agree with the sentence, not just its spelling.
-          if (
-            candidate.phrasePartsOfSpeech &&
-            !phraseMatchesPartOfSpeech(
-              candidate.phrasePartsOfSpeech,
-              dictionaryTagValues(word.meanings, "UPOS"),
-              isInflectionReference([word.lemma, word.forms]),
-              candidate.nominalAttachment,
+      const terms = candidate.analysis?.terms ?? [candidate.term];
+      const matchKey =
+        displayedMatches && !candidate.phrasePartsOfSpeech
+          ? JSON.stringify(terms)
+          : undefined;
+      let words =
+        matchKey === undefined ? undefined : displayedMatches!.get(matchKey);
+      if (!words) {
+        const found: LookupWord[] = [];
+        for (const term of terms) {
+          for (const word of matches.get(normalize(term))?.words || []) {
+            // Inflected phrase forms must agree with the sentence.
+            if (
+              candidate.phrasePartsOfSpeech &&
+              !phraseMatchesPartOfSpeech(
+                candidate.phrasePartsOfSpeech,
+                dictionaryTagValues(word.meanings, "UPOS"),
+                isInflectionReference([word.lemma, word.forms]),
+                candidate.nominalAttachment,
+              )
             )
-          )
-            continue;
-          words.push(word);
+              continue;
+            if (!found.includes(word)) found.push(word);
+          }
         }
+        words = displayedWords(found, settings, ordered, terms, saved);
+        if (matchKey !== undefined) displayedMatches!.set(matchKey, words);
       }
-      words = displayedWords(
-        words,
-        settings,
-        ordered,
-        candidate.analysis?.terms ?? [candidate.term],
-        vocabulary,
-      );
       if (!words.length && !candidate.analysis) continue;
       const encounterKey =
         candidate.analysis?.encounterKey ??
@@ -613,6 +639,18 @@ export async function scanTexts(
         });
         if (preferred > 0) words.unshift(...words.splice(preferred, 1));
       }
+      end = candidate.end;
+      const match = {
+        start: candidate.start,
+        end: candidate.end,
+        encounterKey,
+        related: candidate.analysis?.related,
+        properName: candidate.analysis?.properName,
+      };
+      if (onMatch) {
+        if (words[0]) onMatch(index, match, words[0], candidate.analysis);
+        continue;
+      }
       const wordCandidates = words.map((word) => ({
         id: word.id,
         tags: word.meanings.flatMap(meaningTags),
@@ -620,24 +658,18 @@ export async function scanTexts(
           vocabulary.get(word.id),
           settings.matureIntervalDays,
           encounterKey,
+          settings.rolloverHour,
         ),
       }));
-      const span = {
-        start: candidate.start,
-        end: candidate.end,
+      spans.push({
+        ...match,
         term: candidate.term,
         occurrence: candidate.analysis?.occurrence,
-        encounterKey,
-        related: candidate.analysis?.related,
-        properName: candidate.analysis?.properName,
         compoundPart: candidate.compoundPart,
         ids: words.map((w) => w.id),
         candidates: wordCandidates,
         state: wordCandidates[0]?.state ?? "unparsed",
-      } satisfies ScanSpan;
-      spans.push(span);
-      onMatch?.(index, span, words[0], candidate.analysis);
-      end = candidate.end;
+      });
     }
     return spans;
   }

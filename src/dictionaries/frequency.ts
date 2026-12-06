@@ -14,10 +14,12 @@ export function harmonicRank(ranks: number[]) {
 }
 
 function frequencyRank(rows: Frequency[], lemma: string, reading: string) {
+  const normalizedReading = normalize(reading);
+  const normalizedLemma = normalize(lemma);
   const matching = rows.filter(
-    (row) => row.reading === null || row.reading === normalize(reading),
+    (row) => row.reading === null || row.reading === normalizedReading,
   );
-  const exact = matching.filter((row) => row.key === normalize(lemma));
+  const exact = matching.filter((row) => row.key === normalizedLemma);
   const candidates = exact.length ? exact : matching;
   const withReading = candidates.filter((row) => row.reading !== null);
   return (withReading.length ? withReading : candidates).reduce(
@@ -98,6 +100,13 @@ function matchingFrequencies(
   });
 }
 
+function combinedFrequencyRank(
+  word: Parameters<typeof matchingFrequencies>[0],
+  data: Parameters<typeof matchingFrequencies>[1],
+) {
+  return harmonicRank(matchingFrequencies(word, data).map((row) => row.rank));
+}
+
 export async function wordFrequencies(
   word: Pick<LookupWord, "lemma" | "reading" | "language">,
 ) {
@@ -111,10 +120,7 @@ export async function wordFrequencyRanks(
 ) {
   const data = await frequencyData(words, settings);
   return new Map(
-    words.map((word) => [
-      word.id,
-      harmonicRank(matchingFrequencies(word, data).map((row) => row.rank)),
-    ]),
+    words.map((word) => [word.id, combinedFrequencyRank(word, data)]),
   );
 }
 
@@ -139,9 +145,7 @@ export async function orderNewWords<
       const rank =
         "wordId" in word && !word.wordId
           ? Infinity
-          : harmonicRank(
-              matchingFrequencies(word, data).map((row) => row.rank),
-            );
+          : combinedFrequencyRank(word, data);
       if (Number.isFinite(rank)) ranks.set(word.id, rank);
       else if (settings.missingFrequency === "random") {
         // A hash keeps each random rank stable across queue reloads and exports.

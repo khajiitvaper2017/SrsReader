@@ -24,7 +24,6 @@ import type { Settings } from "@/settings/model";
 import type { FieldBindings } from "@/cards/model";
 import type { AnkiImportOptions, AnkiPreview } from "@/anki/model";
 import { LanguageSelect } from "@/languages/components/LanguageSelect";
-import { inspectPackage } from "@/anki/read";
 import { startImport } from "@/imports/client";
 import { db } from "@/platform/database/db";
 import { rpc } from "@/platform/messaging/send";
@@ -106,6 +105,7 @@ export function AnkiTransfer({
     setOpened("import");
     setProgress({ phase: t("anki_reading"), done: 0, total: 0 });
     try {
+      const { inspectPackage } = await import("@/anki/read");
       const result = await inspectPackage(value);
       setPreview(result);
       setOptions({

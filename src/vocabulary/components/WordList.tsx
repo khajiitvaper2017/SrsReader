@@ -39,7 +39,12 @@ export function WordList({
       {pageWords.length > 0 && (
         <Paper withBorder p={0}>
           {pageWords.map((word, index) => {
-            const state = stateOf(word, settings.matureIntervalDays);
+            const state = stateOf(
+              word,
+              settings.matureIntervalDays,
+              undefined,
+              settings.rolloverHour,
+            );
             const next = word.known
               ? undefined
               : word.linkedCards

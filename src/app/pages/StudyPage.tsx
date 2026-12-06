@@ -403,13 +403,13 @@ export function StudyPage({
                 <Table.Th p={0}>
                   <VisuallyHidden>{t("study_language_deck")}</VisuallyHidden>
                 </Table.Th>
-                <Table.Th p={0} w={{ base: "2.75rem", sm: "3.5rem" }}>
+                <Table.Th p={0} w={{ base: "2.125rem", sm: "3.5rem" }}>
                   <VisuallyHidden>{t("new")}</VisuallyHidden>
                 </Table.Th>
-                <Table.Th p={0} w={{ base: "2.75rem", sm: "3.5rem" }}>
+                <Table.Th p={0} w={{ base: "2.125rem", sm: "3.5rem" }}>
                   <VisuallyHidden>{t("srs_queue_learning")}</VisuallyHidden>
                 </Table.Th>
-                <Table.Th p={0} w={{ base: "2.75rem", sm: "3.5rem" }}>
+                <Table.Th p={0} w={{ base: "2.125rem", sm: "3.5rem" }}>
                   <VisuallyHidden>{t("due")}</VisuallyHidden>
                 </Table.Th>
                 <Table.Th p={0} w="calc(2.75rem + var(--mantine-spacing-xs))">
@@ -654,12 +654,13 @@ function StudyRows({
   editReview: (id: string) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const parents = new Map(row.decks.map(({ id, parentId }) => [id, parentId]));
+  const hasChild = new Set(parents.values());
   const visible = row.decks.filter((deck) => {
     let parentId = deck.parentId;
     while (parentId) {
       if (collapsed.has(parentId)) return false;
-      parentId =
-        row.decks.find((parent) => parent.id === parentId)?.parentId ?? null;
+      parentId = parents.get(parentId) ?? null;
     }
     return true;
   });
@@ -826,8 +827,7 @@ function StudyRows({
           />
         );
         const key = deck.id ?? row.language;
-        const hasChildren =
-          !deck.id || row.decks.some((child) => child.parentId === deck.id);
+        const hasChildren = !deck.id || hasChild.has(deck.id);
         const name = (
           <Group gap={0} wrap="nowrap" miw={0}>
             {hasChildren ? (
@@ -857,7 +857,10 @@ function StudyRows({
                 )}
               </ActionIcon>
             ) : deck.id ? (
-              <Box w="2.75rem" flex="0 0 auto" />
+              <Box
+                w={{ base: "var(--mantine-spacing-xs)", sm: "2.75rem" }}
+                flex="0 0 auto"
+              />
             ) : null}
             {labelButton}
           </Group>
@@ -873,7 +876,10 @@ function StudyRows({
             <Table.Td
               pl={
                 deck.depth > 0
-                  ? `calc(var(--mantine-spacing-md) * ${deck.depth})`
+                  ? {
+                      base: `calc(var(--mantine-spacing-xs) * ${Math.min(deck.depth, 3)})`,
+                      sm: `calc(var(--mantine-spacing-md) * ${deck.depth})`,
+                    }
                   : 0
               }
             >

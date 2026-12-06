@@ -1,5 +1,5 @@
 import type { SchedulingPreferences } from "@/srs/preferences";
-import { dayStart, studyDay } from "@/srs/study-day";
+import { dayStart, scheduledDueAt, studyDay } from "@/srs/study-day";
 import type { ReviewWord } from "@/vocabulary/model";
 import {
   mergeQueues,
@@ -55,18 +55,19 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
   const interday: T[] = [];
   const reviews: T[] = [];
   const future: T[] = [];
-  let nextInterdayDue = rollover;
+  let nextScheduledDue = rollover;
   for (const word of words) {
     const card = word.card!;
     const group = queueGroup(card, startOfDay);
-    if (card.dueAt <= now) {
+    const dueAt = scheduledDueAt(card, settings.rolloverHour);
+    if (dueAt <= now) {
       if (group === "learning") learning.push(word);
       else if (group === "interday") interday.push(word);
       else if (group === "reviews") reviews.push(word);
-    } else if (card.dueAt < rollover) {
+    } else if (dueAt < rollover) {
       if (group === "learning") future.push(word);
-      else if (group === "interday")
-        nextInterdayDue = Math.min(nextInterdayDue, card.dueAt);
+      else if (group === "interday" || group === "reviews")
+        nextScheduledDue = Math.min(nextScheduledDue, dueAt);
     }
   }
   function take(entries: T[], limit: number, kind: "fresh" | "reviews") {
@@ -131,7 +132,7 @@ export function buildQueue<T extends Pick<ReviewWord, "id" | "card">>(
     due: due.length,
     fresh: fresh.length,
     waiting: future.length ? waiting : null,
-    wakeAt: Math.min(waiting, nextInterdayDue),
+    wakeAt: Math.min(waiting, nextScheduledDue),
     canStudyMore:
       words.some(
         (word) =>

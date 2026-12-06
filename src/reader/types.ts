@@ -28,4 +28,5 @@ export type Pointer = {
 };
 
 export type ReaderConfiguration = ReaderPreferences &
-  LanguagesPreferences & { setupComplete: boolean };
+  LanguagesPreferences &
+  Pick<import("@/settings/model").Settings, "setupComplete" | "rolloverHour">;

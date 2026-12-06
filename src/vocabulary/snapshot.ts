@@ -1,9 +1,21 @@
 import type { LookupWord } from "@/dictionaries/model";
 import { db } from "@/platform/database/db";
 
-export async function snapshot(word: LookupWord) {
+export async function dictionaryRevisions() {
+  return new Map(
+    (await db.dictionaries.toArray()).map(({ id, revisionId }) => [
+      id,
+      revisionId,
+    ]),
+  );
+}
+
+export async function snapshot(
+  word: LookupWord,
+  revisions?: ReadonlyMap<string, string>,
+) {
   const copy = structuredClone(word);
-  const dictionaries = await db.dictionaries.toArray();
+  revisions ??= await dictionaryRevisions();
   async function embed(value: unknown, revisionId: string): Promise<void> {
     if (Array.isArray(value)) {
       for (const item of value) await embed(item, revisionId);
@@ -42,8 +54,8 @@ export async function snapshot(word: LookupWord) {
   }
   for (const meaning of copy.meanings) {
     delete meaning.customDefinitions;
-    const dictionary = dictionaries.find((d) => d.id === meaning.dictionaryId);
-    if (dictionary) await embed(meaning.definitions, dictionary.revisionId);
+    const revision = revisions.get(meaning.dictionaryId);
+    if (revision !== undefined) await embed(meaning.definitions, revision);
   }
   return copy;
 }

@@ -87,6 +87,7 @@ export function startReader(
       "udpipeModels",
       "nechybujte",
       "matureIntervalDays",
+      "rolloverHour",
     ] as const;
     if (
       preservePopup &&

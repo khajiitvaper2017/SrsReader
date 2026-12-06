@@ -257,6 +257,13 @@ export function useReviewSession({
     );
     return () => clearTimeout(timer);
   }, [queue, refresh]);
+  useEffect(() => {
+    function resumed() {
+      if (!document.hidden) refresh();
+    }
+    document.addEventListener("visibilitychange", resumed);
+    return () => document.removeEventListener("visibilitychange", resumed);
+  }, [refresh]);
   function recordQueueTurn(card: Schedule, time: number) {
     const day = studyDay(time, settings.rolloverHour);
     const group = queueGroup(card, dayStart(day, settings.rolloverHour));

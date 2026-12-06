@@ -1,6 +1,6 @@
 import type { Settings } from "@/settings/model";
 import { statisticsHistory } from "@/srs/storage";
-import { dayStart, studyDay } from "@/srs/study-day";
+import { dayStart, scheduledDueAt, studyDay } from "@/srs/study-day";
 import { calendarStatistics } from "@/srs/statistics-calendar";
 import { deckIdsInTree } from "@/srs/deck-tree";
 import { queueEntries, type QueueEntry } from "@/srs/queue-entries";
@@ -140,7 +140,7 @@ function cardStatistics(
         counts.mature++;
       else counts.young++;
       const ahead = studyDay(schedule.dueAt, settings.rolloverHour) - today;
-      if (schedule.dueAt <= now) due++;
+      if (scheduledDueAt(schedule, settings.rolloverHour) <= now) due++;
       if (ahead === 1) tomorrow++;
       if (ahead > 0 && ahead <= range)
         upcoming[Math.floor((ahead - 1) / interval)]!.count++;

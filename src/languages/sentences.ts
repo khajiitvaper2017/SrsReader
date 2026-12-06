@@ -2,6 +2,12 @@ const segmenters = new Map<string, Intl.Segmenter>();
 const lineBreakRun =
   /(?:\r\n|[\r\n\u2028])(?:[^\S\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028]))*/gu;
 
+export function sentenceTranslationText(sentence: string) {
+  return sentence
+    .replace(/[^\S\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])\s*/gu, " ")
+    .trim();
+}
+
 export function sentenceSegments(text: string, language: string) {
   let segmenter = segmenters.get(language);
   if (!segmenter) {

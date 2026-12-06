@@ -1,4 +1,6 @@
 import { ensureReaderCard } from "@/cards/storage";
+import { lookupMany } from "@/dictionaries/lookup";
+import { normalize } from "@/languages/text";
 import { cacheContext } from "@/examples/sentences";
 import type { MiningWord } from "@/mining/analysis";
 import { db } from "@/platform/database/db";
@@ -9,7 +11,7 @@ import { t } from "@/shared/i18n/i18n";
 import type { Deck } from "@/srs/deck-model";
 import { deckTree } from "@/srs/deck-tree";
 import { freshWord } from "@/vocabulary/service";
-import { snapshot } from "@/vocabulary/snapshot";
+import { dictionaryRevisions, snapshot } from "@/vocabulary/snapshot";
 import { wordWriteTables } from "@/vocabulary/storage";
 
 export const miningSplits = ["none", "source", "dictionary", "part"] as const;
@@ -75,9 +77,25 @@ export async function saveMiningDeck(
     const prepared = await Promise.all(
       groups.map(async (group) => {
         const entries = [];
-        for (const entry of group.words) {
-          if (!(await db.vocabulary.get(entry.word.id)))
-            entries.push({ ...entry, word: await snapshot(entry.word) });
+        for (let offset = 0; offset < group.words.length; offset += 100) {
+          const batch = group.words.slice(offset, offset + 100);
+          const saved = await db.vocabulary.bulkGet(
+            batch.map(({ word }) => word.id),
+          );
+          const fresh = batch.filter((_, index) => !saved[index]);
+          const definitions = await lookupMany(
+            fresh.map(({ word }) => word.lemma),
+            language,
+            false,
+          );
+          const revisions = await dictionaryRevisions();
+          for (const entry of fresh) {
+            const word = definitions
+              .get(normalize(entry.word.lemma))
+              ?.words.find((word) => word.id === entry.word.id);
+            if (word?.meanings.some((meaning) => meaning.tags !== "ipa"))
+              entries.push({ ...entry, word: await snapshot(word, revisions) });
+          }
         }
         return { ...group, words: entries };
       }),

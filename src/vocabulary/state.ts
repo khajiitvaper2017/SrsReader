@@ -2,6 +2,7 @@ import {
   cardsForEncounter,
   type ReadingCardIdentity,
 } from "@/cards/encounter-key";
+import { scheduledDueAt } from "@/srs/study-day";
 
 export const wordStates = [
   "unknown",
@@ -29,13 +30,15 @@ export const wordStateLabels = {
 
 export type LearningCard = ReadingCardIdentity & {
   suspended: boolean;
-  schedule: { state: number; dueAt: number; scheduledDays: number } | null;
+  schedule:
+    (Parameters<typeof scheduledDueAt>[0] & { scheduledDays: number }) | null;
 };
 
 export function stateOf(
   word: { known: boolean; linkedCards?: readonly LearningCard[] } | undefined,
   matureIntervalDays: number,
   encounterKey?: string,
+  rolloverHour = 4,
   includeDue = true,
 ): WordState {
   if (!word) return "unknown";
@@ -62,7 +65,7 @@ export function stateOf(
       (card) =>
         card.schedule &&
         card.schedule.state !== 0 &&
-        card.schedule.dueAt <= Date.now(),
+        scheduledDueAt(card.schedule, rolloverHour) <= Date.now(),
     )
   )
     return "due";
@@ -86,11 +89,12 @@ export function readingWordState(
   word: Parameters<typeof stateOf>[0],
   matureIntervalDays: number,
   encounterKey?: string,
+  rolloverHour = 4,
 ): ReadingWordState {
-  const state = stateOf(word, matureIntervalDays, encounterKey);
+  const state = stateOf(word, matureIntervalDays, encounterKey, rolloverHour);
   const learningState =
     state === "due"
-      ? stateOf(word, matureIntervalDays, encounterKey, false)
+      ? stateOf(word, matureIntervalDays, encounterKey, rolloverHour, false)
       : state;
   return {
     state,
@@ -110,6 +114,7 @@ export function stateForEncounter(
   update: WordStateUpdate,
   encounterKey?: string,
   matureIntervalDays = 0,
+  rolloverHour = 4,
 ): ReadingWordState {
   return encounterKey === undefined || update.state === "known"
     ? { state: update.state, unlearned: update.unlearned }
@@ -118,5 +123,6 @@ export function stateForEncounter(
           { known: false, linkedCards: update.nonEncounterCards },
           matureIntervalDays,
           encounterKey,
+          rolloverHour,
         ));
 }

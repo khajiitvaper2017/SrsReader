@@ -2,7 +2,10 @@ import type { ReadingCoverage } from "@/reader/contracts";
 import { i18n, t } from "@/shared/i18n/i18n";
 import { browser } from "wxt/browser";
 
-export async function setReaderBadge(tabId: number, coverage?: ReadingCoverage) {
+export async function setReaderBadge(
+  tabId: number,
+  coverage?: ReadingCoverage,
+) {
   if (!browser.action?.setBadgeText) return;
   const percent = coverage?.total
     ? Math.round((coverage.unlearned * 100) / coverage.total)

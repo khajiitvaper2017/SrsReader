@@ -6,6 +6,7 @@ import {
   Button,
   Container,
   Drawer,
+  Loader,
   NavLink,
   ScrollArea,
   Stack,
@@ -77,13 +78,8 @@ const menuPages = {
   search: loadSearchPage,
   mine: loadMiningPage,
 };
-const warmedMenuPages = new Set<keyof typeof menuPages>();
-
 function preloadMenuPage(page: keyof typeof menuPages) {
-  warmedMenuPages.add(page);
-  return menuPages[page]().catch(() => {
-    warmedMenuPages.delete(page);
-  });
+  void menuPages[page]().catch(() => {});
 }
 export function App() {
   useSyncLifecycle();
@@ -131,34 +127,6 @@ export function App() {
       (sum, row) => sum + row.fresh + row.learning + row.due,
       0,
     ) ?? 0;
-  useEffect(() => {
-    if (desktop || setup || reviewing) return;
-    let cancelled = false;
-    let idle: number | undefined;
-    const pages = (Object.keys(menuPages) as (keyof typeof menuPages)[]).filter(
-      (page) => page !== root,
-    );
-    function warmNext() {
-      if (cancelled || document.hidden) return;
-      const page = pages.shift();
-      if (!page) return;
-      if (warmedMenuPages.has(page)) {
-        warmNext();
-        return;
-      }
-      idle = requestIdleCallback(() => {
-        if (!document.hidden) void preloadMenuPage(page).then(warmNext);
-      });
-    }
-    const current = Object.hasOwn(menuPages, root)
-      ? menuPages[root as keyof typeof menuPages]()
-      : loadStudyPage();
-    void current.then(warmNext, () => {});
-    return () => {
-      cancelled = true;
-      if (idle !== undefined) cancelIdleCallback(idle);
-    };
-  }, [desktop, setup, reviewing, root]);
   const links = [
     { id: "review", label: t("study_languages"), icon: BookOpen },
     { id: "words", label: t("words"), icon: BookMarked },
@@ -200,6 +168,8 @@ export function App() {
             rightSection={
               id === "review" && due > 0 ? <Badge>{due}</Badge> : undefined
             }
+            onPointerDown={() => preloadMenuPage(id)}
+            onFocus={() => preloadMenuPage(id)}
             onClick={followMenuLink}
             mih={44}
           />
@@ -214,6 +184,9 @@ export function App() {
                   leftSection={<Icon aria-hidden size={20} />}
                   active={settingsSection === value}
                   aria-current={settingsSection === value ? "page" : undefined}
+                  onPointerDown={() => {
+                    if (value !== "changelog") preloadMenuPage("settings");
+                  }}
                   onClick={followMenuLink}
                   mih={44}
                 />
@@ -244,7 +217,7 @@ export function App() {
     >
       <AppShell
         layout="alt"
-        header={{ height: 64, collapsed: reviewing }}
+        header={{ height: { base: 56, sm: 64 }, collapsed: reviewing }}
         navbar={{
           width: 240,
           breakpoint: "md",
@@ -311,7 +284,18 @@ export function App() {
         )}
         <AppShell.Main>
           <Container size={reviewing ? "sm" : "lg"} p="md">
-            <React.Suspense fallback={null}>
+            <React.Suspense
+              fallback={
+                <Box
+                  role="status"
+                  aria-label={t("loading")}
+                  ta="center"
+                  py="md"
+                >
+                  <Loader size="sm" />
+                </Box>
+              }
+            >
               {setup ? (
                 <SettingsPage
                   settings={settings}

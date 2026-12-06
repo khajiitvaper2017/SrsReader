@@ -7,9 +7,11 @@ import type { LookupWord } from "@/dictionaries/model";
 import { lookup, resolved } from "@/dictionaries/resolve";
 import { dictionaryGrammarTags } from "@/dictionaries/grammar";
 import { dictionaryTags, listDictionaries } from "@/dictionaries/storage";
-import { analyzeTexts, occurrenceAnalysis } from "@/languages/udpipe";
-import { udpipeModel } from "@/languages/codes";
-import { udpipePermission } from "@/languages/udpipe-permission";
+import {
+  analyzeTexts,
+  availableUdpipeModel,
+  occurrenceAnalysis,
+} from "@/languages/udpipe";
 import { srsWrite } from "@/platform/locks";
 import type { Settings } from "@/settings/model";
 import { db } from "@/platform/database/db";
@@ -77,19 +79,19 @@ async function execute(request: Request, settings: Settings) {
       const saved = await getWord(request.id);
       if (!saved) throw new Error(t("word_not_found"));
       const context = request.context;
+      const model =
+        context && (await availableUdpipeModel(settings, saved.language));
       const analyses =
-        context &&
-        settings.udpipe &&
-        udpipeModel(saved.language) &&
-        (await udpipePermission())
-          ? await analyzeTexts(
-              [context.sentence],
-              saved.language,
-              settings.udpipeModels[saved.language],
-            ).catch((error) => {
-              console.warn("SrsReader: contextual analysis unavailable", error);
-              return [];
-            })
+        context && model
+          ? await analyzeTexts([context.sentence], saved.language, model).catch(
+              (error) => {
+                console.warn(
+                  "SrsReader: contextual analysis unavailable",
+                  error,
+                );
+                return [];
+              },
+            )
           : [];
       const occurrence = analyses[0]?.surfaces.find(
         (surface) =>

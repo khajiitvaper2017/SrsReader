@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.11 (2026-12-06)
+
+### Fixes
+
+- Speed up mining from EPUBs and pages, skip foreign-language text and book boilerplate, and show analysis progress as a percentage. Retry smaller batches through UDPipe and report how much of the source it fully analyzed when local matching was needed. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31)
+- Keep wrapped sentences together for translation and improve German contextual matching in the reader. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31)
+- Make scheduled reviews available at the study-day rollover while keeping same-day learning steps on their own timers. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31#issuecomment-7458580525)
+- Load Anki import code on demand, show a loading indicator while opening pages, and give deck names more space on narrow screens.
+
 ## 0.3.10 (2026-12-05)
 
 ### Changes

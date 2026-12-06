@@ -20,6 +20,24 @@ export function dayStart(day: number, rolloverHour: number) {
   ).getTime();
 }
 
+export function scheduledDueAt(
+  card: {
+    dueAt: number;
+    state: number;
+    lastReviewAt?: number | null;
+    interday?: boolean;
+  },
+  rolloverHour: number,
+) {
+  if (card.state !== 2 && !card.interday) return card.dueAt;
+  const day = studyDay(card.dueAt, rolloverHour);
+  // A short step after an answer today still has to wait for its own timer.
+  return card.lastReviewAt != null &&
+    studyDay(card.lastReviewAt, rolloverHour) >= day
+    ? card.dueAt
+    : dayStart(day, rolloverHour);
+}
+
 export function minedCardDeferredUntil(
   minedAt: number | undefined,
   settings: Pick<SchedulingPreferences, "delayMinedCards" | "rolloverHour">,
