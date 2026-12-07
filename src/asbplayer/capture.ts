@@ -23,7 +23,7 @@ const imageTypes: Record<string, string> = {
   webm: "video/webm",
 };
 
-type Cue = { text: string; start: number; end: number };
+type Cue = { text: string; start: number; end: number; track?: number };
 type Fragment = { base64: string; extension: string; error?: unknown };
 type MinedCard = { subtitle: Cue; audio?: Fragment; image?: Fragment };
 type Connection = ReturnType<typeof connect>;
@@ -94,8 +94,62 @@ function connect(extensionId: string) {
   };
 }
 
-/** Has asbplayer capture the line holding the sentence and returns its mining-history card. */
-async function mineLine(asbplayer: Connection, sentence: string) {
+/** The consecutive lines of one track that together hold the sentence, fewest first. */
+function linesHolding(subtitles: Cue[], sentence: string) {
+  const tracks = new Map<number, Cue[]>();
+  for (const cue of subtitles) {
+    const track = tracks.get(cue.track ?? 0) ?? [];
+    track.push(cue);
+    tracks.set(cue.track ?? 0, track);
+  }
+  for (let size = 1; size <= 9; size++)
+    for (const cues of tracks.values()) {
+      cues.sort((a, b) => a.start - b.start);
+      for (let first = 0; first + size <= cues.length; first++) {
+        const run = cues.slice(first, first + size);
+        if (lineText(run.map((cue) => cue.text).join(" ")).includes(sentence))
+          return run;
+      }
+    }
+}
+
+/** Has asbplayer record one line and returns its mining-history card. */
+async function mineCue(asbplayer: Connection, mediaId: string, cue: Cue) {
+  // asbplayer mines the line at the playback position and seeks to its start to record it.
+  await asbplayer.call("seek-timestamp", {
+    mediaId,
+    timestamp: (cue.start + cue.end) / 2000,
+  });
+  await delay(300);
+  const asbplayerCardId = crypto.randomUUID();
+  const { published } = await asbplayer.call<{ published: boolean }>(
+    "mine-subtitle",
+    {
+      fields: {},
+      postMineAction: 0,
+      mediaId,
+      asbplayerCardId,
+      forceCapture: ["audio", "image"],
+    },
+  );
+  if (!published) return;
+  // Audio is recorded by replaying the line.
+  const deadline = Date.now() + (cue.end - cue.start) + 20_000;
+  while (Date.now() < deadline) {
+    await delay(1000);
+    const { cards } = await asbplayer.call<{ cards: MinedCard[] }>(
+      "get-mining-history",
+      { filter: { cardIds: [asbplayerCardId] }, limit: 1 },
+    );
+    if (cards[0]) return cards[0];
+  }
+}
+
+/**
+ * Has asbplayer capture the lines holding the sentence: the first line's
+ * picture and every line's audio, joined when the recordings are MP3.
+ */
+async function mineSentence(asbplayer: Connection, sentence: string) {
   const { media } = await asbplayer.call<{
     media: { id: string; active: boolean; loadedSubtitles: unknown[] }[];
   }>("get-bound-media");
@@ -106,42 +160,38 @@ async function mineLine(asbplayer: Connection, sentence: string) {
       "get-subtitles",
       { mediaId },
     );
-    const cue = subtitles.find((cue) => lineText(cue.text).includes(sentence));
-    if (!cue) continue;
-    // asbplayer mines the line at the playback position and seeks to its start to record it.
-    await asbplayer.call("seek-timestamp", {
-      mediaId,
-      timestamp: (cue.start + cue.end) / 2000,
-    });
-    await delay(300);
-    const asbplayerCardId = crypto.randomUUID();
-    const { published } = await asbplayer.call<{ published: boolean }>(
-      "mine-subtitle",
-      {
-        fields: {},
-        postMineAction: 0,
-        mediaId,
-        asbplayerCardId,
-        forceCapture: ["audio", "image"],
-      },
-    );
-    if (!published) return;
-    // Audio is recorded by replaying the line.
-    const deadline = Date.now() + (cue.end - cue.start) + 20_000;
-    while (Date.now() < deadline) {
-      await delay(1000);
-      const { cards } = await asbplayer.call<{ cards: MinedCard[] }>(
-        "get-mining-history",
-        { filter: { cardIds: [asbplayerCardId] }, limit: 1 },
-      );
-      const card = cards[0];
-      if (card)
-        return lineText(card.subtitle.text).includes(sentence)
-          ? card
-          : undefined;
+    const run = linesHolding(subtitles, sentence);
+    if (!run) continue;
+    const cards: MinedCard[] = [];
+    for (const cue of run) {
+      const card = await mineCue(asbplayer, mediaId, cue);
+      if (!card || lineText(card.subtitle.text) !== lineText(cue.text)) return;
+      cards.push(card);
     }
-    return;
+    const image = fragmentFile(cards[0]?.image, imageTypes);
+    const audio = cards.map((card) => card.audio);
+    // MP3 frames can be appended; other recordings keep the first line only.
+    const joinable =
+      audio.length > 1 &&
+      audio.every(
+        (fragment) =>
+          fragment && !fragment.error && fragment.extension === "mp3",
+      );
+    return {
+      image,
+      audio: joinable
+        ? new File(
+            audio.map((fragment) => fragmentBytes(fragment!)),
+            `asbplayer-${Date.now()}.mp3`,
+            { type: audioTypes.mp3 },
+          )
+        : fragmentFile(audio[0], audioTypes),
+    };
   }
+}
+
+function fragmentBytes(fragment: Fragment) {
+  return Uint8Array.from(atob(fragment.base64), (char) => char.charCodeAt(0));
 }
 
 function fragmentFile(
@@ -150,12 +200,13 @@ function fragmentFile(
 ) {
   const type = fragment && !fragment.error && types[fragment.extension];
   if (!type || !fragment.base64) return;
-  const bytes = Uint8Array.from(atob(fragment.base64), (char) =>
-    char.charCodeAt(0),
+  return new File(
+    [fragmentBytes(fragment)],
+    `asbplayer-${Date.now()}.${fragment.extension}`,
+    {
+      type,
+    },
   );
-  return new File([bytes], `asbplayer-${Date.now()}.${fragment.extension}`, {
-    type,
-  });
 }
 
 async function capture(tabId: number, wordId: string, text: string) {
@@ -186,9 +237,9 @@ async function capture(tabId: number, wordId: string, text: string) {
         ({ state } = await asbplayer.call<{ state: string }>("approval-state"));
       }
       if (state !== "approved") return;
-      const card = await mineLine(asbplayer, sentence);
-      const audioFile = !audio && fragmentFile(card?.audio, audioTypes);
-      const imageFile = !image && fragmentFile(card?.image, imageTypes);
+      const mined = await mineSentence(asbplayer, sentence);
+      const audioFile = !audio && mined?.audio;
+      const imageFile = !image && mined?.image;
       if (audioFile) await saveCardMedia(wordId, "audio", text, audioFile);
       if (imageFile) await saveCardMedia(wordId, "background", "", imageFile);
       if (audioFile || imageFile) await notify(wordId);

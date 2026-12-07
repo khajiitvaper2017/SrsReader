@@ -9,7 +9,11 @@ import { DurableObject } from "cloudflare:workers";
 
 type Env = { COLLECTIONS: DurableObjectNamespace<Collection> };
 
+// SQLite rows hold at most 2 MB; a request may carry many rows' worth, as
+// long as the Durable Object's 128 MB of memory holds it.
 const chunkLimit = 1_900_000;
+const requestLimit = 64 * 1024 * 1024;
+const partRows = 1000;
 const usernamePattern = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 const hexPattern = /^[a-f0-9]{64}$/;
 const idPattern = /^[a-zA-Z0-9-]{8,64}$/;
@@ -221,16 +225,14 @@ export class Collection extends DurableObject<Env> {
         body.kind !== "snapshot" &&
         body.kind !== "compact") ||
       typeof body.base !== "number" ||
-      typeof body.size !== "number" ||
-      typeof body.chunks !== "number"
+      typeof body.size !== "number"
     )
       return failure(400, "invalid_request");
-    const { id, kind, base, size, chunks } = body as {
+    const { id, kind, base, size } = body as {
       id: string;
       kind: "delta" | "snapshot" | "compact";
       base: number;
       size: number;
-      chunks: number;
     };
     const existing = this.object(id);
     if (existing?.kind) return json({ version: existing.version });
@@ -243,8 +245,12 @@ export class Collection extends DurableObject<Env> {
         id,
       )
       .toArray()[0]!;
-    if (stored.count !== chunks || stored.bytes !== size)
+    if (
+      stored.bytes !== size ||
+      (typeof body.chunks === "number" && body.chunks !== stored.count)
+    )
       return failure(400, "incomplete_object");
+    const chunks = stored.count;
     const state = this.state();
     if (base !== state.version)
       return json({ error: "conflict", version: state.version }, 409);
@@ -334,16 +340,42 @@ export class Collection extends DurableObject<Env> {
       return json({});
     }
 
+    if (route === "GET objects" && parts.length === 2) {
+      // The whole object in one response, streamed row by row.
+      const id = parts[1]!;
+      if (!idPattern.test(id)) return failure(400, "invalid_request");
+      const cursor = this.sql.exec<{ data: ArrayBuffer }>(
+        "SELECT data FROM chunks WHERE object = ? ORDER BY n",
+        id,
+      );
+      const rows = cursor[Symbol.iterator]();
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            const next = rows.next();
+            if (next.done) controller.close();
+            else controller.enqueue(new Uint8Array(next.value.data));
+          },
+        }),
+        { headers: { "Content-Type": "application/octet-stream" } },
+      );
+    }
+
     if (route === "PUT objects" || route === "GET objects") {
       const [, id, index] = parts;
       const n = Number(index);
       if (!id || !idPattern.test(id) || !Number.isInteger(n) || n < 0)
         return failure(400, "invalid_request");
       if (request.method === "GET") {
+        // Rows by position, for clients that download one chunk at a time.
         const row = this.sql
           .exec<{
             data: ArrayBuffer;
-          }>("SELECT data FROM chunks WHERE object = ? AND n = ?", id, n)
+          }>(
+            "SELECT data FROM chunks WHERE object = ? ORDER BY n LIMIT 1 OFFSET ?",
+            id,
+            n,
+          )
           .toArray()[0];
         return row
           ? new Response(row.data, {
@@ -353,20 +385,35 @@ export class Collection extends DurableObject<Env> {
       }
       const existing = this.object(id);
       if (existing?.kind) return failure(409, "committed");
-      const data = await request.arrayBuffer();
-      if (data.byteLength > chunkLimit) return failure(413, "chunk_too_large");
+      if (n >= partRows) return failure(400, "invalid_request");
+      const data = new Uint8Array(await request.arrayBuffer());
+      if (data.byteLength > requestLimit) return failure(413, "part_too_large");
       if (!existing)
         this.sql.exec(
           "INSERT INTO objects (id, created) VALUES (?, ?)",
           id,
           Date.now(),
         );
-      this.sql.exec(
-        "INSERT OR REPLACE INTO chunks (object, n, data) VALUES (?, ?, ?)",
-        id,
-        n,
-        data,
-      );
+      // Part n owns rows n * 1000 onward, so a resent part replaces itself.
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec(
+          "DELETE FROM chunks WHERE object = ? AND n >= ? AND n < ?",
+          id,
+          n * partRows,
+          (n + 1) * partRows,
+        );
+        for (
+          let row = 0;
+          row * chunkLimit < data.byteLength || row === 0;
+          row++
+        )
+          this.sql.exec(
+            "INSERT INTO chunks (object, n, data) VALUES (?, ?, ?)",
+            id,
+            n * partRows + row,
+            data.subarray(row * chunkLimit, (row + 1) * chunkLimit),
+          );
+      });
       return json({});
     }
 
@@ -388,7 +435,7 @@ export class Collection extends DurableObject<Env> {
               typeof hash === "string" && hexPattern.test(hash),
           )
         : [];
-      if (hashes.length > 2000) return failure(400, "too_many_hashes");
+      if (hashes.length > 5000) return failure(400, "too_many_hashes");
       const missing = hashes.filter((hash) => {
         const row = this.sql
           .exec<{
@@ -402,6 +449,91 @@ export class Collection extends DurableObject<Env> {
         return !row || !row.stored || row.stored !== row.chunks;
       });
       return json({ missing });
+    }
+
+    if (route === "POST media" && parts[1] === "upload") {
+      // Frames of: 64-byte hex hash, 4-byte big-endian length, bytes.
+      const body = new Uint8Array(await request.arrayBuffer());
+      if (body.byteLength > requestLimit)
+        return failure(413, "batch_too_large");
+      const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+      const files: [string, Uint8Array][] = [];
+      for (let offset = 0; offset < body.byteLength;) {
+        if (offset + 68 > body.byteLength) return failure(400, "invalid_batch");
+        const hash = new TextDecoder().decode(
+          body.subarray(offset, offset + 64),
+        );
+        const length = view.getUint32(offset + 64);
+        const start = offset + 68;
+        if (!hexPattern.test(hash) || start + length > body.byteLength)
+          return failure(400, "invalid_batch");
+        files.push([hash, body.subarray(start, start + length)]);
+        offset = start + length;
+      }
+      this.ctx.storage.transactionSync(() => {
+        for (const [hash, data] of files) {
+          const chunks = Math.max(1, Math.ceil(data.byteLength / chunkLimit));
+          this.sql.exec("DELETE FROM media WHERE hash = ?", hash);
+          for (let n = 0; n < chunks; n++)
+            this.sql.exec(
+              "INSERT INTO media (hash, n, chunks, data) VALUES (?, ?, ?, ?)",
+              hash,
+              n,
+              chunks,
+              data.subarray(n * chunkLimit, (n + 1) * chunkLimit),
+            );
+        }
+      });
+      return json({ stored: files.length });
+    }
+
+    if (route === "POST media" && parts[1] === "download") {
+      const body = (await request.json().catch(() => null)) as {
+        hashes?: unknown;
+      } | null;
+      const hashes = Array.isArray(body?.hashes)
+        ? body.hashes.filter(
+            (hash): hash is string =>
+              typeof hash === "string" && hexPattern.test(hash),
+          )
+        : [];
+      if (hashes.length > 5000) return failure(400, "too_many_hashes");
+      const encoder = new TextEncoder();
+      const sql = this.sql;
+      let index = 0;
+      // Streams frames like uploads; hashes the server lacks are left out.
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            for (; index < hashes.length;) {
+              const hash = hashes[index++]!;
+              const rows = sql
+                .exec<{
+                  data: ArrayBuffer;
+                  chunks: number;
+                }>(
+                  "SELECT data, chunks FROM media WHERE hash = ? ORDER BY n",
+                  hash,
+                )
+                .toArray();
+              if (!rows.length || rows.length !== rows[0]!.chunks) continue;
+              const length = rows.reduce(
+                (sum, row) => sum + row.data.byteLength,
+                0,
+              );
+              const header = new Uint8Array(68);
+              header.set(encoder.encode(hash));
+              new DataView(header.buffer).setUint32(64, length);
+              controller.enqueue(header);
+              for (const row of rows)
+                controller.enqueue(new Uint8Array(row.data));
+              return;
+            }
+            controller.close();
+          },
+        }),
+        { headers: { "Content-Type": "application/octet-stream" } },
+      );
     }
 
     if (route === "PUT media" || route === "GET media") {

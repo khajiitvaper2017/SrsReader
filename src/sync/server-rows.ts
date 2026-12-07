@@ -34,7 +34,7 @@ export type ServerOutgoing = {
   empty: boolean;
   blob: Blob;
   hashes: Blob;
-  object?: { id: string; size: number; chunks: number };
+  object?: { id: string; size: number };
   base?: number;
 };
 

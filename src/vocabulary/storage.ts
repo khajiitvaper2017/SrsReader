@@ -19,7 +19,12 @@ import { t } from "@/shared/i18n/i18n";
 import { db } from "@/platform/database/db";
 import { emptySchedule } from "@/srs/model";
 import type { Request } from "@/vocabulary/contracts";
-import type { ReviewWord, Vocabulary, WordWithCards } from "@/vocabulary/model";
+import type {
+  ReadingContext,
+  ReviewWord,
+  Vocabulary,
+  WordWithCards,
+} from "@/vocabulary/model";
 import { freshWord } from "@/vocabulary/service";
 import { cacheContext } from "@/examples/sentences";
 import { sentenceId } from "@/examples/sentence-model";
@@ -248,6 +253,8 @@ export async function mine(
       encounter,
       source === "save" ? saved.updated : undefined,
     );
+    if (source === "save" && encounter?.context)
+      await useMinedSentence(card, encounter.context);
     if (!card.schedule && !saved.known)
       await db.cards.update(card.id, {
         schedule: emptySchedule(),
@@ -256,6 +263,58 @@ export async function mine(
         updated: Date.now(),
       });
     return (await getWord(saved.id, encounter))!;
+  });
+}
+
+/**
+ * Makes the sentence a word was just mined from the card's sentence. Each
+ * sentence keeps its own recorded audio: the previous sentence's moves to the
+ * Examples field, and the mined sentence's comes back from it.
+ */
+async function useMinedSentence(card: Card, context: ReadingContext) {
+  const document = await getCardDocument(card.id);
+  if (!document?.noteType.id.startsWith("reader:")) return;
+  const { sentence, translation, sentenceAudio } = document.noteType.bindings;
+  const fields = [...document.note.fields];
+  if (
+    sentence === undefined ||
+    !context.sentence ||
+    fieldText(fields[sentence] || "") === context.sentence
+  )
+    return;
+  const previous = fieldText(fields[sentence] || "");
+  const examples = document.noteType.fields[9]?.name === "Examples" ? 9 : -1;
+  if (sentenceAudio !== undefined && examples >= 0) {
+    const audio = fields[sentenceAudio] || "";
+    if (previous && audio && !fields[examples]!.includes(audio))
+      fields[examples] += `<p>${escapeHtml(previous)} ${audio}</p>`;
+    const mined = `<p>${escapeHtml(context.sentence)} `;
+    const start = fields[examples]!.indexOf(mined);
+    const end = start < 0 ? -1 : fields[examples]!.indexOf("</p>", start);
+    fields[sentenceAudio] =
+      end < 0 ? "" : fields[examples]!.slice(start + mined.length, end);
+    if (end >= 0)
+      fields[examples] =
+        fields[examples]!.slice(0, start) + fields[examples]!.slice(end + 4);
+  } else if (sentenceAudio !== undefined) fields[sentenceAudio] = "";
+  fields[sentence] = escapeHtml(context.sentence);
+  if (translation !== undefined) {
+    // Read directly: getSettings also awaits the interface language, which
+    // would end this transaction early.
+    const nativeLanguage = (
+      (await db.settings.get("main"))?.value as
+        { nativeLanguage?: string } | undefined
+    )?.nativeLanguage;
+    fields[translation] = escapeHtml(
+      (nativeLanguage && context.customTranslations?.[nativeLanguage]) ??
+        context.translation?.text ??
+        "",
+    );
+  }
+  await db.notes.update(document.note.id, {
+    fields,
+    version: document.note.version + 1,
+    updated: Date.now(),
   });
 }
 

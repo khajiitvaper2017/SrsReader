@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.16 (2026-12-07)
+
+### Changes
+
+- Mining a word from a sentence makes it the card's sentence, so audio captured from asbplayer shows and plays on the card. Each sentence keeps its own recorded audio.
+- Subtitle lines from asbplayer are parsed together with the neighboring lines that complete their sentences, so lookups and mined cards get the whole sentence. Captions without punctuation stay line by line.
+- Mining a sentence that spans several subtitle lines records every line and joins the audio when asbplayer records MP3.
+- SrsReader account sync sends each sync in one request instead of 1 MB pieces, and transfers media in batches of up to 32 MB instead of one request per file.
+
+### Fixes
+
+- Uploading media to an SrsReader account no longer crashes the extension.
+
 ## 0.3.15 (2026-12-07)
 
 ### Changes

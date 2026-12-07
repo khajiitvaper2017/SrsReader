@@ -58,6 +58,7 @@ import {
   deleteServerCollection,
   downloadMedia,
   downloadObject,
+  mediaBatches,
   missingMedia,
   serverLogin,
   serverLogout,
@@ -1068,21 +1069,60 @@ async function transferServerMedia(account: string) {
         local.push(hash);
     const missing = await missingMedia(local);
     if (missing.length) {
+      const sizes = new Map(
+        rows.flatMap(({ item }) => (item ? [[item.hash, item.bytes]] : [])),
+      );
       let done = 0;
       await report("media", 0, missing.length);
-      await transferConcurrently(missing, async (hash) => {
+      for (const batch of mediaBatches(
+        missing,
+        (hash) => sizes.get(hash) ?? 0,
+      )) {
         checkCancelled();
-        const blob = (await db.syncMeta.get(contentPrefix + hash))?.blob;
-        if (blob instanceof Blob) await uploadMedia(hash, blob);
-        await report("media", ++done, missing.length);
-      });
+        const files: [string, Blob][] = [];
+        for (const hash of batch) {
+          const blob = (await db.syncMeta.get(contentPrefix + hash))?.blob;
+          if (blob instanceof Blob) files.push([hash, blob]);
+        }
+        if (files.length) await uploadMedia(files);
+        done += batch.length;
+        await report("media", done, missing.length);
+      }
     }
     await db.syncMeta.put({ id: mediaMarker, generation: mediaGeneration });
   }
-  if (await db.syncMedia.where("missing").equals(1).count())
-    await processWork({ action: "media" }, (hash) =>
-      downloadMedia(hash).catch(() => undefined),
+  const needed = await db.syncMedia.where("missing").equals(1).toArray();
+  if (needed.length) {
+    // Download in 32 MB batches ahead of the worker, which installs each file.
+    const sizes = new Map(
+      needed.flatMap((row) =>
+        row.hash ? [[row.hash, row.item?.bytes ?? 0] as const] : [],
+      ),
     );
+    const batches = mediaBatches([...sizes.keys()], (hash) => sizes.get(hash)!);
+    const batchOf = new Map(
+      batches.flatMap((batch, index) => batch.map((hash) => [hash, index])),
+    );
+    const loads = new Map<number, Promise<Map<string, Blob>>>();
+    await processWork({ action: "media" }, async (hash) => {
+      const index = batchOf.get(hash);
+      if (index === undefined) return undefined;
+      let load = loads.get(index);
+      if (!load) {
+        const batch = batches[index]!;
+        load = downloadMedia(
+          batch,
+          batch.reduce((sum, item) => sum + sizes.get(item)!, 0),
+        );
+        loads.set(index, load);
+      }
+      const files = await load.catch(() => new Map<string, Blob>());
+      const blob = files.get(hash);
+      files.delete(hash);
+      if (!files.size) loads.delete(index);
+      return blob;
+    });
+  }
 }
 
 async function synchronizeServer(decision?: SyncDecision) {

@@ -16,8 +16,13 @@ export type ServerState = {
 type Session = { username: string; token: string };
 
 const sessionKey = "syncServerSession";
-const chunkSize = 1_000_000;
+// Cloudflare accepts 100 MB bodies; the server holds a request in 128 MB of
+// memory, so parts and media batches stay at 32 MB.
+const partSize = 32 * 1024 * 1024;
 const requestTimeout = 60_000;
+// Large transfers get time for a slow (50 kB/s) connection.
+const transferTimeout = (bytes: number) =>
+  Math.max(requestTimeout, (bytes / 50_000) * 1000);
 let controller = new AbortController();
 
 export const serverUrl = (
@@ -50,7 +55,7 @@ export async function serverSession(): Promise<Session | null> {
 
 async function call(
   path: string,
-  init: RequestInit & { session?: Session | null } = {},
+  init: RequestInit & { session?: Session | null; timeout?: number } = {},
 ) {
   if (!serverUrl)
     throw new ServerError(
@@ -70,7 +75,7 @@ async function call(
       headers,
       signal: AbortSignal.any([
         controller.signal,
-        AbortSignal.timeout(requestTimeout),
+        AbortSignal.timeout(init.timeout ?? requestTimeout),
       ]),
       credentials: "omit",
       cache: "no-store",
@@ -181,20 +186,26 @@ export async function uploadObject(
   report?: (done: number, total: number) => void,
 ) {
   const id = crypto.randomUUID();
-  const chunks = Math.max(1, Math.ceil(blob.size / chunkSize));
-  for (let n = 0; n < chunks; n++) {
+  // Send copied bytes, never slices: a Blob derived from an IndexedDB Blob can
+  // reference data the browser already released, and Chromium then kills the
+  // extension ("Bad blob references in BlobRegistry::Register").
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const parts = Math.max(1, Math.ceil(bytes.byteLength / partSize));
+  for (let n = 0; n < parts; n++) {
+    const body = bytes.subarray(n * partSize, (n + 1) * partSize);
     await call(`objects/${id}/${n}`, {
       method: "PUT",
-      body: blob.slice(n * chunkSize, (n + 1) * chunkSize),
+      body,
+      timeout: transferTimeout(body.byteLength),
     });
-    report?.(Math.min(blob.size, (n + 1) * chunkSize), blob.size);
+    report?.(Math.min(blob.size, (n + 1) * partSize), blob.size);
   }
-  return { id, size: blob.size, chunks };
+  return { id, size: blob.size };
 }
 
 /** Returns the committed version, or null when the server moved past `base`. */
 export async function commitObject(
-  object: { id: string; size: number; chunks: number },
+  object: { id: string; size: number },
   kind: "delta" | "snapshot",
   base: number,
 ): Promise<number | null> {
@@ -211,46 +222,98 @@ export async function downloadObject(
   object: ServerObject,
   report?: (done: number) => void,
 ) {
-  const parts: Blob[] = [];
+  const response = await call(`objects/${object.id}`, {
+    timeout: transferTimeout(object.size),
+  });
+  const parts: Uint8Array[] = [];
   let done = 0;
-  for (let n = 0; n < object.chunks; n++) {
-    const part = await (await call(`objects/${object.id}/${n}`)).blob();
-    parts.push(part);
-    done += part.size;
+  const reader = response.body!.getReader();
+  for (;;) {
+    const { done: finished, value } = await reader.read();
+    if (finished) break;
+    parts.push(value);
+    done += value.byteLength;
     report?.(done);
   }
-  const blob = new Blob(parts);
+  const blob = new Blob(parts as BlobPart[]);
   if (blob.size !== object.size) throw new Error("sync_invalid_snapshot");
   return blob;
 }
 
 export async function missingMedia(hashes: string[]) {
   const missing: string[] = [];
-  for (let offset = 0; offset < hashes.length; offset += 1000) {
+  for (let offset = 0; offset < hashes.length; offset += 5000) {
     const response = await call("media/missing", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hashes: hashes.slice(offset, offset + 1000) }),
+      body: JSON.stringify({ hashes: hashes.slice(offset, offset + 5000) }),
     });
     missing.push(...((await response.json()) as { missing: string[] }).missing);
   }
   return missing;
 }
 
-export async function uploadMedia(hash: string, blob: Blob) {
-  const chunks = Math.max(1, Math.ceil(blob.size / chunkSize));
-  for (let n = 0; n < chunks; n++)
-    await call(`media/${hash}/${n}?chunks=${chunks}`, {
-      method: "PUT",
-      body: blob.slice(n * chunkSize, (n + 1) * chunkSize),
-    });
+/** Groups files into batches of at most 32 MB; a larger file travels alone. */
+export function mediaBatches<T>(items: T[], bytes: (item: T) => number) {
+  const batches: T[][] = [];
+  let current: T[] = [];
+  let size = 0;
+  for (const item of items) {
+    if (current.length && size + bytes(item) > partSize) {
+      batches.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(item);
+    size += bytes(item);
+  }
+  if (current.length) batches.push(current);
+  return batches;
 }
 
-export async function downloadMedia(hash: string) {
-  const first = await call(`media/${hash}/0`);
-  const chunks = Number(first.headers.get("X-Chunks") ?? 1);
-  const parts = [await first.blob()];
-  for (let n = 1; n < chunks; n++)
-    parts.push(await (await call(`media/${hash}/${n}`)).blob());
-  return new Blob(parts);
+/** Uploads files in one request: 64-byte hex hash, 4-byte length, bytes. */
+export async function uploadMedia(files: [string, Blob][]) {
+  // Copied bytes, not a Blob built from IndexedDB Blobs (see uploadObject).
+  const contents = await Promise.all(
+    files.map(async ([, blob]) => new Uint8Array(await blob.arrayBuffer())),
+  );
+  const body = new Uint8Array(
+    contents.reduce((sum, data) => sum + 68 + data.byteLength, 0),
+  );
+  let offset = 0;
+  files.forEach(([hash], index) => {
+    const data = contents[index]!;
+    body.set(new TextEncoder().encode(hash), offset);
+    new DataView(body.buffer).setUint32(offset + 64, data.byteLength);
+    body.set(data, offset + 68);
+    offset += 68 + data.byteLength;
+  });
+  await call("media/upload", {
+    method: "POST",
+    body,
+    timeout: transferTimeout(body.byteLength),
+  });
+}
+
+/** Downloads files in one request; hashes the server lacks are absent. */
+export async function downloadMedia(hashes: string[], bytes: number) {
+  const response = await call("media/download", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hashes }),
+    timeout: transferTimeout(bytes),
+  });
+  const data = new Uint8Array(await response.arrayBuffer());
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const files = new Map<string, Blob>();
+  for (let offset = 0; offset < data.byteLength;) {
+    if (offset + 68 > data.byteLength) throw new Error("sync_invalid_media");
+    const hash = new TextDecoder().decode(data.subarray(offset, offset + 64));
+    const length = view.getUint32(offset + 64);
+    const start = offset + 68;
+    if (start + length > data.byteLength) throw new Error("sync_invalid_media");
+    files.set(hash, new Blob([data.slice(start, start + length)]));
+    offset = start + length;
+  }
+  return files;
 }

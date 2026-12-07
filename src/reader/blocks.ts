@@ -1,6 +1,9 @@
 import type { Part, ReaderConfiguration as Settings } from "@/reader/types";
 import { languageTag } from "@/languages/detection";
-import { isAsbplayerSource } from "@/reader/asbplayer";
+import {
+  asbplayerSentenceContext,
+  isAsbplayerSource,
+} from "@/reader/asbplayer";
 
 export const blockSelector =
   "p,li,h1,h2,h3,h4,h5,h6,td,th,blockquote,pre,figcaption,div,section,article,main,body";
@@ -125,6 +128,16 @@ export function createBlockReader(
         end: text.length + textNode.length,
       });
       text += textNode.data;
+    }
+    // A subtitle line is read with the lines that complete its sentences; only
+    // its own text is mapped to the page.
+    const merged = text.trim() ? asbplayerSentenceContext(element) : undefined;
+    if (merged) {
+      for (const part of parts) {
+        part.start += merged.before.length;
+        part.end += merged.before.length;
+      }
+      text = merged.before + text + merged.after;
     }
     return { text, parts };
   }

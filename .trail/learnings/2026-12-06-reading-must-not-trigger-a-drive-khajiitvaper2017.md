@@ -3,7 +3,7 @@ title: "Reading must not trigger a Drive sync, and a download rewrites only chan
 author: Khajiitvaper2017
 date: 2026-12-06
 branch: main
-cost: { minutes: 81, tokens: 1212602 }
+cost: { minutes: 113, tokens: 1426143 }
 id: l-79e24275
 scope: repo
 status: active
@@ -30,6 +30,10 @@ touches:
 - SrsReader waits up to 60 s for approval, then mines. If approval comes later, the next mined word captures.
 - To make one device match the Drive copy, add an always-available "replace this device with the Google Drive copy" action. Do not tell users to reset. Pending: build it after the apply failure on the phone is understood.
 - Inside the sync apply transaction, only await Dexie calls directly. Skip empty bulk deletes and write batches inline instead of awaiting a helper that may return without touching the database.
+- A subtitle line is parsed together with the neighboring lines that complete its sentences (up to 4 each way, same track), read from asbplayer's offscreen copy. Only the line's own text maps to the page, so words in the neighbors are not painted in it.
+- Tracks where fewer than a fifth of lines end with sentence punctuation (auto-generated captions) are not merged.
+- Mining from a merged sentence records every line it spans and joins the audio when all recordings are MP3; otherwise the first line's audio is kept. The picture comes from the first line.
+- Mining a word with a sentence makes that sentence the card's sentence; the previous sentence's recorded audio moves to the Examples field and the mined sentence's comes back from it.
 
 ## Tried and ruled out
 - Treating the slow "Replacing the local collection" phase as a hang: it finished, it was just rewriting about 267 MB of JSON rows (notes ~120 MB, sentences ~98 MB) every time.
@@ -37,6 +41,7 @@ touches:
 - `get-playback-state` is documented upstream but answers "Method not found" in released asbplayer 1.24. Seek to the line midpoint instead; asbplayer's `mine-subtitle` mines the line at the playback position.
 - Answering the background's line check from the reader controller's onMessage (returning a Promise) got no reply. A dedicated listener using `sendResponse` works. Frames without the line stay silent.
 - The cause was not the settings wait, the media list or saving the base. Marking each step showed the transaction was already gone right after the first table's row diff.
+- asbplayer's external API (1.24) cannot record a time range: mine-subtitle records only the line at the playback position, so a multi-line sentence needs one seek and capture per line.
 
 ## Watch out
 - Every scan used to put() sentences into a synced table, so plain reading bumped the collection generation, the device uploaded the whole collection (~17 MB gzip), and the other device downloaded and replaced everything: syncs that never seemed to stop.
@@ -59,3 +64,7 @@ In the code: src/sync/service.ts (synchronize, resetExtension, disconnectSync, p
 - To find such a break, record `Dexie.currentTransaction?.active` after each step; Dexie errors here carry no useful stack.
 
 In the code: src/sync/collection.ts (applyRows), src/sync/metadata.ts (putSyncBatches, safe outside transactions only when rows are non-empty).
+- Sentence audio was captured but looked missing: the editor showed the card's older sentence, and audio is stored per sentence.
+- Inside the mine transaction, do not call getSettings(): it also awaits the interface language switch, which can end the transaction early. Read the settings row directly.
+
+In the code: src/reader/asbplayer.ts asbplayerSentenceContext, src/reader/blocks.ts readBlock, src/asbplayer/capture.ts mineSentence, src/vocabulary/storage.ts useMinedSentence.
