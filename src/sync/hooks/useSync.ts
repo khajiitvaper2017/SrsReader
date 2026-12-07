@@ -173,6 +173,13 @@ export function useSync({ refreshStorageOnMount = false } = {}) {
     refresh,
     connect: (replaceAccount = false) =>
       execute("connect", { action: "syncConnect", replaceAccount }),
+    connectServer: (username: string, password: string, create: boolean) =>
+      execute("connect", {
+        action: "syncServerConnect",
+        username,
+        password,
+        create,
+      }),
     disconnect: () => execute("disconnect", { action: "syncDisconnect" }),
     syncNow: (decision?: SyncDecision) =>
       execute("sync", { action: "syncNow", decision }),

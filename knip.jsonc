@@ -8,8 +8,6 @@
       "entry": ["src/platform/validation.ts", "wxt.store.config.ts"],
       // WXT copies this package's worker files in build:publicAssets.
       "ignoreDependencies": ["@browsermt/bergamot-translator"],
-      // Android platform tool used by `pnpm phone:update`.
-      "ignoreBinaries": ["adb"],
     },
     "site": {
       // SSR entry in the site's build script.

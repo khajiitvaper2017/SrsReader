@@ -1,3 +1,4 @@
+import { captureSubtitleMedia } from "@/asbplayer/capture";
 import { selectReadingCard, setCardSuspended } from "@/cards/storage";
 import { resolveCardEncounter } from "@/cards/encounter";
 import { cacheAudio } from "@/audio/cache";
@@ -36,7 +37,23 @@ import {
   setRetentionOverride,
 } from "@/vocabulary/storage";
 
-export function handleVocabulary(request: Request, settings: Settings) {
+export async function handleVocabulary(
+  request: Request,
+  settings: Settings,
+  tabId?: number,
+) {
+  const result = await runVocabulary(request, settings);
+  // Starts after the write lock is released: saving the media takes it again.
+  if (request.action === "mine" && request.context && tabId !== undefined)
+    captureSubtitleMedia(
+      tabId,
+      (result as { id: string }).id,
+      request.context.sentence,
+    );
+  return result;
+}
+
+function runVocabulary(request: Request, settings: Settings) {
   return request.action === "selectReadingCard" ||
     request.action === "refreshWord" ||
     request.action === "saveCardFields" ||

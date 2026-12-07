@@ -49,4 +49,5 @@ export type RuntimeEvent =
   | ParsedOccurrenceMessage
   | FrameMessage
   | { event: "scanWarning"; message: string; details: Record<string, unknown> }
-  | { event: "scanResult"; session: string; text: string; result: ScanResult };
+  | { event: "scanResult"; session: string; text: string; result: ScanResult }
+  | { event: "asbplayerSubtitle"; sentence: string };

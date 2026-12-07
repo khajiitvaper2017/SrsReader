@@ -1,0 +1,9 @@
+{
+  "name": "srs-reader-sync",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": {
+    "bindings": [{ "name": "COLLECTIONS", "class_name": "Collection" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Collection"] }]
+}

@@ -59,6 +59,8 @@ export type SyncStorage = {
   updated: number;
 };
 export type SyncStatus = {
+  provider: SyncProvider;
+  serverConfigured: boolean;
   configured: boolean;
   connected: boolean;
   account: SyncAccount | null;
@@ -73,7 +75,9 @@ export type SyncStatus = {
   running: boolean;
   storage: SyncStorage | null;
 };
+export type SyncProvider = "google" | "server";
 export type SyncTransferState = {
+  provider: SyncProvider;
   account: string | null;
   automatic: boolean;
   lastSuccess: number | null;

@@ -10,6 +10,13 @@ export type SyncWork =
       includeMediaHashes: boolean;
     }
   | { action: "apply"; source: string; hash: string; base: CollectionBase }
+  | { action: "serverPrepare"; generation: number; snapshot: boolean }
+  | {
+      action: "serverApply";
+      sources: string[];
+      fromSnapshot: boolean;
+      base: CollectionBase;
+    }
   | { action: "media" }
   | { action: "rebuild" };
 

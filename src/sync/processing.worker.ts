@@ -4,6 +4,10 @@ import { getSettings } from "@/settings/store";
 import { rwkvStatus } from "@/srs/engines/rwkv/cache";
 import { replayBatch } from "@/srs/engines/rwkv/replay";
 import { applyCollection, captureCollection } from "@/sync/collection";
+import {
+  applyServerCollection,
+  prepareServerChanges,
+} from "@/sync/server-rows";
 import { installDownloadedMedia } from "@/sync/media";
 import { transferConcurrently } from "@/sync/concurrency";
 import {
@@ -51,6 +55,16 @@ self.onmessage = async (
         await applyCollection(source, request.hash, request.base);
         break;
       }
+      case "serverPrepare":
+        await prepareServerChanges(request.generation, request.snapshot);
+        break;
+      case "serverApply":
+        await applyServerCollection(
+          request.sources,
+          request.fromSnapshot,
+          request.base,
+        );
+        break;
       case "media": {
         const refs = await db.syncMedia.where("missing").equals(1).toArray();
         const hashes = new Set(

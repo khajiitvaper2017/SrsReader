@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.15 (2026-12-07)
+
+### Changes
+
+- Sync through an SrsReader account with a username and password, without Google. Only changed records are sent, so syncs are small and fast. Settings → Sync switches between an SrsReader account and Google Drive.
+- "Replace this device with the server copy" loads the account's collection onto a device.
+- Mining a word from an asbplayer subtitle adds the line's audio and a screenshot to the card. asbplayer 1.24 or later asks once to approve SrsReader.
+
+### Fixes
+
+- Sync no longer fails with "Transaction committed too early" while replacing the local collection.
+
 ## 0.3.14 (2026-12-06)
 
 ### Changes

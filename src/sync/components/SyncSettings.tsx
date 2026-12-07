@@ -7,11 +7,15 @@ import {
   Group,
   Modal,
   Menu,
+  PasswordInput,
   Radio,
+  SegmentedControl,
   Stack,
   Switch,
   Text,
+  TextInput,
 } from "@mantine/core";
+import type { SyncProvider } from "@/sync/model";
 import { downloadSize, i18n, t } from "@/shared/i18n/i18n";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { TaskProgress } from "@/shared/ui/TaskProgress";
@@ -24,6 +28,12 @@ export function SyncSettings() {
   const [replaceAccount, setReplaceAccount] = useState(false);
   const [dismissed, setDismissed] = useState<string>();
   const [selected, setSelected] = useState("");
+  const [view, setView] = useState<SyncProvider>();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const provider = view ?? status?.provider ?? "server";
+  const server = status?.provider === "server";
+  const active = !!status && provider === status.provider;
   const choice = status?.choice;
   useEffect(() => setSelected(""), [choice?.token]);
   const errorKey = error?.toLowerCase();
@@ -63,6 +73,85 @@ export function SyncSettings() {
           </Text>
         )}
         {status && (
+          <SegmentedControl
+            fullWidth
+            value={provider}
+            onChange={(value) => setView(value as SyncProvider)}
+            disabled={busy}
+            data={[
+              { value: "server", label: t("sync_provider_server") },
+              { value: "google", label: t("sync_provider_google") },
+            ]}
+          />
+        )}
+        {status && provider === "server" && !(server && status.connected) && (
+          <Stack
+            gap="xs"
+            component="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void sync.connectServer(username, password, false);
+            }}
+          >
+            {!status.serverConfigured && (
+              <Text variant="supporting">
+                {t("sync_server_not_configured")}
+              </Text>
+            )}
+            <TextInput
+              label={t("sync_server_username")}
+              autoComplete="username"
+              value={username}
+              onChange={(event) => setUsername(event.currentTarget.value)}
+            />
+            <PasswordInput
+              label={t("sync_server_password")}
+              description={t("sync_server_password_help")}
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.currentTarget.value)}
+            />
+            <Group gap="xs" wrap="wrap">
+              <Button
+                type="submit"
+                disabled={
+                  !status.serverConfigured ||
+                  busy ||
+                  !username.trim() ||
+                  password.length < 8
+                }
+                loading={operation === "connect"}
+              >
+                {t("sync_server_sign_in")}
+              </Button>
+              <Button
+                variant="default"
+                disabled={
+                  !status.serverConfigured ||
+                  busy ||
+                  !username.trim() ||
+                  password.length < 8
+                }
+                onClick={() =>
+                  void sync.connectServer(username, password, true)
+                }
+              >
+                {t("sync_server_create")}
+              </Button>
+            </Group>
+          </Stack>
+        )}
+        {status && provider === "google" && !active && (
+          <Group>
+            <Button
+              disabled={!busy && !status.configured}
+              onClick={() => void sync.connect()}
+            >
+              {t("sync_use_google")}
+            </Button>
+          </Group>
+        )}
+        {status && active && (status.connected || !server) && (
           <>
             {!status.configured && (
               <Text variant="supporting">{t("sync_not_configured_help")}</Text>
@@ -116,7 +205,7 @@ export function SyncSettings() {
                 {t("sync_media_pending")}
               </Text>
             )}
-            {status.connected && (
+            {status.connected && !server && (
               <Accordion>
                 <Accordion.Item value="storage">
                   <Accordion.Control>{t("sync_storage")}</Accordion.Control>
@@ -201,31 +290,35 @@ export function SyncSettings() {
           <ErrorBox error={errorMessage} />
         )}
         <Group gap="xs" wrap="wrap">
-          {(!status?.connected || status.authorizationRequired) && (
+          {active &&
+            !server &&
+            (!status?.connected || status.authorizationRequired) && (
+              <Button
+                disabled={!canConnect}
+                loading={operation === "connect"}
+                onClick={() => void sync.connect()}
+              >
+                {t(
+                  status?.authorizationRequired
+                    ? "sync_reconnect"
+                    : "sync_connect",
+                )}
+              </Button>
+            )}
+          {active && (
             <Button
-              disabled={!canConnect}
-              loading={operation === "connect"}
-              onClick={() => void sync.connect()}
+              variant="default"
+              disabled={
+                !status?.connected || !status.configured || busy || loading
+              }
+              onClick={() =>
+                choice ? setDismissed(undefined) : void sync.syncNow()
+              }
             >
-              {t(
-                status?.authorizationRequired
-                  ? "sync_reconnect"
-                  : "sync_connect",
-              )}
+              {t(choice ? "sync_choose_copy" : "sync_now")}
             </Button>
           )}
-          <Button
-            variant="default"
-            disabled={
-              !status?.connected || !status.configured || busy || loading
-            }
-            onClick={() =>
-              choice ? setDismissed(undefined) : void sync.syncNow()
-            }
-          >
-            {t(choice ? "sync_choose_copy" : "sync_now")}
-          </Button>
-          {status?.account && (
+          {active && status?.account && (
             <Menu>
               <Menu.Target>
                 <ActionIcon
@@ -238,12 +331,23 @@ export function SyncSettings() {
                 </ActionIcon>
               </Menu.Target>
               <Menu.Dropdown>
-                <Menu.Item
-                  disabled={!canConnect}
-                  onClick={() => setReplaceAccount(true)}
-                >
-                  {t("sync_change_account")}
-                </Menu.Item>
+                {server ? (
+                  <Menu.Item
+                    disabled={busy || loading}
+                    onClick={() =>
+                      void sync.syncNow({ token: "", keep: "server" })
+                    }
+                  >
+                    {t("sync_replace_from_server")}
+                  </Menu.Item>
+                ) : (
+                  <Menu.Item
+                    disabled={!canConnect}
+                    onClick={() => setReplaceAccount(true)}
+                  >
+                    {t("sync_change_account")}
+                  </Menu.Item>
+                )}
                 <Menu.Item
                   disabled={busy || loading}
                   onClick={() => void sync.disconnect()}
@@ -271,8 +375,10 @@ export function SyncSettings() {
             </Button>
           )}
         </Group>
-        {status?.account && (
-          <Text variant="supporting">{t("sync_disconnect_help")}</Text>
+        {active && status?.account && (
+          <Text variant="supporting">
+            {t(server ? "sync_server_disconnect_help" : "sync_disconnect_help")}
+          </Text>
         )}
       </Stack>
       {choice && (
@@ -343,7 +449,7 @@ export function SyncSettings() {
                     })
                   }
                 >
-                  {t("sync_download_drive")}
+                  {t(server ? "sync_download_server" : "sync_download_drive")}
                 </Button>
               )}
             </Group>

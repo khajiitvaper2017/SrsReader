@@ -2,6 +2,7 @@ import type { Request } from "@/sync/contracts";
 import {
   automaticSync,
   cancelSync,
+  connectServer,
   connectSync,
   disconnectSync,
   refreshSyncStorage,
@@ -15,6 +16,9 @@ export async function handleSync(request: Request) {
   switch (request.action) {
     case "syncConnect":
       void connectSync(request.replaceAccount).catch(console.warn);
+      break;
+    case "syncServerConnect":
+      await connectServer(request.username, request.password, request.create);
       break;
     case "syncCancel":
       await cancelSync();

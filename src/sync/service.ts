@@ -52,6 +52,27 @@ import {
   type SyncTransferState,
 } from "@/sync/model";
 import { isLargeValueReadError, type PackedSync } from "@/sync/processing";
+import {
+  cancelServerTransfers,
+  commitObject,
+  deleteServerCollection,
+  downloadMedia,
+  downloadObject,
+  missingMedia,
+  serverLogin,
+  serverLogout,
+  serverSession,
+  serverState,
+  serverUrl,
+  uploadMedia,
+  uploadObject,
+  type ServerObject,
+} from "@/sync/server";
+import {
+  serverHashesId,
+  serverOutgoingId,
+  type ServerOutgoing,
+} from "@/sync/server-rows";
 import { localVersions, withoutSyncTracking } from "@/sync/tracking";
 import { reviewSyncLock } from "@/sync/contracts";
 
@@ -60,6 +81,7 @@ const periodicAlarm = "srs-reader-sync";
 const editAlarm = "srs-reader-sync-edits";
 const retryAlarm = "srs-reader-sync-retry";
 const emptyTransfer = (): SyncTransferState => ({
+  provider: "google",
   account: null,
   automatic: true,
   lastSuccess: null,
@@ -192,14 +214,29 @@ function driveStorageUsage(files: DriveFile[]): SyncStorage {
   }
   return { bytes, files: files.length, updated: Date.now() };
 }
-async function bindAccount(account: string) {
-  if (transfer.account === account) return;
+async function bindAccount(account: string, provider = transfer.provider) {
+  if (transfer.account === account && transfer.provider === provider) return;
   await clearOutgoing();
   await clearDriveUploads();
   await db.syncMeta.where("id").startsWith(uploadPrefix).delete();
+  await db.syncMeta.delete(serverOutgoingId);
   choice = null;
-  transfer = { ...emptyTransfer(), account, automatic: transfer.automatic };
+  transfer = {
+    ...emptyTransfer(),
+    account,
+    provider,
+    automatic: transfer.automatic,
+  };
   await persist();
+}
+
+/** The connected account of the selected provider. */
+async function currentAccount() {
+  if (transfer.provider !== "server") return (await authStatus()).account;
+  const session = await serverSession();
+  return session
+    ? { id: `server:${session.username}`, email: session.username }
+    : null;
 }
 
 async function assertAccount() {
@@ -602,10 +639,14 @@ async function recordFailure(error: unknown, background = false) {
 export async function syncStatus(): Promise<SyncStatus> {
   await initialize();
   const auth = await authStatus();
+  const server = transfer.provider === "server";
+  const account = server ? await currentAccount() : auth.account;
   return {
-    configured: auth.configured,
-    connected: auth.account !== null,
-    account: auth.account,
+    provider: transfer.provider,
+    serverConfigured: !!serverUrl,
+    configured: server ? !!serverUrl : auth.configured,
+    connected: account !== null,
+    account,
     automatic: transfer.automatic,
     lastSuccess: transfer.lastSuccess,
     pending,
@@ -614,8 +655,11 @@ export async function syncStatus(): Promise<SyncStatus> {
     progress,
     error: transfer.error,
     authorizationRequired:
-      transfer.authorizationRequired || auth.authorizationRequired,
-    storage: auth.account?.id === transfer.account ? transfer.storage : null,
+      transfer.authorizationRequired || (!server && auth.authorizationRequired),
+    storage:
+      !server && auth.account?.id === transfer.account
+        ? transfer.storage
+        : null,
     running: !!active || !!storageRequest || connecting || disconnecting,
   };
 }
@@ -623,7 +667,13 @@ export async function refreshSyncStorage() {
   await initialize();
   if (active) return active;
   if (storageRequest) return storageRequest;
-  if (connecting || disconnecting || transfer.retryAt > Date.now()) return;
+  if (
+    connecting ||
+    disconnecting ||
+    transfer.retryAt > Date.now() ||
+    transfer.provider === "server"
+  )
+    return;
   cancelled = false;
   storageRequest = navigator.locks.request(
     "srs-reader-google-sync",
@@ -666,11 +716,13 @@ export async function syncNow(decision?: SyncDecision, background = false) {
       transfer.error = null;
       transfer.authorizationRequired = false;
       await changed();
+      const run =
+        transfer.provider === "server" ? synchronizeServer : synchronize;
       try {
-        await synchronize(decision);
+        await run(decision);
       } catch (error) {
         if (errorCode(error) !== "sync_collection_changed") throw error;
-        await synchronize({ token: "", keep: "" });
+        await run({ token: "", keep: "" });
       }
     } catch (error) {
       const retryable = await recordFailure(error, background);
@@ -704,7 +756,7 @@ export async function connectSync(replaceAccount = false) {
   try {
     const account = await connectGoogle(replaceAccount);
     checkCancelled();
-    await bindAccount(account.id);
+    await bindAccount(account.id, "google");
     transfer.authorizationRequired = false;
     transfer.error = null;
     transfer.failures = 0;
@@ -723,6 +775,7 @@ export async function connectSync(replaceAccount = false) {
 export async function cancelSync() {
   cancelled = true;
   cancelDriveTransfers();
+  cancelServerTransfers();
   await cancelSyncProcessing();
   await cancelGoogle();
   if (active) await active.catch(() => {});
@@ -736,7 +789,8 @@ export async function disconnectSync() {
   disconnecting = true;
   try {
     await cancelSync();
-    await disconnectGoogle();
+    if (transfer.provider === "server") await serverLogout();
+    else await disconnectGoogle();
     choice = null;
     await clearDriveUploads();
     transfer.error = null;
@@ -766,12 +820,25 @@ export async function resetExtension(confirmedAccount: string | null) {
     await srsWrite(async () => {
       if ((await db.importTasks.get("current"))?.status === "running")
         throw new Error(t("reset_extension_import_busy"));
+      if (transfer.provider === "server") {
+        const account = await currentAccount();
+        if ((account?.id ?? null) !== confirmedAccount)
+          throw new Error(t("reset_extension_account_changed"));
+        if (account) {
+          transfer.automatic = false;
+          await persist();
+          await deleteServerCollection();
+          await serverLogout();
+        }
+      }
       const auth = await authStatus();
-      if ((auth.account?.id ?? null) !== confirmedAccount)
-        throw new Error(t("reset_extension_account_changed"));
-      if (!auth.account && (auth.boundAccount || transfer.account))
-        throw new Error(t("reset_extension_reconnect"));
-      if (auth.account) {
+      if (transfer.provider !== "server") {
+        if ((auth.account?.id ?? null) !== confirmedAccount)
+          throw new Error(t("reset_extension_account_changed"));
+        if (!auth.account && (auth.boundAccount || transfer.account))
+          throw new Error(t("reset_extension_reconnect"));
+      }
+      if (transfer.provider !== "server" && auth.account) {
         // A partial Drive wipe must not prompt the automatic uploader to refill it.
         transfer.automatic = false;
         await persist();
@@ -828,8 +895,7 @@ export async function automaticSync(reconnect = false) {
     disconnecting
   )
     return;
-  const auth = await authStatus();
-  if (!auth.account) return;
+  if (!(await currentAccount())) return;
   await navigator.locks.request(
     reviewSyncLock,
     { ifAvailable: true },
@@ -846,7 +912,7 @@ export async function scheduleEdits() {
   if (
     transfer.automatic &&
     !transfer.authorizationRequired &&
-    (await authStatus()).account
+    (await currentAccount())
   )
     await browser.alarms.create(editAlarm, { when: Date.now() + 30_000 });
 }
@@ -869,4 +935,259 @@ export function startSync() {
         await browser.alarms.create(retryAlarm, { when: transfer.retryAt });
     })
     .catch(console.warn);
+}
+
+async function serverAccount() {
+  const account = await currentAccount();
+  if (!account)
+    throw Object.assign(new Error(t("sync_auth_required")), {
+      code: "SYNC_AUTH_REQUIRED",
+    });
+  if (transfer.account !== account.id)
+    throw Object.assign(new Error(t("sync_account_changed")), {
+      code: "SYNC_ACCOUNT_CHANGED",
+    });
+  return account.id;
+}
+
+async function finishServerPush(
+  outgoing: ServerOutgoing,
+  account: string,
+  version: number,
+) {
+  const { mediaGeneration } = await localVersions();
+  await db.transaction("rw", db.syncMeta, async () => {
+    await db.syncMeta.put({
+      id: "collection-base",
+      account,
+      file: String(version),
+      generation: outgoing.generation,
+      mediaGeneration,
+    } satisfies CollectionBase);
+    await db.syncMeta.put({
+      id: serverHashesId,
+      account,
+      blob: outgoing.hashes,
+    });
+    await db.syncMeta.delete(serverOutgoingId);
+  });
+}
+
+async function pushServer(
+  account: string,
+  generation: number,
+  snapshot: boolean,
+  base: number,
+) {
+  await report("prepare", 0, 0);
+  await processWork({ action: "serverPrepare", generation, snapshot });
+  const outgoing = (await db.syncMeta.get(serverOutgoingId)) as ServerOutgoing;
+  if (outgoing.empty && !snapshot) {
+    // Only untracked rows changed: nothing to send.
+    await finishServerPush(outgoing, account, base);
+    return;
+  }
+  await report("upload", 0, outgoing.blob.size, "bytes");
+  const object = await uploadObject(outgoing.blob, (done, total) => {
+    void report("upload", done, total, "bytes").catch(console.warn);
+  });
+  checkCancelled();
+  await db.syncMeta.put({ ...outgoing, account, object, base });
+  const version = await commitObject(
+    object,
+    snapshot ? "snapshot" : "delta",
+    base,
+  );
+  if (version === null) {
+    await db.syncMeta.delete(serverOutgoingId);
+    throw new Error("sync_collection_changed");
+  }
+  await finishServerPush(outgoing, account, version);
+}
+
+async function pullServer(
+  account: string,
+  objects: ServerObject[],
+  fromSnapshot: boolean,
+  version: number,
+  generation: number,
+  mediaGeneration: number,
+) {
+  const total = objects.reduce((sum, object) => sum + object.size, 0);
+  let done = 0;
+  const sources: string[] = [];
+  await report("download", 0, total, "bytes");
+  for (const [index, object] of objects.entries()) {
+    const before = done;
+    const blob = await downloadObject(object, (bytes) => {
+      void report("download", before + bytes, total, "bytes").catch(
+        console.warn,
+      );
+    });
+    done += object.size;
+    checkCancelled();
+    const id = `sync-work-server-${index}`;
+    await db.syncMeta.put({ id, blob });
+    sources.push(id);
+  }
+  await report("apply", 0, 0);
+  await processWork({
+    action: "serverApply",
+    sources,
+    fromSnapshot,
+    base: {
+      id: "collection-base",
+      account,
+      file: String(version),
+      generation,
+      mediaGeneration,
+    },
+  });
+  await notify();
+  await notify(undefined, "settings");
+  await processWork({ action: "rebuild" });
+}
+
+async function transferServerMedia(account: string) {
+  const mediaMarker = `server-media:${account}`;
+  const { mediaGeneration } = await localVersions();
+  const synced = (await db.syncMeta.get(mediaMarker))?.generation;
+  if (synced !== mediaGeneration) {
+    const rows = await db.syncMedia.toArray();
+    const hashes = [
+      ...new Set(rows.flatMap(({ item }) => (item ? [item.hash] : []))),
+    ];
+    const local: string[] = [];
+    for (const hash of hashes)
+      if (
+        await db.syncMeta
+          .where("id")
+          .equals(contentPrefix + hash)
+          .count()
+      )
+        local.push(hash);
+    const missing = await missingMedia(local);
+    if (missing.length) {
+      let done = 0;
+      await report("media", 0, missing.length);
+      await transferConcurrently(missing, async (hash) => {
+        checkCancelled();
+        const blob = (await db.syncMeta.get(contentPrefix + hash))?.blob;
+        if (blob instanceof Blob) await uploadMedia(hash, blob);
+        await report("media", ++done, missing.length);
+      });
+    }
+    await db.syncMeta.put({ id: mediaMarker, generation: mediaGeneration });
+  }
+  if (await db.syncMedia.where("missing").equals(1).count())
+    await processWork({ action: "media" }, (hash) =>
+      downloadMedia(hash).catch(() => undefined),
+    );
+}
+
+async function synchronizeServer(decision?: SyncDecision) {
+  const account = await serverAccount();
+  await report("check", 0, 0);
+  let state = await serverState();
+  checkCancelled();
+  const interrupted = (await db.syncMeta.get(serverOutgoingId)) as
+    ServerOutgoing | undefined;
+  if (interrupted?.object && interrupted.account === account) {
+    // A commit whose answer was lost is either applied or safely refused.
+    const version = await commitObject(
+      interrupted.object,
+      interrupted.snapshot ? "snapshot" : "delta",
+      interrupted.base ?? -1,
+    );
+    if (version !== null) {
+      await finishServerPush(interrupted, account, version);
+      state = await serverState();
+    } else await db.syncMeta.delete(serverOutgoingId);
+  }
+  const stored = (await db.syncMeta.get("collection-base")) as
+    CollectionBase | undefined;
+  const base = stored?.account === account ? stored : undefined;
+  const { generation, mediaGeneration } = await localVersions();
+  const empty = !base && generation === 0 && (await collectionIsEmpty());
+  const dirty = base ? generation !== base.generation : !empty;
+  const baseVersion = base ? Number(base.file) : -1;
+  const remoteChanged = state.version !== baseVersion;
+  const serverEmpty = state.version === 0;
+  const token = JSON.stringify([account, generation, state.version]);
+  const keep =
+    decision?.keep === "server" ||
+    (decision?.keep === "local" && decision.token === token)
+      ? decision.keep
+      : undefined;
+  const conflict = !serverEmpty && (base ? dirty && remoteChanged : !empty);
+  if (conflict && !keep) {
+    choice = { token, canUpload: !empty, copies: [{ id: "server" }] };
+    return;
+  }
+  choice = null;
+  const full = () =>
+    pullServer(
+      account,
+      [
+        ...(state.snapshot ? [state.snapshot] : []),
+        ...state.deltas.filter(
+          ({ version }) => (version ?? 0) > (state.snapshot?.version ?? 0),
+        ),
+      ],
+      !!state.snapshot,
+      state.version,
+      generation,
+      mediaGeneration,
+    );
+  if (keep === "server") {
+    if (!serverEmpty) await full();
+  } else if (keep === "local" || serverEmpty) {
+    if (!empty) await pushServer(account, generation, true, state.version);
+  } else if (!base) await full();
+  else if (dirty) await pushServer(account, generation, false, state.version);
+  else if (remoteChanged) {
+    if (state.snapshot && baseVersion < (state.snapshot.version ?? 0))
+      await full();
+    else
+      await pullServer(
+        account,
+        state.deltas.filter(({ version }) => (version ?? 0) > baseVersion),
+        false,
+        state.version,
+        generation,
+        mediaGeneration,
+      );
+  }
+  await transferServerMedia(account);
+  await db.syncMeta.delete(decisionId);
+  transfer.lastSuccess = Date.now();
+  transfer.failures = 0;
+  transfer.authFailures = 0;
+  transfer.retryAt = 0;
+  transfer.error = null;
+  transfer.authorizationRequired = false;
+  await browser.alarms.clear(retryAlarm);
+  await persist();
+}
+
+export async function connectServer(
+  username: string,
+  password: string,
+  create: boolean,
+) {
+  await initialize();
+  if (connecting || disconnecting || active || storageRequest) return;
+  connecting = true;
+  await changed();
+  try {
+    const session = await serverLogin(username, password, create);
+    await bindAccount(`server:${session.username}`, "server");
+    transfer.error = null;
+    transfer.authorizationRequired = false;
+    await persist();
+  } finally {
+    connecting = false;
+    await changed();
+  }
+  void syncNow().catch(console.warn);
 }

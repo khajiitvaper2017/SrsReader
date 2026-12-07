@@ -10,6 +10,12 @@ export const requests = [
     action: z.literal("syncConnect"),
     replaceAccount: z.boolean().optional(),
   }),
+  z.object({
+    action: z.literal("syncServerConnect"),
+    username: z.string().min(1).max(64),
+    password: z.string().min(8).max(1024),
+    create: z.boolean(),
+  }),
   z.object({ action: z.literal("syncCancel") }),
   z.object({ action: z.literal("syncDisconnect") }),
   z.object({

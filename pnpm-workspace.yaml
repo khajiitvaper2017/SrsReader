@@ -1,8 +1,11 @@
 packages:
   - site
+  - server
 
 allowBuilds:
+  esbuild: false
   fsevents: true
+  workerd: false
 minimumReleaseAgeExclude:
   - "@open-spaced-repetition/binding-wasm32-wasip1@0.6.3"
 patchedDependencies:

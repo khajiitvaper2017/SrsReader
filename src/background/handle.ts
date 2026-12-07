@@ -19,6 +19,7 @@ import { resetDrivePreview, resetExtension } from "@/sync/service";
 export async function handle(
   request: Exclude<Request, { action: "readerCoverage" }>,
   warn?: ScanWarning,
+  tabId?: number,
 ) {
   switch (request.action) {
     case "resetDrivePreview":
@@ -30,6 +31,7 @@ export async function handle(
     case "syncStatus":
     case "syncStorage":
     case "syncConnect":
+    case "syncServerConnect":
     case "syncCancel":
     case "syncDisconnect":
     case "syncNow":
@@ -86,7 +88,7 @@ export async function handle(
     case "refreshWord":
     case "words":
     case "retentionOverride":
-      return handleVocabulary(request, settings);
+      return handleVocabulary(request, settings, tabId);
     case "grade":
     case "undo":
     case "bury":

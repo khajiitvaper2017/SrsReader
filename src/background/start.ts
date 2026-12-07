@@ -99,7 +99,7 @@ export function startBackground() {
       };
     }
     return ready
-      .then(() => handle(request, warn))
+      .then(() => handle(request, warn, tabId))
       .then(
         (value) => ({ value }),
         (error) => ({

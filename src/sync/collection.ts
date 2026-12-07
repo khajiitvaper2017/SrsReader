@@ -86,9 +86,13 @@ async function applyRows<T extends { id: string }>(
   }
   // Removing changed rows first keeps unique indexes, such as the review
   // sequence, from colliding while rows are rewritten.
-  await table.bulkDelete([...stale, ...changed.map((row) => row.id)]);
-  await putSyncBatches(table, changed);
-  return stale.length + changed.length > 0;
+  const removed = [...stale, ...changed.map((row) => row.id)];
+  // Inside the transaction, only await Dexie calls: an await that settles
+  // without one (an empty batch helper) loses the transaction and commits it early.
+  if (removed.length) await table.bulkDelete(removed);
+  for (let offset = 0; offset < changed.length; offset += readBatchSize)
+    await table.bulkPut(changed.slice(offset, offset + readBatchSize));
+  return removed.length > 0;
 }
 
 export async function collectionIsEmpty() {
@@ -104,14 +108,8 @@ export async function clearOutgoing() {
   });
 }
 
-export async function captureCollection(
-  account: string,
-  parents: string[],
-  generation: number,
-  mediaGeneration: number,
-  includeMediaHashes: boolean,
-) {
-  const data = await srsWrite(async () => {
+export async function readCollection(generation: number) {
+  return srsWrite(async () => {
     await discardStagedAnkiMedia();
     await prepareMedia();
     return db.transaction(
@@ -125,8 +123,8 @@ export async function captureCollection(
           return item;
         });
         return {
-          format: "srs-reader-collection",
-          version: 1,
+          format: "srs-reader-collection" as const,
+          version: 1 as const,
           settings: portableSettings(
             settingsSchema.parse(
               (await db.settings.get("main"))?.value ?? defaults,
@@ -145,11 +143,82 @@ export async function captureCollection(
       },
     );
   });
-  const blob = await new Response(
+}
+
+export type CollectionData = Awaited<ReturnType<typeof readCollection>>;
+
+export const packCollection = (data: unknown) =>
+  new Response(
     new Blob([JSON.stringify(data)])
       .stream()
       .pipeThrough(new CompressionStream("gzip")),
   ).blob();
+
+export async function unpackCollection(source: Blob) {
+  const decoded = await new Response(
+    source.stream().pipeThrough(new DecompressionStream("gzip")),
+  ).text();
+  return JSON.parse(decoded) as unknown;
+}
+
+const rowSeparator = "\u0000";
+
+/** One entry per synced row: study rows, the media list and portable settings. */
+export function collectionRows(data: CollectionData) {
+  const rows = new Map<string, unknown>();
+  for (const table of studyTables)
+    for (const row of data[table] as { id: string }[])
+      rows.set(table + rowSeparator + row.id, row);
+  for (const item of data.media)
+    rows.set("media" + rowSeparator + mediaKey(item.table, item.data.id), item);
+  rows.set("settings" + rowSeparator + "main", data.settings);
+  return rows;
+}
+
+export function rowsCollection(rows: Map<string, unknown>) {
+  const data: Record<string, unknown> = {
+    format: "srs-reader-collection",
+    version: 1,
+    settings: rows.get("settings" + rowSeparator + "main") ?? {},
+    media: [],
+  };
+  for (const table of studyTables) data[table] = [];
+  for (const [key, row] of rows) {
+    const table = key.slice(0, key.indexOf(rowSeparator));
+    if (table === "settings") continue;
+    const list = data[table];
+    if (!Array.isArray(list)) throw new Error("sync_invalid_snapshot");
+    list.push(row);
+  }
+  return data;
+}
+
+/** A 53-bit hash of a row's canonical JSON, to find rows that changed. */
+export function rowHash(row: unknown) {
+  const text = canonicalJson(row);
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+export async function captureCollection(
+  account: string,
+  parents: string[],
+  generation: number,
+  mediaGeneration: number,
+  includeMediaHashes: boolean,
+) {
+  const data = await readCollection(generation);
+  const blob = await packCollection(data);
   const hash = await mediaHash(blob);
   await db.transaction("rw", db.syncMeta, async () => {
     await clearOutgoing();
@@ -180,10 +249,16 @@ export async function applyCollection(
 ) {
   if ((await mediaHash(source)) !== hash)
     throw new Error("sync_invalid_snapshot");
-  const decoded = await new Response(
-    source.stream().pipeThrough(new DecompressionStream("gzip")),
-  ).text();
-  const data = schema.parse(JSON.parse(decoded));
+  return applyCollectionData(await unpackCollection(source), base);
+}
+
+/** Replaces the local collection with `value`, writing only rows that differ. */
+export async function applyCollectionData(
+  value: unknown,
+  base: CollectionBase | { generation: number },
+  saveBase: () => Promise<unknown> = () => Promise.resolve(),
+) {
+  const data = schema.parse(value);
   validateLearningRows(data);
   if (
     new Set(data.media.map((item) => mediaKey(item.table, item.data.id)))
@@ -246,7 +321,8 @@ export async function applyCollection(
             ),
           });
           if (history) await invalidateRwkv();
-          await db.syncMeta.put(base);
+          if ("id" in base) await db.syncMeta.put(base);
+          await saveBase();
         }),
     );
   });
