@@ -3,6 +3,7 @@ import { handleAudio } from "@/audio/commands";
 import type { Request } from "@/background/contracts";
 import { notify } from "@/background/events";
 import { handleDictionaries } from "@/dictionaries/commands";
+import { handleDrills } from "@/drills/commands";
 import { handleExamples } from "@/examples/commands";
 import { handleLanguages } from "@/languages/commands";
 import { handleLookup } from "@/lookup/commands";
@@ -66,6 +67,9 @@ export async function handle(
     case "examples":
     case "exampleCorpus":
       return handleExamples(request);
+    case "drillItems":
+    case "drillAnswer":
+      return handleDrills(request, settings);
     case "createSession":
     case "session":
     case "closeLookup":

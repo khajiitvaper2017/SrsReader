@@ -8,7 +8,10 @@ import {
 import { lookup } from "@/dictionaries/resolve";
 import { isOnlineDictionary } from "@/dictionaries/online";
 import { listDictionaries } from "@/dictionaries/storage";
-import { dictionaryTagValues } from "@/dictionaries/grammar";
+import {
+  dictionaryTagValues,
+  preferPluralHeadword,
+} from "@/dictionaries/grammar";
 import { phraseMatchesPartOfSpeech } from "@/reader/phrase-matching";
 import { displayedWords } from "@/dictionaries/display";
 import type { Settings } from "@/settings/model";
@@ -377,6 +380,31 @@ export async function scanTexts(
     candidate.end++;
     if (candidate.analysis) candidate.analysis.terms = [dotted];
   }
+  const unattested = blocks.flatMap((candidates) =>
+    candidates.flatMap(({ analysis }) =>
+      analysis?.separableVerb &&
+      !matches.get(normalize(analysis.separableVerb.lemma))?.words.length
+        ? [analysis]
+        : [],
+    ),
+  );
+  for (const analysis of unattested) {
+    analysis.terms = analysis.separableVerb!.terms;
+    analysis.partsOfSpeech = analysis.separableVerb!.partsOfSpeech;
+    analysis.related = undefined;
+  }
+  const separableFallbacks = [
+    ...new Set(unattested.flatMap((analysis) => analysis.terms)),
+  ].filter((term) => !matches.has(normalize(term)));
+  if (separableFallbacks.length)
+    for (const [term, result] of await lookupMany(
+      separableFallbacks,
+      language,
+      false,
+      false,
+      timing,
+    ))
+      matches.set(term, result);
   if (language === "de")
     for (const [index, candidates] of blocks.entries()) {
       const joined = candidates.filter((candidate) => {
@@ -639,6 +667,7 @@ export async function scanTexts(
         });
         if (preferred > 0) words.unshift(...words.splice(preferred, 1));
       }
+      preferPluralHeadword(words, text.slice(candidate.start, candidate.end));
       end = candidate.end;
       const match = {
         start: candidate.start,

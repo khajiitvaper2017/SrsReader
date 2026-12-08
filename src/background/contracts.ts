@@ -11,6 +11,10 @@ import {
   type Responses as dictionariesResponses,
 } from "@/dictionaries/contracts";
 import {
+  requests as drillsRequests,
+  type Responses as drillsResponses,
+} from "@/drills/contracts";
+import {
   requests as examplesRequests,
   type Responses as examplesResponses,
 } from "@/examples/contracts";
@@ -50,6 +54,7 @@ export const requestSchema = z.discriminatedUnion("action", [
   ...readerRequests,
   ...languagesRequests,
   ...examplesRequests,
+  ...drillsRequests,
   ...lookupRequests,
   ...vocabularyRequests,
   ...srsRequests,
@@ -63,6 +68,7 @@ export type Responses = settingsResponses &
   readerResponses &
   languagesResponses &
   examplesResponses &
+  drillsResponses &
   lookupResponses &
   vocabularyResponses &
   srsResponses &

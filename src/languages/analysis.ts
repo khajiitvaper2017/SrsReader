@@ -37,6 +37,9 @@ export type SurfaceAnalysis = {
   nominalAttachment?: true;
   occurrence: Occurrence;
   related?: { start: number; end: number }[];
+  // Parsers can mistake an adverb for a separable particle; the joined verb
+  // is kept only when a dictionary has it.
+  separableVerb?: { lemma: string; terms: string[]; partsOfSpeech: string[] };
 };
 export type OccurrenceGrammar = {
   splitAbbreviation?: boolean;
@@ -86,7 +89,8 @@ function predicateOf(token: AnalysisToken, tokens: AnalysisToken[]) {
   }
   const seen = new Set<string>();
   while (/^aux(?::pass)?$/u.test(token.deprel) || reflexive(token)) {
-    if (seen.has(token.id)) break;
+    // German modals (STTS VM*) keep their own meaning, unlike haben/sein/werden.
+    if (seen.has(token.id) || /^VM/u.test(token.xpos)) break;
     seen.add(token.id);
     const parent = tokens.find((part) => part.id === token.head);
     if (!parent) break;
@@ -103,18 +107,25 @@ function predicateOf(token: AnalysisToken, tokens: AnalysisToken[]) {
   return token;
 }
 
-function predicateTerms(predicate: AnalysisToken, group: AnalysisToken[]) {
-  const clitic = group.find(
-    (part) => part.head === predicate.id && reflexive(part),
-  );
+function separableLemma(predicate: AnalysisToken, group: AnalysisToken[]) {
   const particle = group.find(
     (part) => part.head === predicate.id && separableParticle(part),
   );
   const prefix = particle?.lemma.toLocaleLowerCase("de");
+  return prefix &&
+    predicate.lemma !== "_" &&
+    !predicate.lemma.startsWith(prefix)
+    ? prefix + predicate.lemma
+    : undefined;
+}
+
+function predicateTerms(predicate: AnalysisToken, group: AnalysisToken[]) {
+  const clitic = group.find(
+    (part) => part.head === predicate.id && reflexive(part),
+  );
+  const separable = separableLemma(predicate, group);
   return [
-    ...(prefix && predicate.lemma !== "_" && !predicate.lemma.startsWith(prefix)
-      ? [prefix + predicate.lemma]
-      : []),
+    ...(separable ? [separable] : []),
     ...(clitic && /^(VERB|AUX)$/u.test(predicate.upos)
       ? [`${predicate.lemma} ${clitic.form.toLocaleLowerCase("cs")}`]
       : []),
@@ -198,10 +209,31 @@ export function occurrenceGrammar(
   return grammar;
 }
 
+// STTS word classes UDPipe still reports when it tags a token as foreign (X).
+const sttsClasses: [RegExp, string][] = [
+  [/^ADJ[AD]$/u, "ADJ"],
+  [/^NN$/u, "NOUN"],
+  [/^ADV$/u, "ADV"],
+  [/^VV/u, "VERB"],
+];
+
 export function normalizeTokens(
-  sentence: AnalysisSentence,
+  parsed: AnalysisSentence,
   language: string | undefined,
 ): AnalysisSentence {
+  // An English loan such as "crazy" in "meiner crazy Tante" is a German adjective.
+  const sentence =
+    language === "de"
+      ? {
+          ...parsed,
+          tokens: parsed.tokens.map((token) => {
+            const upos =
+              token.upos === "X" &&
+              sttsClasses.find(([xpos]) => xpos.test(token.xpos))?.[1];
+            return upos ? { ...token, upos } : token;
+          }),
+        }
+      : parsed;
   const determiners = new Map<string, AnalysisToken>();
   const locations = new Set<string>();
   if (language === "de") {
@@ -245,6 +277,18 @@ export function normalizeTokens(
           lemma = form;
         }
         if (token.upos === "AUX" && lemma === "isein") lemma = "sein";
+        // UDPipe reads "weiß"/"weißt" as rare "weißen" (to whitewash) instead of "wissen".
+        if (lemma === "weißen" && /^weißt?$/iu.test(form)) lemma = "wissen";
+        // An attributive present participle ("angehender") is its own
+        // adjective ("angehend"), not the infinitive UDPipe returns.
+        if (
+          token.upos === "ADJ" &&
+          /n$/u.test(lemma) &&
+          form
+            .toLocaleLowerCase("de")
+            .startsWith(`${lemma.toLocaleLowerCase("de")}d`)
+        )
+          lemma = `${lemma}d`;
       }
       if (
         token.deprel === "aux" &&
@@ -262,6 +306,10 @@ export function normalizeTokens(
       ) {
         form = form.replace(/^[-‐‑]+(?=\p{L})/u, "");
         lemma = lemma.replace(/^[-‐‑]+(?=\p{L})/u, "");
+      } else if (index === 0) {
+        // A subtitle dialogue dash ("-Treten Sie ein.") is not part of the word.
+        form = form.replace(/^[-‐‑–—]+(?=\p{L})/u, "");
+        lemma = lemma.replace(/^[-‐‑–—]+(?=\p{L})/u, "");
       }
       if (
         language === "de" &&
@@ -350,6 +398,25 @@ export function analysisTerms(
       }
       const surface = text.slice(token.start, token.end);
       if (!detached) terms.push(surface);
+      const predicate =
+        components.length === 1
+          ? predicateOf(components[0]!, tokens)
+          : undefined;
+      const joined =
+        predicate && separableLemma(predicate, groups.get(predicate.id) ?? []);
+      const separableVerb = joined
+        ? detached
+          ? {
+              lemma: joined,
+              terms: [...new Set([token.lemma, surface])],
+              partsOfSpeech: [token.upos],
+            }
+          : {
+              lemma: joined,
+              terms: [...new Set(terms.filter((term) => term !== joined))],
+              partsOfSpeech: [predicate.upos],
+            }
+        : undefined;
       const related = new Set(
         components
           .flatMap(
@@ -394,6 +461,7 @@ export function analysisTerms(
             ) || undefined,
           occurrence: { key, start: token.start, end: token.end },
           related: ranges.length > 1 ? ranges : undefined,
+          ...(separableVerb && { separableVerb }),
         },
       ];
     });

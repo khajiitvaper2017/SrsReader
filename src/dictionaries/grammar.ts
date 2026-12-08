@@ -7,6 +7,7 @@ import {
 import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
 import { grammarFeatures, importedGendersMatch } from "@/cards/encounter-key";
 import { t } from "@/shared/i18n/i18n";
+import { normalize } from "@/languages/text";
 
 const tagFeatures = new Map<string, [string, string[]]>(
   [
@@ -219,6 +220,8 @@ export function grammarConflicts(
       !analyses.length ||
       (feature === "UPOS" &&
         (grammar.splitAbbreviation ||
+          // Foreign material (X) carries no word class to disagree with.
+          partsOfSpeech.includes("X") ||
           partsOfSpeech.some((pos) => allowed.includes(pos)))) ||
       analyses.some(
         (analysis) =>
@@ -411,4 +414,17 @@ export function meaningsMatchPartOfSpeech(
     !parsed.length ||
     parsed.some((pos) => !pos || pos === "_" || expected.has(pos))
   );
+}
+
+// A plural-only headword such as "Leute" ranks above its parsed singular.
+export function preferPluralHeadword(words: LookupWord[], surface: string) {
+  const index = words.findIndex(
+    (word) =>
+      word.language === "de" &&
+      normalize(word.lemma) === normalize(surface) &&
+      dictionaryTagValues(word.meanings, "Number").includes("Plur") &&
+      dictionaryTagValues(word.meanings, "UPOS").includes("NOUN"),
+  );
+  if (index > 0) words.unshift(...words.splice(index, 1));
+  return words;
 }

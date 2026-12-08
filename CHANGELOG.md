@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.17 (2026-12-08)
+
+### Changes
+
+- Grammar drills for German ([#32](https://github.com/khajiitvaper2017/SrsReader/issues/32)): practice articles, plurals, irregular verbs, and every noun and verb form of the words you have learned. Start one from a German deck's menu, or the language's menu, on the Study page, and choose mature or reviewed words. Forms you miss come first in the next drill.
+- When every dictionary entry conflicts with the sentence's grammar, the lookup shows them instead of hiding them all.
+- The sync step that writes downloaded data is now labeled "Saving downloaded changes".
+
+### Fixes
+
+- A subtitle line that starts with a dialogue dash ("-Treten Sie ein.") no longer keeps the dash on its first word, so the word is found in the dictionary and colored like the rest of its verb.
+- A word misread as part of a separable verb ("Mein Flieger geht gleich") is looked up on its own when the joined verb does not exist.
+- Plural-only nouns such as Leute and Perseiden open their own entry instead of a singular or an empty headword.
+- Modal verbs keep their own entry: in "du kannst losfahren", "kannst" opens können.
+- Corrected lookups for weißt (wissen), angehender (angehend), beim Einsteigen (einsteigen), a vocative "Papa," and English loanwords used as adjectives, such as "crazy".
+
 ## 0.3.16 (2026-12-07)
 
 ### Changes

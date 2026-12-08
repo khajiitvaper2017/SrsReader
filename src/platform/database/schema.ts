@@ -43,5 +43,8 @@ export function defineSchema(database: Dexie, through = Infinity) {
     syncMedia: "key, table, hash, missing, generation",
   });
   if (through <= 28) return;
-  // database.version(29)...
+  // Grammar drill misses stay on this device; they are not synced.
+  database.version(29).stores({ drillMisses: "id, language" });
+  if (through <= 29) return;
+  // database.version(30)...
 }

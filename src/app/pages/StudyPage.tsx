@@ -56,6 +56,7 @@ import {
   Languages,
   ListOrdered,
   SlidersHorizontal,
+  Dumbbell,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -687,7 +688,38 @@ function StudyRows({
               ...visible,
             ]),
       ].map((deck) => {
-        const actions = deck.id && (
+        // Grammar drills cover German paradigms only for now.
+        const drill = row.language === "de" && (
+          <Menu.Item
+            component="a"
+            href={`#drill/${row.language}${deck.id ? `/${encodeURIComponent(deck.id)}` : ""}`}
+            leftSection={<Dumbbell size={16} />}
+          >
+            {t("drill_open")}
+          </Menu.Item>
+        );
+        const actions = !deck.id ? (
+          drill && (
+            <Menu position="bottom-end" withinPortal>
+              <Menu.Target>
+                <ActionIcon
+                  variant="subtle"
+                  aria-label={t("study_deck_actions_for", {
+                    language: languageName(row.language),
+                    name: deck.label,
+                  })}
+                  onClick={(event) => event.stopPropagation()}
+                  disabled={busy}
+                >
+                  <MoreHorizontal aria-hidden size={20} />
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown onClick={(event) => event.stopPropagation()}>
+                {drill}
+              </Menu.Dropdown>
+            </Menu>
+          )
+        ) : (
           <Menu position="bottom-end" withinPortal>
             <Menu.Target>
               <ActionIcon
@@ -710,6 +742,7 @@ function StudyRows({
               >
                 {t("study_view_words")}
               </Menu.Item>
+              {drill}
               <Menu.Item
                 leftSection={<ChartNoAxesColumn size={16} />}
                 onClick={() =>

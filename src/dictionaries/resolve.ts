@@ -17,6 +17,10 @@ import type { Occurrence } from "@/languages/analysis";
 import { numberSpellout } from "@/languages/number-spellout";
 import { listDictionaries } from "@/dictionaries/storage";
 import { dictionaryDisplay, displayedWords } from "@/dictionaries/display";
+import {
+  dictionaryTagValues,
+  preferPluralHeadword,
+} from "@/dictionaries/grammar";
 import { wordId } from "@/vocabulary/model";
 import { applyDefinitionOverrides } from "@/vocabulary/definitions";
 
@@ -38,8 +42,32 @@ export async function lookup(
   const lookupTerm =
     settings.studyLanguage === "cs" ? normalizeCzechReflexive(term) : term;
   const contextual = await occurrenceAnalysis(occurrence, term);
-  const terms = [...new Set([...(contextual?.terms || []), lookupTerm])];
-  const grammar = contextual?.grammar;
+  const separable = contextual?.separableVerb;
+  const [matches, dictionaries] = await Promise.all([
+    lookupMany(
+      [
+        ...new Set([
+          ...(contextual?.terms || []),
+          ...(separable?.terms || []),
+          lookupTerm,
+        ]),
+      ],
+      settings.studyLanguage,
+    ),
+    listDictionaries(settings),
+  ]);
+  const unattested =
+    !!separable && !matches.get(normalize(separable.lemma))?.words.length;
+  const terms = [
+    ...new Set([
+      ...((unattested ? separable.terms : contextual?.terms) || []),
+      lookupTerm,
+    ]),
+  ];
+  const grammar =
+    contextual && unattested
+      ? { ...contextual.grammar, group: undefined }
+      : contextual?.grammar;
   const baseTokens =
     grammar && !grammar.splitAbbreviation
       ? grammar.sentence.tokens.filter((token) =>
@@ -57,10 +85,6 @@ export async function lookup(
         .filter((lemma) => lemma !== "_"),
     ]),
   ];
-  const [matches, dictionaries] = await Promise.all([
-    lookupMany(terms, settings.studyLanguage),
-    listDictionaries(settings),
-  ]);
   const online = dictionaries.find(
     (dictionary) =>
       isOnlineDictionary(dictionary.id) &&
@@ -134,7 +158,7 @@ export async function lookup(
     unresolved: [],
     warning,
     onlinePending: localOnly && needsOnline,
-    grammar: contextual?.grammar,
+    grammar,
     numeral: await numberSpellout(
       term,
       settings.studyLanguage,
@@ -155,12 +179,15 @@ export async function lookup(
       (word) => (word ? [[word.id, word] as const] : []),
     ),
   );
-  result.words = displayedWords(
-    result.words,
-    settings,
-    dictionaries,
-    bases.length ? bases : [lookupTerm],
-    saved,
+  result.words = preferPluralHeadword(
+    displayedWords(
+      result.words,
+      settings,
+      dictionaries,
+      bases.length ? bases : [lookupTerm],
+      saved,
+    ),
+    lookupTerm,
   ).map((word) => ({
     ...word,
     meanings: applyDefinitionOverrides(word.meanings, saved.get(word.id)),
@@ -168,8 +195,18 @@ export async function lookup(
   const germanNoun =
     settings.studyLanguage === "de" &&
     baseTokens.some((token) => token.upos === "NOUN" || token.upos === "PROPN");
-  const hasNoun = result.words.some((word) =>
-    bases.some((base) => normalize(word.lemma) === normalize(base)),
+  const hasNoun = result.words.some(
+    (word) =>
+      // A plural-only headword such as "Perseiden" is the noun itself.
+      (normalize(word.lemma) === normalize(lookupTerm) &&
+        dictionaryTagValues(word.meanings, "UPOS").includes("NOUN")) ||
+      bases.some(
+        (base) =>
+          normalize(word.lemma) === normalize(base) ||
+          // A nominalized infinitive such as "das Einsteigen" is the verb's entry.
+          (folded(word.lemma, word.language) === folded(base, word.language) &&
+            dictionaryTagValues(word.meanings, "UPOS").includes("VERB")),
+      ),
   );
   let nounLemma = normalize(lookupTerm).replace(/^\p{Ll}/u, (letter) =>
     letter.toLocaleUpperCase("de"),

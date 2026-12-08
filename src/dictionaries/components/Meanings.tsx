@@ -80,6 +80,10 @@ export function Meanings({
       grammarConflicts(meaning, grammar, forms),
     ]),
   );
+  // When every entry conflicts with the sentence, show them rather than nothing.
+  const anyMatching = displayed.some(
+    (meaning) => !Object.keys(conflictsByMeaning.get(meaning)!).length,
+  );
   const dictionaries = [
     ...new Set(displayed.map((meaning) => meaning.dictionaryId)),
   ]
@@ -100,9 +104,13 @@ export function Meanings({
         (meaning) => !Object.keys(conflictsByMeaning.get(meaning)!).length,
       );
       const conflictsExist =
-        matching.length !== entries.length ||
+        (anyMatching && matching.length !== entries.length) ||
         entries.some((meaning) => filtered.get(meaning) !== meaning);
-      const visible = hidden ? [] : expanded ? entries : matching;
+      const visible = hidden
+        ? []
+        : expanded || !anyMatching
+          ? entries
+          : matching;
       return {
         dictionaryId,
         entries,

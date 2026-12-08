@@ -61,6 +61,11 @@ const loadMiningPage = () =>
   import("@/mining/components/MiningPage").then((module) => ({
     default: module.MiningPage,
   }));
+const DrillPage = React.lazy(() =>
+  import("@/drills/components/DrillPage").then((module) => ({
+    default: module.DrillPage,
+  })),
+);
 const StudyPage = React.lazy(loadStudyPage);
 const SettingsPage = React.lazy(loadSettingsPage);
 const WordsPage = React.lazy(loadWordsPage);
@@ -158,7 +163,7 @@ export function App() {
             component="a"
             href={`#${id === "settings" ? "settings/general" : id}`}
             label={label}
-            active={root === id}
+            active={root === id || (id === "review" && root === "drill")}
             aria-current={
               id !== "settings" && root === id && !page.includes("/")
                 ? "page"
@@ -323,6 +328,14 @@ export function App() {
                   settings={settings}
                   selected={params.get("word") || ""}
                   language={page.split("/")[1] || settings.studyLanguage}
+                  deckId={
+                    decodeURIComponent(page.split("/")[2] || "") || undefined
+                  }
+                />
+              ) : page.startsWith("drill/") ? (
+                <DrillPage
+                  key={page}
+                  language={page.split("/")[1]!}
                   deckId={
                     decodeURIComponent(page.split("/")[2] || "") || undefined
                   }

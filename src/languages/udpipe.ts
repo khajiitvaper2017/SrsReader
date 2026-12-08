@@ -5,6 +5,7 @@ import {
   occurrenceGrammar,
   type AnalysisRecord,
   type AnalysisSentence,
+  type AnalysisToken,
   type Occurrence,
   type SurfaceAnalysis,
 } from "@/languages/analysis";
@@ -12,6 +13,8 @@ import { parseConllu, udpipeInput } from "@/languages/conllu";
 import { udpipeModel } from "@/languages/codes";
 import { udpipePermission } from "@/languages/udpipe-permission";
 import { db } from "@/platform/database/db";
+import { dictionaryTagValues } from "@/dictionaries/grammar";
+import { folded } from "@/languages/text";
 import { getSettings } from "@/settings/store";
 import type { Settings } from "@/settings/model";
 
@@ -343,7 +346,10 @@ export async function analyzeTexts(
         const record = await pending;
         const surfaces = record.analysis
           ? analysisTerms(
-              record.analysis.sentences,
+              await correctGermanWordClasses(
+                record.analysis.sentences,
+                language,
+              ),
               record.text,
               record.key,
               language,
@@ -409,6 +415,57 @@ export async function compoundGrammar(occurrence: Occurrence, surface: string) {
   }
 }
 
+// UDPipe can tag a capitalized noun such as a vocative "Papa," as an adjective.
+// Retag it when the dictionaries know the word only as a noun.
+async function correctGermanWordClasses(
+  sentences: AnalysisSentence[],
+  language: string | undefined,
+): Promise<AnalysisSentence[]> {
+  if (language !== "de") return sentences;
+  const suspect = (token: AnalysisToken) =>
+    (token.upos === "ADJ" || token.upos === "ADV") &&
+    /^\p{Lu}\p{Ll}/u.test(token.form);
+  const forms = [
+    ...new Set(
+      sentences.flatMap((sentence) =>
+        sentence.tokens
+          .filter(suspect)
+          .map((token) => folded(token.form, language)),
+      ),
+    ),
+  ];
+  if (!forms.length) return sentences;
+  const revisions = (await db.dictionaries.toArray())
+    .filter((d) => d.enabled && d.language === language && d.count > 0)
+    .map((d) => d.revisionId);
+  const rows = await db.entryMatches
+    .where("[revisionId+folded]")
+    .anyOf(revisions.flatMap((id) => forms.map((form) => [id, form])))
+    .toArray();
+  const nouns = new Set(
+    forms.filter((form) => {
+      const classes = rows
+        .filter((row) => row.defined && row.folded === form)
+        .flatMap((row) =>
+          dictionaryTagValues([{ dictionaryId: "", tags: row.tags }], "UPOS"),
+        );
+      return (
+        classes.includes("NOUN") &&
+        !classes.some((pos) => pos === "ADJ" || pos === "ADV")
+      );
+    }),
+  );
+  if (!nouns.size) return sentences;
+  return sentences.map((sentence) => ({
+    ...sentence,
+    tokens: sentence.tokens.map((token) =>
+      suspect(token) && nouns.has(folded(token.form, language))
+        ? { ...token, upos: "NOUN", xpos: "NN", lemma: token.form, feats: {} }
+        : token,
+    ),
+  }));
+}
+
 export async function occurrenceAnalysis(
   occurrence: Occurrence | undefined,
   surface: string,
@@ -425,7 +482,7 @@ export async function occurrenceAnalysis(
     record.text.slice(occurrence.start, occurrence.end) !== surface
   )
     return;
-  const original = record.analysis?.sentences.find((sentence) =>
+  const parsed = record.analysis?.sentences.find((sentence) =>
     sentence.tokens.some(
       (token) =>
         token.start !== undefined &&
@@ -434,14 +491,15 @@ export async function occurrenceAnalysis(
         token.end >= occurrence.end,
     ),
   );
-  if (!original) return;
-  const sentence = normalizeTokens(original, record.language);
+  if (!parsed) return;
+  const [original] = await correctGermanWordClasses([parsed], record.language);
+  const sentence = normalizeTokens(original!, record.language);
   const token = sentence.tokens.find(
     (token) => token.start === occurrence.start && token.end === occurrence.end,
   );
   if (!token) return;
   const analysis = analysisTerms(
-    [original],
+    [original!],
     record.text,
     record.key,
     record.language,
@@ -453,6 +511,7 @@ export async function occurrenceAnalysis(
     terms: splitAbbreviation
       ? [surface]
       : [...new Set([...analysis.terms, ...(occurrence.phrases || [])])],
+    separableVerb: splitAbbreviation ? undefined : analysis.separableVerb,
     grammar: { ...occurrenceGrammar(sentence, token), splitAbbreviation },
   };
 }

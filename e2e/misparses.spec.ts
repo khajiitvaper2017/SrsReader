@@ -787,3 +787,107 @@ test("IPA displays only its first pronunciation with its dictionary explanation"
   ];
   expect(dictionaryPronunciations(meanings)).toEqual(["[ɡaˈʁaːʒə] (Germany)"]);
 });
+
+function germanAnalysis(text: string, rows: [string, string][]) {
+  const input = udpipeInput(text, "de");
+  const parsed = parseConllu(
+    rows
+      .map(([form, details], index) => {
+        const start = input.text.indexOf(form);
+        return `${index + 1}\t${form}\t${details}\tTokenRange=${start}:${start + form.length}`;
+      })
+      .join("\n"),
+    text,
+    input,
+  );
+  return analysisTerms(parsed, text, "key", "de");
+}
+
+test("a misparsed separable particle in geht gleich can stand alone", () => {
+  const text = "Mein Flieger geht gleich.";
+  const spans = germanAnalysis(text, [
+    ["Mein", "mein\tDET\tPPOSAT\t_\t2\tdet\t_"],
+    ["Flieger", "Flieger\tNOUN\tNN\t_\t3\tnsubj\t_"],
+    ["geht", "gehen\tVERB\tVVFIN\tVerbForm=Fin\t0\troot\t_"],
+    ["gleich", "gleich\tADP\tPTKVZ\tPartType=Vbp\t3\tcompound:prt\t_"],
+  ]);
+  const [verb, particle] = ["geht", "gleich"].map((form) =>
+    spans.find((span) => span.start === text.indexOf(form)),
+  );
+  expect(particle?.terms).toEqual(["gleichgehen"]);
+  expect(particle?.separableVerb).toEqual({
+    lemma: "gleichgehen",
+    terms: ["gleich"],
+    partsOfSpeech: ["ADP"],
+  });
+  expect(verb?.separableVerb).toEqual({
+    lemma: "gleichgehen",
+    terms: ["gehen", "geht"],
+    partsOfSpeech: ["VERB"],
+  });
+});
+
+test("UDPipe's weißen lemma for Du weißt is read as wissen", () => {
+  const text = "Du weißt, wo du sitzt.";
+  const [, verb] = germanAnalysis(text, [
+    ["Du", "du\tPRON\tPPER\t_\t2\tnsubj\t_"],
+    ["weißt", "weißen\tVERB\tVVFIN\tPerson=1|VerbForm=Fin\t0\troot\t_"],
+  ]);
+  expect(verb?.terms).toEqual(["wissen", "weißt"]);
+});
+
+test("the modal in Du kannst losfahren keeps its own lemma", () => {
+  const text = "Papa, du kannst losfahren.";
+  const spans = germanAnalysis(text, [
+    ["du", "du\tPRON\tPPER\t_\t3\tnsubj\t_"],
+    ["kannst", "können\tAUX\tVMFIN\tVerbForm=Fin\t3\taux\t_"],
+    ["losfahren", "losfahren\tVERB\tVVINF\tVerbForm=Inf\t0\troot\t_"],
+  ]);
+  const [modal, verb] = ["kannst", "losfahren"].map((form) =>
+    spans.find((span) => span.start === text.indexOf(form)),
+  );
+  expect(modal?.terms).toEqual(["können", "kannst"]);
+  expect(modal?.related).toBeUndefined();
+  expect(verb?.terms).toEqual(["losfahren"]);
+});
+
+test("UDPipe's angehen lemma for angehender Astrophysiker is read as angehend", () => {
+  const text = "Lukas, angehender Astrophysiker.";
+  const spans = germanAnalysis(text, [
+    ["Lukas", "Lukas\tPROPN\tNE\t_\t0\troot\t_"],
+    ["angehender", "angehen\tADJ\tADJA\tCase=Nom\t3\tamod\t_"],
+    ["Astrophysiker", "Astrophysiker\tNOUN\tNN\t_\t1\tappos\t_"],
+  ]);
+  const adjective = spans.find(
+    (span) => span.start === text.indexOf("angehender"),
+  );
+  expect(adjective?.terms).toEqual(["angehend", "angehender"]);
+});
+
+test("a subtitle dialogue dash is not part of -Geschäftspartner", () => {
+  const text = "-Geschäftspartner in was?";
+  const [noun] = germanAnalysis(text, [
+    [
+      "-Geschäftspartner",
+      "-Geschäftspartner\tNOUN\tNN\tGender=Masc\t0\troot\t_",
+    ],
+    ["in", "in\tADP\tAPPR\t_\t3\tcase\t_"],
+    ["was", "was\tPRON\tPWS\t_\t1\tnmod\t_"],
+  ]);
+  expect(noun).toMatchObject({
+    start: 1,
+    end: text.indexOf(" "),
+    terms: ["Geschäftspartner"],
+  });
+});
+
+test("UDPipe's foreign X tag for meiner crazy Tante keeps the ADJA class", () => {
+  const text = "mit meiner crazy Tante";
+  const [, , adjective] = germanAnalysis(text, [
+    ["mit", "mit\tADP\tAPPR\t_\t4\tcase\t_"],
+    ["meiner", "mein\tDET\tPPOSAT\t_\t4\tdet\t_"],
+    ["crazy", "crazy\tX\tADJA\t_\t4\tamod\t_"],
+    ["Tante", "Tante\tNOUN\tNN\t_\t0\troot\t_"],
+  ]);
+  expect(adjective?.partsOfSpeech).toEqual(["ADJ"]);
+});

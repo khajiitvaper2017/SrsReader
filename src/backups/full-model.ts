@@ -1,3 +1,4 @@
+import { drillMissSchema } from "@/drills/model";
 import { z } from "zod";
 import {
   noteTypeSchema,
@@ -115,6 +116,7 @@ export const fullRowSchemas: Record<string, z.ZodType> = {
     (review) => !review.before || review.before.id === review.cardId,
   ),
   decks: deckSchema,
+  drillMisses: drillMissSchema,
   sentences: sentenceSchema,
   audio: audioInfoSchema.extend({ blob }),
   noteTypes: noteTypeSchema,
