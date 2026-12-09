@@ -10,6 +10,7 @@ import { isOnlineDictionary } from "@/dictionaries/online";
 import { listDictionaries } from "@/dictionaries/storage";
 import {
   dictionaryTagValues,
+  preferAttestedLemmas,
   preferPluralHeadword,
 } from "@/dictionaries/grammar";
 import { phraseMatchesPartOfSpeech } from "@/reader/phrase-matching";
@@ -667,7 +668,14 @@ export async function scanTexts(
         });
         if (preferred > 0) words.unshift(...words.splice(preferred, 1));
       }
-      preferPluralHeadword(words, text.slice(candidate.start, candidate.end));
+      const surface = text.slice(candidate.start, candidate.end);
+      if (language === "de")
+        words = preferAttestedLemmas(
+          words,
+          candidate.analysis?.parserLemma,
+          matches.get(normalize(surface))?.words ?? [],
+        );
+      preferPluralHeadword(words, surface);
       end = candidate.end;
       const match = {
         start: candidate.start,

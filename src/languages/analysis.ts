@@ -40,6 +40,9 @@ export type SurfaceAnalysis = {
   // Parsers can mistake an adverb for a separable particle; the joined verb
   // is kept only when a dictionary has it.
   separableVerb?: { lemma: string; terms: string[]; partsOfSpeech: string[] };
+  // UDPipe's own lemma for this token, when no construction (aux, separable
+  // particle, reflexive) replaced it; checked against the dictionaries.
+  parserLemma?: string;
 };
 export type OccurrenceGrammar = {
   splitAbbreviation?: boolean;
@@ -209,6 +212,34 @@ export function occurrenceGrammar(
   return grammar;
 }
 
+/**
+ * UDPipe returns Swiss "ss" lemmas for German "ß" (Spaß -> Spass). Restore
+ * "ß" where the lemma's text before each "ss" matches the form's text before
+ * an "ß", with umlauts matching their base vowel (Füße -> Fuß). Other stems
+ * keep their "ss" (ließ -> lassen, weißt -> wissen).
+ */
+function germanEszett(form: string, lemma: string) {
+  if (!form.includes("ß") || lemma.includes("ß")) return lemma;
+  const fold = (text: string) =>
+    text
+      .toLocaleLowerCase("de")
+      .replace(/[äöü]/gu, (letter) => ({ ä: "a", ö: "o", ü: "u" })[letter]!);
+  const converted = fold(form.replace(/ß/gu, "ss"));
+  const eszetts = new Set<number>();
+  let shift = 0;
+  for (const match of form.matchAll(/ß/gu)) eszetts.add(match.index + shift++);
+  const folded = fold(lemma);
+  const doubles = [...lemma.matchAll(/ss/gu)].map((match) => match.index);
+  return doubles.length === eszetts.size &&
+    doubles.every(
+      (index) =>
+        eszetts.has(index) &&
+        converted.slice(0, index + 2) === folded.slice(0, index + 2),
+    )
+    ? lemma.replace(/ss/gu, "ß")
+    : lemma;
+}
+
 // STTS word classes UDPipe still reports when it tags a token as foreign (X).
 const sttsClasses: [RegExp, string][] = [
   [/^ADJ[AD]$/u, "ADJ"],
@@ -279,6 +310,7 @@ export function normalizeTokens(
         if (token.upos === "AUX" && lemma === "isein") lemma = "sein";
         // UDPipe reads "weiß"/"weißt" as rare "weißen" (to whitewash) instead of "wissen".
         if (lemma === "weißen" && /^weißt?$/iu.test(form)) lemma = "wissen";
+        lemma = germanEszett(form, lemma);
         // An attributive present participle ("angehender") is its own
         // adjective ("angehend"), not the infinitive UDPipe returns.
         if (
@@ -462,6 +494,12 @@ export function analysisTerms(
           occurrence: { key, start: token.start, end: token.end },
           related: ranges.length > 1 ? ranges : undefined,
           ...(separableVerb && { separableVerb }),
+          ...(components.length === 1 &&
+            !detached &&
+            components[0]!.lemma !== "_" &&
+            terms[0] === components[0]!.lemma && {
+              parserLemma: components[0]!.lemma,
+            }),
         },
       ];
     });

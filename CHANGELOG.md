@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.18 (2026-12-09)
+
+### Fixes
+
+- Lookups trust the dictionary over the sentence parser's guess: when a dictionary lists a word as a form of other words, those come first ("reingekommen" opens reinkommen, not reinnehmen).
+- Words with ß keep it instead of the Swiss spelling, so "Viel Spaß!" opens Spaß and colors it with your Spaß card.
+- Nouns made from adjectives or participles open the noun first ("Ihre Verflossenen" opens Verflossener).
+- "K.O.-Tropfen" opens the dictionary's K.-o.-Tropfen.
+- A network failure while syncing with an SrsReader account says the sync server could not be reached instead of naming Google Drive.
+
 ## 0.3.17 (2026-12-08)
 
 ### Changes

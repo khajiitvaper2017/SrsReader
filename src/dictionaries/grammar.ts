@@ -7,7 +7,7 @@ import {
 import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
 import { grammarFeatures, importedGendersMatch } from "@/cards/encounter-key";
 import { t } from "@/shared/i18n/i18n";
-import { normalize } from "@/languages/text";
+import { folded, normalize } from "@/languages/text";
 
 const tagFeatures = new Map<string, [string, string[]]>(
   [
@@ -427,4 +427,27 @@ export function preferPluralHeadword(words: LookupWord[], surface: string) {
   );
   if (index > 0) words.unshift(...words.splice(index, 1));
   return words;
+}
+
+/**
+ * Ranks the dictionary's own lemmas for a surface form first when the
+ * parser's lemma is not among them: UDPipe guesses lemmas for forms it does
+ * not know ("reingekommen" -> "reinnehmen"), while a dictionary that lists
+ * the form names its real lemma ("reinkommen").
+ */
+export function preferAttestedLemmas(
+  words: LookupWord[],
+  parserLemma: string | undefined,
+  surfaceWords: LookupWord[],
+) {
+  if (!parserLemma || !surfaceWords.length || !words.length) return words;
+  const language = words[0]!.language;
+  const lemma = folded(parserLemma, language);
+  if (surfaceWords.some((word) => folded(word.lemma, language) === lemma))
+    return words;
+  const attested = new Set(surfaceWords.map((word) => word.id));
+  return [
+    ...words.filter((word) => attested.has(word.id)),
+    ...words.filter((word) => !attested.has(word.id)),
+  ];
 }

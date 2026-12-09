@@ -96,7 +96,7 @@ export function StudyPage({
               ? t("sync_never_synced")
               : ""
       : "";
-  const syncErrorKey = sync.error?.toLowerCase();
+  const syncErrorKey = sync.errorKey;
   const syncError =
     sync.error &&
     !(status?.authorizationRequired && syncErrorKey === "sync_auth_required")

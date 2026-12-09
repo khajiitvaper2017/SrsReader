@@ -6,6 +6,7 @@ import { germanNounField, nounArticle } from "../src/cards/noun-article";
 import { filterReflexiveSenses } from "../src/cards/reflexive-senses";
 import {
   germanReflexiveBase,
+  joinedGermanCompound,
   separateGermanPeriods,
 } from "../src/languages/text";
 import { exampleFormRank, isCompleteExample } from "../src/examples/matching";
@@ -890,4 +891,41 @@ test("UDPipe's foreign X tag for meiner crazy Tante keeps the ADJA class", () =>
     ["Tante", "Tante\tNOUN\tNN\t_\t0\troot\t_"],
   ]);
   expect(adjective?.partsOfSpeech).toEqual(["ADJ"]);
+});
+
+test("UDPipe's Swiss Spass lemma for Viel Spaß keeps the ß", () => {
+  const lemmaOf = (form: string, lemma: string, upos = "NOUN\tNN") =>
+    germanAnalysis(form, [[form, `${lemma}\t${upos}\t_\t0\troot\t_`]])[0]
+      ?.terms[0];
+  expect(lemmaOf("Spaß", "Spass")).toBe("Spaß");
+  expect(lemmaOf("Füße", "Fuss")).toBe("Fuß");
+  expect(lemmaOf("heißt", "heissen", "VERB\tVVFIN")).toBe("heißen");
+  expect(lemmaOf("ließ", "lassen", "VERB\tVVFIN")).toBe("lassen");
+  expect(lemmaOf("aß", "essen", "VERB\tVVFIN")).toBe("essen");
+});
+
+test("UDPipe's reinnehmen guess for reingekommen is kept only as a parser lemma", () => {
+  const text = "Wie bist du hier reingekommen?";
+  const spans = germanAnalysis(text, [
+    ["Wie", "wie\tADV\tPWAV\t_\t5\tadvmod\t_"],
+    ["bist", "sein\tAUX\tVAFIN\tVerbForm=Fin\t5\taux:pass\t_"],
+    ["du", "du\tPRON\tPPER\t_\t5\tnsubj:pass\t_"],
+    ["hier", "hier\tADV\tADV\t_\t5\tadvmod\t_"],
+    ["reingekommen", "reinnehmen\tVERB\tVVPP\tVerbForm=Part\t0\troot\t_"],
+  ]);
+  const [auxiliary, participle] = ["bist", "reingekommen"].map((form) =>
+    spans.find((span) => span.start === text.indexOf(form)),
+  );
+  // The dictionary decides between the guess and the participle's real lemma.
+  expect(participle?.parserLemma).toBe("reinnehmen");
+  expect(participle?.terms).toContain("reingekommen");
+  // An auxiliary's terms come from its verb, so they are not checked.
+  expect(auxiliary?.parserLemma).toBeUndefined();
+});
+
+test("K.O.-Tropfen is looked up as the dictionary's K.-o.-Tropfen", () => {
+  expect(joinedGermanCompound("K.O.-Tropfen")?.toLocaleLowerCase("de")).toBe(
+    "k.-o.-tropfen",
+  );
+  expect(joinedGermanCompound("Ober-Bürgermeister")).toBe("Oberbürgermeister");
 });

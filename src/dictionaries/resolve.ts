@@ -7,7 +7,12 @@ import {
   nechybujteCacheKey,
   normalizeCzechReflexive,
 } from "@/dictionaries/nechybujte";
-import { folded, hasGermanSuspensionHyphen, normalize } from "@/languages/text";
+import {
+  folded,
+  hasGermanSuspensionHyphen,
+  joinedGermanCompound,
+  normalize,
+} from "@/languages/text";
 import { db } from "@/platform/database/db";
 import type { Settings } from "@/settings/model";
 import { getSettings } from "@/settings/store";
@@ -19,6 +24,7 @@ import { listDictionaries } from "@/dictionaries/storage";
 import { dictionaryDisplay, displayedWords } from "@/dictionaries/display";
 import {
   dictionaryTagValues,
+  preferAttestedLemmas,
   preferPluralHeadword,
 } from "@/dictionaries/grammar";
 import { wordId } from "@/vocabulary/model";
@@ -180,12 +186,16 @@ export async function lookup(
     ),
   );
   result.words = preferPluralHeadword(
-    displayedWords(
-      result.words,
-      settings,
-      dictionaries,
-      bases.length ? bases : [lookupTerm],
-      saved,
+    preferAttestedLemmas(
+      displayedWords(
+        result.words,
+        settings,
+        dictionaries,
+        bases.length ? bases : [lookupTerm],
+        saved,
+      ),
+      settings.studyLanguage === "de" ? contextual?.parserLemma : undefined,
+      matches.get(normalize(lookupTerm))?.words ?? [],
     ),
     lookupTerm,
   ).map((word) => ({
@@ -198,7 +208,10 @@ export async function lookup(
   const hasNoun = result.words.some(
     (word) =>
       // A plural-only headword such as "Perseiden" is the noun itself.
-      (normalize(word.lemma) === normalize(lookupTerm) &&
+      ((normalize(word.lemma) === normalize(lookupTerm) ||
+        // The dictionary's spelling of a hyphenated compound (K.-o.-Tropfen).
+        folded(word.lemma, word.language) ===
+          folded(joinedGermanCompound(lookupTerm) ?? "", word.language)) &&
         dictionaryTagValues(word.meanings, "UPOS").includes("NOUN")) ||
       bases.some(
         (base) =>

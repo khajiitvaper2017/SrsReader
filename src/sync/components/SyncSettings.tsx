@@ -36,7 +36,7 @@ export function SyncSettings() {
   const active = !!status && provider === status.provider;
   const choice = status?.choice;
   useEffect(() => setSelected(""), [choice?.token]);
-  const errorKey = error?.toLowerCase();
+  const { errorKey } = sync;
   const accountChanged = errorKey === "sync_account_changed";
   const cancelled =
     errorKey === "sync_cancelled" || errorKey === "sync_auth_cancelled";

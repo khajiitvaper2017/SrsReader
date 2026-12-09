@@ -1489,6 +1489,7 @@
   "sync_auth_scope": "Google did not grant the required Drive app-data permission. Reconnect and allow access to continue.",
   "sync_account_changed": "A different Google account was selected. Confirm the account change to continue.",
   "sync_network": "Google Drive could not be reached. Check your connection and try again.",
+  "sync_server_network": "The sync server could not be reached. Check your connection and try again.",
   "sync_network_error": "Sync could not reach Google Drive. Check your connection and try again.",
   "sync_drive_error": "Google Drive could not complete the request. Please try again.",
   "sync_permission_required": "Google sign-in needs browser permission to open the authorization flow. Allow the requested permission and reconnect.",

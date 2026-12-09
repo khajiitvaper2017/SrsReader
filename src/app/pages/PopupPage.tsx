@@ -51,7 +51,7 @@ export function Popup() {
   const canSync = sync.status?.connected && !sync.status.authorizationRequired;
   const syncBusy = !!sync.operation || !!sync.status?.running;
   const syncLabel = t(canSync ? "sync_now" : "sync_title");
-  const syncErrorKey = sync.error?.toLowerCase();
+  const syncErrorKey = sync.errorKey;
   const syncError = sync.error
     ? syncErrorKey && i18n.exists(syncErrorKey)
       ? t(syncErrorKey)

@@ -21,6 +21,10 @@ export const hasGermanSuspensionHyphen = (term: string) =>
 
 export function joinedGermanCompound(term: string) {
   term = normalize(term);
+  // Dictionaries hyphenate dotted initials too: K.O.-Tropfen -> K.-o.-Tropfen.
+  const initials = /^((?:\p{L}\.){2,})[-‐‑](\p{L}[\p{L}\p{M}]*)$/u.exec(term);
+  if (initials)
+    return `${[...initials[1]!.matchAll(/\p{L}\./gu)].map(([initial]) => initial).join("-")}-${initials[2]}`;
   if (
     !/[-‐‑]/u.test(term) ||
     hasGermanSuspensionHyphen(term) ||

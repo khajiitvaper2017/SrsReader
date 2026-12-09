@@ -512,6 +512,7 @@ export async function occurrenceAnalysis(
       ? [surface]
       : [...new Set([...analysis.terms, ...(occurrence.phrases || [])])],
     separableVerb: splitAbbreviation ? undefined : analysis.separableVerb,
+    parserLemma: splitAbbreviation ? undefined : analysis.parserLemma,
     grammar: { ...occurrenceGrammar(sentence, token), splitAbbreviation },
   };
 }

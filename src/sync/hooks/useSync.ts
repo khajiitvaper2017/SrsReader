@@ -164,9 +164,16 @@ export function useSync({ refreshStorageOnMount = false } = {}) {
     }
   }
 
+  const syncError = error || refreshError || status?.error || null;
+  const errorKey = syncError?.toLowerCase();
   return {
     status,
-    error: error || refreshError || status?.error || null,
+    error: syncError,
+    // Network failures name the provider that could not be reached.
+    errorKey:
+      errorKey === "sync_network" && status?.provider === "server"
+        ? "sync_server_network"
+        : errorKey,
     operation,
     loading,
     canceling,

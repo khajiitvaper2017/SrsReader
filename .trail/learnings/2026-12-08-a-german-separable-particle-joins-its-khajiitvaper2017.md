@@ -3,7 +3,7 @@ title: A German separable particle joins its verb only when a dictionary has the
 author: Khajiitvaper2017
 date: 2026-12-08
 branch: main
-cost: { minutes: 80, tokens: 431327 }
+cost: { minutes: 90, tokens: 1284249 }
 id: l-4204b6ca
 scope: repo
 status: active
@@ -35,6 +35,13 @@ touches:
 - Grammar drills (issue #32) are free practice, not FSRS items: sessions of 20 from mature (default) or reviewed cards, German only. Misses go to a local drillMisses table (schema v29) that is not in the sync tracking set and come first next session.
 - Form tables come from Wiktionary form-of labels in both wty-de-en (English labels) and wty-de-de (German labels), parsed per dictionary. A noun's singular cell missing from a dictionary's table is that dictionary's headword; when dictionaries disagree on a cell, only shared forms are kept and an empty intersection drops the cell. This removes archaic or wrong rows such as "Frauen" as genitive singular and "kömmt".
 - Irregular verbs are those whose 3rd person preterite is not stem+te/ete (handles separable "ging an", mixed "brachte", "hatte").
+- UDPipe's German model returns Swiss spellings as lemmas (Spaß -> Spass), so the Swiss dictionary entry ranked first and the reader colored the word by it instead of the saved Spaß card. normalizeTokens restores ß in the lemma when the text before each "ss" equals the form's text before an "ß", with umlauts folded (Füße -> Fuß, heißt -> heißen).
+- UDPipe's lemmatizer guesses lemmas for forms it does not know (reingekommen -> reinnehmen, Spaß -> Spass, Perseiden -> Perseide), and lookups ranked that guess first. For German, a token whose terms start with its own parser lemma now records it as parserLemma; the scan and popup rank the surface's own dictionary lemmas first whenever the dictionary resolves the surface and the parser lemma is not among them. When the dictionary lists the parser lemma as one option (weißt: wissen/weiß/weißen), the parser still decides.
+- Construction lemmas (auxiliaries, separable verbs, reflexives) are exempt because the surface alone cannot name them (habe -> sehen, kam ... an -> ankommen).
+- "K.O.-Tropfen" had no match: Wiktionary spells it "K.-o.-Tropfen", and the letter-based compound splitter drops the dots, so it cannot split initials. The hyphenated-compound join used for lookup now rewrites leading dotted initials with hyphens (K.O.- -> K.-O.-), which matches the entry case-insensitively in the scan and the popup; the popup's noun fallback accepts that spelling as the noun.
+- "Google Drive could not be reached" was shown for SrsReader-account sync too, because both providers report SYNC_NETWORK and the text named Drive. The sync hook now maps it to a provider-specific key. The server itself answered in about 0.2 s when probed; the reported error matched transient network failures on this machine, which automatic sync retries.
+
+In the code: joinedGermanCompound (src/languages/text.ts), hasNoun in lookup (src/dictionaries/resolve.ts), errorKey in useSync (src/sync/hooks/useSync.ts).
 
 ## Watch out
 - wty-de-de lists "gleichen" as a form of "weich" (bad source data), and lookup follows form references transitively (gleich -> gleichen -> weich), so weich still appears as a lower candidate for "gleich". Restricting two-hop chains was not done: it would also cut declined participles (verheirateten -> verheiratet -> verheiraten).
@@ -51,7 +58,13 @@ In the code: normalizeTokens (src/languages/analysis.ts).
 - Czech is not supported: the test profile has no Czech dictionary, so its labels are unverified.
 
 In the code: src/drills/ (paradigm.ts parses labels, generate.ts builds sessions), dictionaryInflectionSources (src/dictionaries/inflections.ts), drillMisses in src/platform/database/schema.ts and src/backups/full-model.ts.
+- This replaces one-off lemma patches as the first line of defense; keep word-specific normalizeTokens fixes only for forms the dictionary also links to the wrong lemma.
+
+In the code: SurfaceAnalysis.parserLemma (src/languages/analysis.ts), preferAttestedLemmas (src/dictionaries/grammar.ts), used in scanTexts (src/reader/scan.ts) and lookup (src/dictionaries/resolve.ts).
 
 ## Tried and ruled out
 - A pure rule without the dictionary (capitalized + comma at sentence start) cannot separate "Papa," from "Gut,".
 - Merging all dictionaries' labels into one list (as the study card's forms do) let one dictionary's archaic or mislabeled rows into the answers.
+- Comparing only the letter before ß/ss turned the corrected "wissen" (for "weißt") into "wißen"; the whole prefix must match, which also keeps ließ -> lassen and aß -> essen.
+
+In the code: germanEszett (src/languages/analysis.ts).
