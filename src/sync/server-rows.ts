@@ -46,7 +46,7 @@ async function rowHashes(rows: Map<string, unknown>) {
   return hashes;
 }
 
-export async function readServerHashes(account: string) {
+async function readServerHashes(account: string) {
   const stored = await db.syncMeta.get(serverHashesId);
   if (stored?.account !== account || !(stored.blob instanceof Blob))
     return new Map<string, string>();

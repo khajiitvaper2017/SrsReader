@@ -1,3 +1,4 @@
+import { scheduleModelKey } from "@/srs/fsrs-config";
 import type { Settings } from "@/settings/model";
 import { statisticsHistory } from "@/srs/storage";
 import { dayStart, scheduledDueAt, studyDay } from "@/srs/study-day";
@@ -5,7 +6,7 @@ import { calendarStatistics } from "@/srs/statistics-calendar";
 import { deckIdsInTree } from "@/srs/deck-tree";
 import { queueEntries, type QueueEntry } from "@/srs/queue-entries";
 import { db } from "@/platform/database/db";
-import { createScheduler } from "@/srs/scheduler";
+import { createScheduler, fsrsModel } from "@/srs/scheduler";
 
 export type StatisticsScope = { language: string; deckId?: string };
 export type StatisticsRange = 30 | 90 | 365;
@@ -160,13 +161,13 @@ function cardStatistics(
       difficulty[
         Math.min(9, Math.max(0, Math.floor(schedule.difficulty) - 1))
       ]!++;
-      const key = JSON.stringify(schedule.fsrs);
+      const key = scheduleModelKey(schedule.fsrs);
       let scheduler = schedulers.get(key);
       if (!scheduler) {
         scheduler = createScheduler(
           settings,
           settings.retention,
-          schedule.fsrs,
+          fsrsModel(key, settings),
         );
         schedulers.set(key, scheduler);
       }

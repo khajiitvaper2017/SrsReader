@@ -1,4 +1,5 @@
 import { captureSubtitleMedia } from "@/asbplayer/capture";
+import { collapseContextWhitespace } from "@/languages/text";
 import { selectReadingCard, setCardSuspended } from "@/cards/storage";
 import { resolveCardEncounter } from "@/cards/encounter";
 import { cacheAudio } from "@/audio/cache";
@@ -38,10 +39,16 @@ import {
 } from "@/vocabulary/storage";
 
 export async function handleVocabulary(
-  request: Request,
+  input: Request,
   settings: Settings,
   tabId?: number,
 ) {
+  // A subtitle's line breaks must not make the mined sentence a different
+  // sentence from the one page scans cached, or its audio key.
+  const request =
+    input.action === "mine" && input.context
+      ? { ...input, context: collapseContextWhitespace(input.context) }
+      : input;
   const result = await runVocabulary(request, settings);
   // Starts after the write lock is released: saving the media takes it again.
   if (request.action === "mine" && request.context && tabId !== undefined)

@@ -1,50 +1,103 @@
 import Dexie from "dexie";
+import { browser } from "wxt/browser";
 import { noteHeadword } from "@/cards/storage";
 import { db } from "@/platform/database/db";
 import type { Vocabulary } from "@/vocabulary/model";
+import { textHash } from "@/shared/hash";
 
 type QueueWord = Pick<Vocabulary, "lemma" | "reading" | "known">;
+type MetadataRows = {
+  notes: [string, QueueWord & { wordId?: string }][];
+  total: number;
+  known: number;
+};
+type StoredMetadata = { stamp: string; rows: MetadataRows };
+
+const storedKey = (language: string) => `queue-metadata:${language}`;
+
+/**
+ * Changes whenever queue metadata can change: words or notes added or
+ * removed, a word edited (learned state, reading), or note types changed.
+ * Note field edits do not change it, so they reuse the stored metadata.
+ */
+async function metadataStamp(language: string) {
+  const [words, latest, notes, types] = await Promise.all([
+    db.vocabulary.where("language").equals(language).count(),
+    db.vocabulary.orderBy("updated").lastKey(),
+    db.notes.where("language").equals(language).primaryKeys(),
+    db.noteTypes.toCollection().primaryKeys(),
+  ]);
+  return JSON.stringify([
+    words,
+    latest ?? null,
+    notes.length,
+    textHash(notes.join("\u0000")),
+    textHash(types.join("\u0000")),
+  ]);
+}
+
+async function readRows(language: string): Promise<MetadataRows> {
+  const words = new Map<string, QueueWord>();
+  await db.vocabulary
+    .where("language")
+    .equals(language)
+    .each(({ id, lemma, reading, known }) => {
+      words.set(id, { lemma, reading, known });
+    });
+  const types = new Map(
+    (await db.noteTypes.toArray()).map((type) => [type.id, type]),
+  );
+  const notes: MetadataRows["notes"] = [];
+  await db.notes
+    .where("language")
+    .equals(language)
+    .each((note) => {
+      const type = types.get(note.noteTypeId);
+      if (!type) return;
+      const saved = note.wordId && words.get(note.wordId);
+      notes.push([
+        note.id,
+        saved
+          ? { ...saved, wordId: note.wordId }
+          : {
+              wordId: note.wordId,
+              ...noteHeadword(note, type),
+              known: false,
+            },
+      ]);
+    });
+  return {
+    notes,
+    total: words.size,
+    known: [...words.values()].filter((word) => word.known).length,
+  };
+}
+
+/**
+ * Notes and words for the queue. Decoding every note and word costs about a
+ * second for a few thousand cards (notes hold their definition HTML), so the
+ * result is kept in extension storage and reused while its stamp matches.
+ */
 async function readMetadata(language: string) {
-  return db.transaction(
+  const key = storedKey(language);
+  const stored = (await browser.storage.local.get(key))[key] as
+    StoredMetadata | undefined;
+  const { stamp, rows } = await db.transaction(
     "r",
     [db.vocabulary, db.notes, db.noteTypes],
     async () => {
-      const words = new Map<string, QueueWord>();
-      await db.vocabulary
-        .where("language")
-        .equals(language)
-        .each(({ id, lemma, reading, known }) => {
-          words.set(id, { lemma, reading, known });
-        });
-      const types = new Map(
-        (await db.noteTypes.toArray()).map((type) => [type.id, type]),
-      );
-      const notes = new Map<string, QueueWord & { wordId?: string }>();
-      await db.notes
-        .where("language")
-        .equals(language)
-        .each((note) => {
-          const type = types.get(note.noteTypeId);
-          if (!type) return;
-          const saved = note.wordId && words.get(note.wordId);
-          notes.set(
-            note.id,
-            saved
-              ? { ...saved, wordId: note.wordId }
-              : {
-                  wordId: note.wordId,
-                  ...noteHeadword(note, type),
-                  known: false,
-                },
-          );
-        });
+      const stamp = await metadataStamp(language);
       return {
-        notes,
-        total: words.size,
-        known: [...words.values()].filter((word) => word.known).length,
+        stamp,
+        rows: stored?.stamp === stamp ? stored.rows : await readRows(language),
       };
     },
   );
+  if (stored?.stamp !== stamp)
+    void browser.storage.local
+      .set({ [key]: { stamp, rows } satisfies StoredMetadata })
+      .catch(() => {});
+  return { notes: new Map(rows.notes), total: rows.total, known: rows.known };
 }
 
 const metadata = new Map<string, ReturnType<typeof readMetadata>>();

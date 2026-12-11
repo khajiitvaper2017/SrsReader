@@ -202,6 +202,9 @@ importers:
       dexie-export-import:
         specifier: ^4.4.2
         version: 4.4.2(patch_hash=c97c953a82f94358ec905d3b921a4e9c251e152c74e3ca89091a565ceeae07b1)(dexie@4.4.7)
+      entities:
+        specifier: ^7.0.1
+        version: 7.0.1
       fzstd:
         specifier: ^0.1.1
         version: 0.1.1

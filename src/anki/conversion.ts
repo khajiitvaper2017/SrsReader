@@ -4,7 +4,7 @@ import { lookupCardWord } from "@/cards/dictionary-word";
 import { reviewAnswerMaxLength, type FieldBindings } from "@/cards/model";
 import { germanNounField } from "@/cards/noun-article";
 import { prepareDictionarySnapshot } from "@/cards/snapshot";
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import {
   matchesImportedGender,
   meaningsForImportedParts,

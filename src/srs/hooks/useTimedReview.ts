@@ -176,10 +176,13 @@ export function useTimedReview({
   useEffect(() => {
     if (!enabled || !settings.sound) return;
     const prepare = () => void prepareReviewAlert().catch(console.warn);
-    prepare();
+    // Creating the audio context starts the audio device (~70 ms); do it
+    // after the first card has painted, not during it.
+    const idle = requestIdleCallback(prepare, { timeout: 2000 });
     window.addEventListener("pointerdown", prepare, { once: true });
     window.addEventListener("keydown", prepare, { once: true });
     return () => {
+      cancelIdleCallback(idle);
       window.removeEventListener("pointerdown", prepare);
       window.removeEventListener("keydown", prepare);
     };

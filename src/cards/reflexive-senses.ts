@@ -1,11 +1,13 @@
-import { parseHTML } from "linkedom";
-
 const reflexiveTag = /^(?:vr|refl\.?|reflexiv(?:e|es)?)(?:\s+verb)?$/iu;
 
 /** Keep tagged glosses in structured dictionary lists when the card is reflexive. */
 export function filterReflexiveSenses(html: string): string {
   if (!html.includes("glosses")) return html;
-  const { document } = parseHTML(`<html><body>${html}</body></html>`);
+  // Runs in pages, which parse HTML natively.
+  const document = new DOMParser().parseFromString(
+    `<html><body>${html}</body></html>`,
+    "text/html",
+  );
   let changed = false;
   for (const list of document.querySelectorAll(
     'ol[data-sc-content="glosses"]',

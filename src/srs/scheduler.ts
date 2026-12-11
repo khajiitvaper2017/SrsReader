@@ -1,4 +1,9 @@
-import type { FsrsConfig } from "@/srs/fsrs-config";
+import {
+  fsrsModelKey,
+  modelVersion,
+  scheduleModelKey,
+  type FsrsConfig,
+} from "@/srs/fsrs-config";
 import type { Schedule } from "@/srs/model";
 import type { SchedulingPreferences as Settings } from "@/srs/preferences";
 import { DAY, dayStart, studyDay } from "@/srs/study-day";
@@ -119,6 +124,27 @@ export function preferredFsrsConfig(settings: Settings) {
     : fsrsConfig(settings.fsrsVersion);
 }
 
+/**
+ * The weights a schedule's model key names: the optimized weights in settings
+ * or a version's defaults. A key from weights since replaced by optimization
+ * resolves to the current weights of its version, as Anki applies a preset's
+ * current parameters to all of its cards.
+ */
+export function fsrsModel(key: unknown, settings: Settings): FsrsConfig {
+  const id = scheduleModelKey(key);
+  const version = modelVersion(id);
+  const optimized = settings.fsrsOptimization;
+  if (
+    optimized &&
+    optimized.version === version &&
+    fsrsModelKey(optimized) === id
+  )
+    return optimized;
+  const defaults = fsrsConfig(version);
+  if (fsrsModelKey(defaults) === id) return defaults;
+  return optimized && optimized.version === version ? optimized : defaults;
+}
+
 export function createScheduler(
   settings: Settings,
   retention: number,
@@ -206,7 +232,7 @@ function fromFsrsCard(
     stability: card.stability,
     difficulty: card.difficulty,
     ...("stabilityFast" in card ? { stabilityFast: card.stabilityFast } : {}),
-    fsrs: model,
+    fsrs: fsrsModelKey(model),
   };
 }
 export function scheduleAnswers(
@@ -217,7 +243,10 @@ export function scheduleAnswers(
   settings: Settings,
   rwkvIntervals?: number[],
 ) {
-  const model = card.state === 0 ? preferredFsrsConfig(settings) : card.fsrs;
+  const model =
+    card.state === 0
+      ? preferredFsrsConfig(settings)
+      : fsrsModel(card.fsrs, settings);
   const scheduler = createScheduler(settings, retention, model, rwkvIntervals);
   const input =
     card.state === 0
@@ -254,20 +283,21 @@ export function rollbackFsrs(
   retention: number,
   settings: Settings,
 ) {
-  const scheduler = createScheduler(settings, retention, card.fsrs);
-  const revlog = definitions[card.fsrs.version].schema.revlog.parse({
+  const model = fsrsModel(card.fsrs, settings);
+  const scheduler = createScheduler(settings, retention, model);
+  const revlog = definitions[model.version].schema.revlog.parse({
     ...log,
     dueAt: new Date(log.dueAt),
     lastReviewAt: log.lastReviewAt === null ? null : new Date(log.lastReviewAt),
     reviewTime: new Date(log.reviewTime),
   });
   const rolled = scheduler.rollback({
-    card: toFsrsCard(id, card, card.fsrs),
+    card: toFsrsCard(id, card, model),
     revlog,
   });
   return fromFsrsCard(
-    definitions[card.fsrs.version].schema.card.parse(rolled),
-    card.fsrs,
+    definitions[model.version].schema.card.parse(rolled),
+    model,
     settings,
   );
 }

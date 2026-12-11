@@ -8,6 +8,8 @@ import { t } from "@/shared/i18n/i18n";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { rpc } from "@/platform/messaging/send";
 
+export type SavedNoteFields = Pick<Note, "fields" | "hint" | "reviewAnswer">;
+
 function FieldsForm({
   note,
   noteType,
@@ -15,7 +17,7 @@ function FieldsForm({
 }: {
   note: Note;
   noteType: NoteType;
-  onSaved?: () => void;
+  onSaved?: (saved: SavedNoteFields) => void;
 }) {
   const [fields, setFields] = useState(note.fields);
   const [hint, setHint] = useState(note.hint ?? "");
@@ -39,8 +41,13 @@ function FieldsForm({
     setError("");
     try {
       await saveNoteFields(note.id, { fields, hint, reviewAnswer });
-      await rpc({ action: "invalidate" });
-      onSaved?.();
+      onSaved?.({
+        fields,
+        hint: hint.trim() || undefined,
+        reviewAnswer: reviewAnswer.trim() || undefined,
+      });
+      // Other pages refresh in the background; the editor does not wait.
+      void rpc({ action: "invalidate" }).catch(() => {});
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -120,7 +127,7 @@ export function NoteFieldsEditor({
   onSaved,
 }: {
   noteId: string;
-  onSaved?: () => void;
+  onSaved?: (saved: SavedNoteFields) => void;
 }) {
   const [loaded, setLoaded] = useState<{ note: Note; noteType: NoteType }>();
   const [error, setError] = useState("");

@@ -2,7 +2,11 @@ import { z } from "zod";
 import { FSRS6_DEFAULT_WEIGHTS } from "ts-fsrs/models/fsrs-6";
 import { FSRS7_DEFAULT_WEIGHTS } from "ts-fsrs/models/fsrs-7";
 import { t } from "@/shared/i18n/i18n";
-import { fsrsConfigSchema } from "@/srs/fsrs-config";
+import {
+  fsrsModelKey,
+  fsrsModelKeySchema,
+  modelVersion,
+} from "@/srs/fsrs-config";
 
 export const timestampSchema = z
   .number()
@@ -24,13 +28,13 @@ const currentScheduleSchema = z
     stability: z.number().finite().nonnegative(),
     difficulty: z.number().finite().nonnegative(),
     stabilityFast: z.number().finite().nonnegative().optional(),
-    fsrs: fsrsConfigSchema,
+    fsrs: fsrsModelKeySchema,
   })
   .superRefine((card, context) => {
     if (
       (card.state === 0) !== (card.lastReviewAt === null) ||
       (card.state !== 0 &&
-        card.fsrs.version === "7" &&
+        modelVersion(card.fsrs) === "7" &&
         !(card.stabilityFast! > 0))
     )
       context.addIssue({
@@ -89,12 +93,17 @@ export const scheduleSchema = z.union([
       interday: card.interday,
       stability: card.fsrs.stability,
       difficulty: card.fsrs.difficulty,
-      fsrs: { version: "6", weights: FSRS6_DEFAULT_WEIGHTS },
+      fsrs: fsrsModelKey({ version: "6", weights: FSRS6_DEFAULT_WEIGHTS }),
     }),
   ),
 ]);
 
 export type Schedule = z.infer<typeof currentScheduleSchema>;
+
+const defaultModelKey = fsrsModelKey({
+  version: "7",
+  weights: [...FSRS7_DEFAULT_WEIGHTS],
+});
 
 export function emptySchedule(now = Date.now()): Schedule {
   return {
@@ -111,6 +120,6 @@ export function emptySchedule(now = Date.now()): Schedule {
     stability: 0,
     difficulty: 0,
     stabilityFast: 0,
-    fsrs: { version: "7", weights: [...FSRS7_DEFAULT_WEIGHTS] },
+    fsrs: defaultModelKey,
   };
 }

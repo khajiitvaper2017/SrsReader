@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { liveQuery } from "dexie";
 import type { CardDocument } from "@/cards/model";
 import { getCardDocument, readingCard } from "@/cards/storage";
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { NoteFieldsEditor } from "@/cards/components/NoteFieldsEditor";
 import type { ReadingContext, WordWithCards } from "@/vocabulary/model";
 import { CardFieldsEditor } from "@/vocabulary/components/CardFieldsEditor";
@@ -29,6 +29,7 @@ import {
 } from "@/media/model";
 import { saveCardMedia } from "@/media/storage";
 import { useCardMedia } from "@/media/hooks/useCardMedia";
+import { collapseWhitespace } from "@/languages/text";
 
 export function CardEditor({
   opened,
@@ -84,13 +85,19 @@ export function CardEditor({
   const selectedContext = contexts.find(
     (context) => context.sentence === selectedSentence,
   );
-  const sentences = [
-    ...new Set(
-      [...contexts.map((context) => context.sentence), primarySentence].filter(
-        Boolean,
-      ),
-    ),
-  ];
+  // One option per sentence, whitespace aside; the card's own sentence wins,
+  // since its recorded audio is saved under that exact text.
+  const sentences: string[] = [];
+  const listed = new Set<string>();
+  for (const sentence of [
+    primarySentence,
+    ...contexts.map((context) => context.sentence),
+  ]) {
+    const key = collapseWhitespace(sentence).text;
+    if (!key || listed.has(key)) continue;
+    listed.add(key);
+    sentences.push(sentence);
+  }
   const wordId = word.id;
   return (
     <Modal

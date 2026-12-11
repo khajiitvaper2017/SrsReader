@@ -10,6 +10,9 @@ import { srsWrite } from "@/platform/locks";
 import { connectImportHost, handleImports } from "@/imports/commands";
 import { startSync } from "@/sync/service";
 import { runFrequencyUpgrade } from "@/srs/frequency-upgrade";
+import { compactNoteStyles } from "@/cards/compact-styles";
+import { compactSentences } from "@/examples/compact-sentences";
+import { compactCards } from "@/srs/compact-cards";
 import { registerMiningMenu } from "@/mining/context-menu";
 import { setReaderBadge } from "@/background/reader-badge";
 
@@ -19,7 +22,11 @@ export function startBackground() {
   browser.tabs.onUpdated.addListener((tabId, change) => {
     if (change.status === "loading") void setReaderBadge(tabId).catch(() => {});
   });
-  const ready = runFrequencyUpgrade().catch(console.error);
+  const ready = runFrequencyUpgrade()
+    .then(compactNoteStyles)
+    .then(compactSentences)
+    .then(compactCards)
+    .catch(console.error);
   void ready
     .then(() => {
       startSync();

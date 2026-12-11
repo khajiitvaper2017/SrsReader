@@ -65,3 +65,45 @@ export function separateGermanPeriods(
     },
   );
 }
+
+/**
+ * A sentence with each whitespace run as one space and no outer spaces, so a
+ * subtitle line break and a space name the same sentence. `offset` maps an
+ * index in the original text to the collapsed one.
+ */
+export function collapseWhitespace(text: string) {
+  const offsets: number[] = [];
+  let collapsed = "";
+  let space = false;
+  for (let index = 0; index < text.length; index++) {
+    offsets.push(collapsed.length + Number(space && !!collapsed));
+    if (/\s/u.test(text[index]!)) space = true;
+    else {
+      if (space && collapsed) collapsed += " ";
+      collapsed += text[index];
+      space = false;
+    }
+  }
+  offsets.push(collapsed.length);
+  return {
+    text: collapsed,
+    offset: (index: number) => Math.min(offsets[index] ?? 0, collapsed.length),
+  };
+}
+
+/** A reading context whose sentence has collapsed whitespace. */
+export function collapseContextWhitespace<
+  T extends { sentence: string; surface: string; start: number; end: number },
+>(context: T): T {
+  const { text, offset } = collapseWhitespace(context.sentence);
+  if (text === context.sentence) return context;
+  const start = offset(context.start);
+  const end = Math.max(start, offset(context.end));
+  return {
+    ...context,
+    sentence: text,
+    start,
+    end,
+    surface: text.slice(start, end),
+  };
+}

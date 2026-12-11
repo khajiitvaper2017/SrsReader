@@ -1,31 +1,8 @@
-import { parseHTML } from "linkedom";
+import { decodeEntities, fieldText } from "@/cards/field-text";
 import type { CardDocument, NoteType } from "@/cards/model";
 import { escapeHtml } from "@/cards/snapshot";
 import { isPhoneticReading } from "@/dictionaries/pronunciation";
 import { t } from "@/shared/i18n/i18n";
-
-function decodeEntities(text: string) {
-  return text.includes("&")
-    ? (
-        parseHTML(`<html><body>${text}</body></html>`).document.body
-          .textContent ?? ""
-      ).replaceAll("\u00a0", " ")
-    : text;
-}
-
-// Plain text of an HTML note field: furigana annotations and scripts are dropped.
-export function fieldText(value: string, trim = true): string {
-  const text = decodeEntities(
-    value
-      .replace(
-        /<!--[\s\S]*?-->|<(script|style|rt|rp)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
-        "",
-      )
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<[^>]*>/g, ""),
-  );
-  return trim ? text.trim() : text;
-}
 
 function templateText(value: string): string {
   return decodeEntities(
@@ -290,8 +267,10 @@ export function renderCard(
           "",
         );
       if (fields.SrsIpa) {
-        const { document } = parseHTML(
+        // Cards render in pages, which parse HTML natively.
+        const document = new DOMParser().parseFromString(
           `<html><body>${fields[name]}</body></html>`,
+          "text/html",
         );
         for (const element of document.querySelectorAll(
           "[data-sc-content],[data-sc-type]",

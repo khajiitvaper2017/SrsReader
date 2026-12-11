@@ -29,7 +29,7 @@ export const serverUrl = (
   import.meta.env.WXT_SYNC_SERVER_URL as string | undefined
 )?.replace(/\/+$/, "");
 
-export class ServerError extends Error {
+class ServerError extends Error {
   constructor(
     public readonly status: number,
     message: string,
@@ -121,8 +121,7 @@ async function loginKey(username: string, password: string) {
   return btoa(String.fromCharCode(...new Uint8Array(bits)));
 }
 
-export const normalizeUsername = (username: string) =>
-  username.trim().toLowerCase();
+const normalizeUsername = (username: string) => username.trim().toLowerCase();
 
 export async function serverLogin(
   name: string,

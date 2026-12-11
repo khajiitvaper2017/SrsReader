@@ -1,6 +1,8 @@
 import { usePronunciation } from "@/audio/hooks/usePronunciation";
 import { stopAudio } from "@/audio/playback";
+import type { CardDocument } from "@/cards/model";
 import type { Settings } from "@/settings/model";
+import type { ReviewWordSummary } from "@/vocabulary/model";
 import { notifications } from "@mantine/notifications";
 import { notifyAutoBury } from "@/srs/auto-bury-notice";
 import { useChanges } from "@/shared/hooks/useChanges";
@@ -184,9 +186,13 @@ export function useReviewSession({
     },
     [deckId, settings.studyLanguage, preload],
   );
+  // Server work for cards already left behind runs here in order, so the
+  // next card shows at once and queue refreshes wait until it is saved.
+  const pending = useRef(0);
+  const work = useRef<Promise<unknown>>(Promise.resolve());
   const loadQueue = useCallback(
     (preserveCurrent: boolean) => {
-      if (busyRef.current) return;
+      if (busyRef.current || pending.current) return;
       const revision = ++queueRevision.current;
       void fetchQueue(preserveCurrent ? activeCardId.current : undefined)
         .then((value) => {
@@ -205,6 +211,84 @@ export function useReviewSession({
   );
   const load = useCallback(() => loadQueue(false), [loadQueue]);
   const refresh = useCallback(() => loadQueue(true), [loadQueue]);
+  function inBackground(task: () => Promise<void>) {
+    pending.current++;
+    const run = work.current.then(task);
+    work.current = run.catch(() => {});
+    void run
+      .catch((failure: Error) => setError(failure.message))
+      .finally(() => {
+        if (--pending.current === 0) refresh();
+      });
+    return run;
+  }
+  /** Shows the next prepared card without waiting for the server. */
+  async function advance() {
+    const current = queue;
+    const next = current?.words[1];
+    if (!current || !next) return false;
+    const document = await preload.loadDocument(next).catch(() => undefined);
+    if (!document) return false;
+    ++queueRevision.current;
+    setRevealed(false);
+    setExample(0);
+    setQueue({
+      ...current,
+      words: current.words.slice(1),
+      document,
+      remaining: Math.max(0, current.remaining - 1),
+    });
+    return true;
+  }
+  /**
+   * Leaves the current card for the next one and saves the change behind it.
+   * Without a prepared next card, waits for the server and loads the queue.
+   */
+  async function leaveCard(
+    task: (card: ReviewWordSummary) => Promise<void>,
+    turn?: number,
+  ) {
+    if (!word || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    stopAudio();
+    const current = word;
+    if (turn !== undefined) recordQueueTurn(current.card!, turn);
+    try {
+      if (await advance()) {
+        void inBackground(() => task(current));
+        return;
+      }
+      await inBackground(() => task(current));
+      const revision = ++queueRevision.current;
+      const value = await fetchQueue();
+      if (revision === queueRevision.current) {
+        setRevealed(false);
+        setExample(0);
+        setQueue(value);
+      }
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+  /** Shows a saved note edit at once instead of after the next queue load. */
+  function patchNote(noteId: string, note: Partial<CardDocument["note"]>) {
+    setQueue((current) =>
+      current?.document?.note.id === noteId
+        ? {
+            ...current,
+            document: {
+              ...current.document,
+              note: { ...current.document.note, ...note },
+            },
+          }
+        : current,
+    );
+  }
   useEffect(() => {
     previous.current = undefined;
     beforeLastGrade.current = undefined;
@@ -282,48 +366,26 @@ export function useReviewSession({
           };
   }
   async function gradeWord(rating: number) {
-    if (!word || !revealed || busyRef.current) return;
-    busyRef.current = true;
-    const revision = ++queueRevision.current;
-    setBusy(true);
-    setError("");
-    stopAudio();
-    try {
-      const durationMs = duration();
-      const time = Date.now();
+    if (!word || !revealed) return;
+    const durationMs = duration();
+    const time = Date.now();
+    const before = previous.current;
+    await leaveCard(async (graded) => {
+      const card = graded.card!;
       const result = await srsClient({
         action: "grade",
-        id: word.id,
-        cardId: word.id,
+        id: graded.id,
+        cardId: graded.id,
         rating,
-        version: word.srsVersion,
+        version: graded.srsVersion,
         source: "review",
         durationMs,
         time,
       });
       if (result.autoBuried) notifyAutoBury(result.reviewId);
-      const card = word.card!;
-      beforeLastGrade.current = {
-        id: result.reviewId,
-        previous: previous.current,
-      };
-      recordQueueTurn(card, time);
+      beforeLastGrade.current = { id: result.reviewId, previous: before };
       setLast(result.reviewId);
       sessionStorage.setItem("last-review", result.reviewId);
-      await fetchQueue()
-        .then((value) => {
-          if (revision === queueRevision.current) {
-            setRevealed(false);
-            setExample(0);
-            setQueue(value);
-          }
-        })
-        .catch((error) => {
-          if (revision === queueRevision.current) {
-            setQueue(undefined);
-            setError(error.message);
-          }
-        });
       setAnswers((answers) => [
         ...answers,
         {
@@ -338,40 +400,17 @@ export function useReviewSession({
           durationMs,
         },
       ]);
-    } catch (error) {
-      setError((error as Error).message);
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
+    }, time);
   }
   function reveal() {
     cancelAudio();
     setRevealed(true);
   }
   async function bury() {
-    if (!word || busyRef.current) return;
-    busyRef.current = true;
-    const revision = ++queueRevision.current;
-    setBusy(true);
-    setError("");
     cancelAudio();
-    try {
-      const time = Date.now();
-      await srsClient({ action: "bury", cardId: word.id });
-      recordQueueTurn(word.card!, time);
-      const value = await fetchQueue();
-      if (revision === queueRevision.current) {
-        setRevealed(false);
-        setExample(0);
-        setQueue(value);
-      }
-    } catch (error) {
-      setError((error as Error).message);
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
+    await leaveCard(async (card) => {
+      await srsClient({ action: "bury", cardId: card.id });
+    }, Date.now());
   }
   const timer = useTimedReview({
     settings: settings.timedReview,
@@ -402,6 +441,7 @@ export function useReviewSession({
   async function undo() {
     if (busyRef.current || !last) return;
     busyRef.current = true;
+    await work.current;
     const revision = ++queueRevision.current;
     setBusy(true);
     setError("");
@@ -481,8 +521,11 @@ export function useReviewSession({
     contexts,
     sentenceLoading,
     load,
+    refresh,
     gradeWord,
     bury,
+    leaveCard,
+    patchNote,
     playAudio,
     reveal,
     undo,

@@ -603,7 +603,6 @@ async function recordFailure(error: unknown, background = false) {
   const retryAuth =
     renewalFailed && background && transfer.authFailures < silentAuthAttempts;
   transfer.authorizationRequired = userAction || (renewalFailed && !retryAuth);
-  if (!retryAuth) transfer.error = code;
   const temporary =
     retryAuth ||
     code === "SYNC_NETWORK" ||
@@ -615,12 +614,15 @@ async function recordFailure(error: unknown, background = false) {
     status === 408 ||
     status === 429 ||
     status >= 500;
-  if (
+  const retrying =
     temporary &&
     !transfer.authorizationRequired &&
     (transfer.automatic || retryAuth) &&
-    !cancelled
-  ) {
+    !cancelled;
+  // A background sync that retries on its own shows no error: pressing Sync
+  // would only have done the same. Manual syncs still report failures.
+  if (!retryAuth && !(background && retrying)) transfer.error = code;
+  if (retrying) {
     transfer.failures++;
     const retryAfter =
       error instanceof Error && "retryAfter" in error

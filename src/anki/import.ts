@@ -41,6 +41,7 @@ import {
   ankiWord,
   convertedAnkiNote,
 } from "@/anki/conversion";
+import { cardStyles, withCardStyles } from "@/cards/styles";
 
 async function typeId(model: AnkiModel) {
   const bytes = new TextEncoder().encode(
@@ -184,7 +185,6 @@ async function mergeConverted(
       version: (previous?.version ?? -1) + 1,
       source: {
         importedNotes: [...new Set([...previousGuids, ...sourceGuids])],
-        importedNoteData: originalNotes,
       },
     };
     const snapshot = await ankiDictionarySnapshot(
@@ -212,10 +212,19 @@ async function mergeConverted(
       created: previousCard?.created ?? first.created,
       version: (previousCard?.version ?? -1) + 1,
       sourceId: undefined,
-      source: { importedCards: groupCards.map((card) => card.source) },
+      // The original Anki rows are not kept: nothing reads them back.
+      source: undefined,
     };
     for (const source of groupCards) cardTargets.set(source.id, id);
-    types.set(prepared.noteType.id, prepared.noteType);
+    // Dictionary styles go on the note type once, not into every note.
+    types.set(prepared.noteType.id, {
+      ...prepared.noteType,
+      css: withCardStyles(
+        prepared.noteType.css,
+        cardStyles(types.get(prepared.noteType.id)?.css ?? ""),
+        snapshot.styles,
+      ),
+    });
     mergedNotes.push(note);
     mergedCards.push(card);
   }
@@ -728,7 +737,20 @@ export async function importPackage(
         () =>
           Dexie.waitFor(
             (async () => {
-              await db.noteTypes.bulkPut(retainedTypes);
+              const storedTypes = await db.noteTypes.bulkGet(
+                retainedTypes.map((type) => type.id),
+              );
+              await db.noteTypes.bulkPut(
+                retainedTypes.map((type, index) => ({
+                  ...type,
+                  // Keep the style sections earlier cards stored.
+                  css: withCardStyles(
+                    type.css,
+                    cardStyles(storedTypes[index]?.css ?? ""),
+                    cardStyles(type.css),
+                  ),
+                })),
+              );
               const vocabulary = [...words.values()].filter((word) =>
                 usedWords.has(word.id),
               );

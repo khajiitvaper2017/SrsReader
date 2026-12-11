@@ -29,7 +29,8 @@ import { fieldMediaReferences, mediaType } from "@/anki/media";
 import { matchesNoteType, previousFields, sameAnkiItem } from "@/anki/merge";
 import { t } from "@/shared/i18n/i18n";
 import { db } from "@/platform/database/db";
-import { fieldText, templateWarnings } from "@/cards/template";
+import { templateWarnings } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { legacyPreset, modernPreset, presetForDeck } from "@/anki/deck-config";
 
 const invalid = () => new Error(t("anki_invalid_package"));

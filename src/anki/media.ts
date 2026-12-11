@@ -1,5 +1,5 @@
 import { cardAssetReferences } from "@/cards/sandbox/assets";
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 
 export function fieldMediaReferences(value: string) {
   return cardAssetReferences(value).flatMap((reference) => {

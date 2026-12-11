@@ -100,8 +100,12 @@ export async function reviewQueue(
       }
     }
   }
+  // The page passes only the card it shows and has not answered. Keep it while
+  // it is still active, even when the rebuilt queue would start elsewhere.
   const current =
-    currentCardId && queue.words.find((word) => word.id === currentCardId);
+    currentCardId &&
+    (queue.words.find((word) => word.id === currentCardId) ??
+      words.find((word) => word.id === currentCardId));
   const upcoming = current
     ? [current, ...queue.words.filter((word) => word !== current).slice(0, 2)]
     : queue.words.slice(0, 3);

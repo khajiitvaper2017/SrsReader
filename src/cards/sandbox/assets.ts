@@ -1,7 +1,7 @@
 import Dexie from "dexie";
 import { assetId, type CardAsset } from "@/cards/model";
 import { db } from "@/platform/database/db";
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { dictionaryImage } from "@/dictionaries/storage";
 
 const sharedAssets = new Map<string, Promise<string[]>>();

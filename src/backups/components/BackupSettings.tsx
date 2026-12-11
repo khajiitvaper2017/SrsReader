@@ -21,7 +21,7 @@ import {
   type ResetCategory,
 } from "@/background/system-contracts";
 import { rpc } from "@/platform/messaging/send";
-import type { SyncAccount } from "@/sync/model";
+import type { SyncAccount, SyncProvider } from "@/sync/model";
 import { downloadSize, i18n, t } from "@/shared/i18n/i18n";
 import { useRef, useState } from "react";
 import { notifications } from "@mantine/notifications";
@@ -40,7 +40,7 @@ export function BackupSettings({
     });
   const resetFullInput = useRef<() => void>(null);
   const [resetTarget, setResetTarget] = useState<
-    | { category: "all"; account: SyncAccount | null }
+    | { category: "all"; account: SyncAccount | null; provider: SyncProvider }
     | { category: ResetCategory }
   >();
   const [resetBusy, setResetBusy] = useState(false);
@@ -58,8 +58,8 @@ export function BackupSettings({
     }
     setResetBusy(true);
     try {
-      const { account } = await rpc({ action: "syncStatus" });
-      setResetTarget({ category, account });
+      const { account, provider } = await rpc({ action: "syncStatus" });
+      setResetTarget({ category, account, provider });
     } catch (error) {
       setResetError((error as Error).message);
     } finally {
@@ -295,9 +295,12 @@ export function BackupSettings({
               <Text>{t("reset_extension_confirm")}</Text>
               {resetTarget.account && (
                 <Text>
-                  {t("reset_extension_drive_confirm", {
-                    email: resetTarget.account.email,
-                  })}
+                  {t(
+                    resetTarget.provider === "server"
+                      ? "reset_extension_server_confirm"
+                      : "reset_extension_drive_confirm",
+                    { email: resetTarget.account.email },
+                  )}
                 </Text>
               )}
             </>
@@ -317,7 +320,10 @@ export function BackupSettings({
             <ResetPreview
               category={resetTarget.category}
               accountId={
-                resetTarget.category === "all"
+                // Only Google Drive has files to count; an SrsReader account
+                // is deleted on the server as a whole.
+                resetTarget.category === "all" &&
+                resetTarget.provider === "google"
                   ? resetTarget.account?.id
                   : undefined
               }

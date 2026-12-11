@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { WordWithCards } from "@/vocabulary/model";
 import { getCardDocument } from "@/cards/storage";
 import { vocabularyClient } from "@/vocabulary/client";
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { t } from "@/shared/i18n/i18n";
 
 export function ReadingCardSelect({

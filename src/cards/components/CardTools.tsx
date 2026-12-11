@@ -12,7 +12,10 @@ import { useState } from "react";
 import type { CardDocument } from "@/cards/model";
 import type { Settings } from "@/settings/model";
 import type { ReadingContext } from "@/vocabulary/model";
-import { NoteFieldsEditor } from "@/cards/components/NoteFieldsEditor";
+import {
+  NoteFieldsEditor,
+  type SavedNoteFields,
+} from "@/cards/components/NoteFieldsEditor";
 import { refreshNote } from "@/cards/storage";
 import { MediaField } from "@/vocabulary/components/CardEditor";
 import { CardDefinitions } from "@/vocabulary/components/CardDefinitions";
@@ -33,7 +36,8 @@ export function CardTools({
   document: CardDocument;
   settings: Settings;
   context?: ReadingContext;
-  onChanged: () => void;
+  /** Called with the saved fields after an edit, or without after a refresh. */
+  onChanged: (saved?: SavedNoteFields) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

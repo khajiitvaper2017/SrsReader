@@ -6,6 +6,7 @@ import {
   Button,
   FileButton,
   Group,
+  Loader,
   Menu,
   Modal,
   MultiSelect,
@@ -18,7 +19,7 @@ import {
   useMantineTheme,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, MoreHorizontal } from "lucide-react";
 import type { Settings } from "@/settings/model";
 import type { FieldBindings } from "@/cards/model";
@@ -31,8 +32,15 @@ import { saveBlob, type ImportProgress } from "@/shared/download";
 import { i18n, number, t } from "@/shared/i18n/i18n";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { TaskProgress } from "@/shared/ui/TaskProgress";
-import { AnkiCardPreview } from "@/anki/components/AnkiCardPreview";
 import { deckPathLabel, deckTree } from "@/srs/deck-tree";
+
+// The preview renders cards with the DOM library card templates need; load it
+// only when a package is previewed, not with every page that offers import.
+const AnkiCardPreview = lazy(() =>
+  import("@/anki/components/AnkiCardPreview").then((module) => ({
+    default: module.AnkiCardPreview,
+  })),
+);
 
 const roles: (keyof FieldBindings)[] = [
   "word",
@@ -454,19 +462,21 @@ export function AnkiTransfer({
                         </Text>
                       </Stack>
                       {options.language && !missingWord && (
-                        <AnkiCardPreview
-                          type={type}
-                          preview={preview}
-                          language={options.language}
-                          deckIds={options.deckIds}
-                          bindings={bindings}
-                          omittedFields={omitted}
-                          onOmitField={(index) =>
-                            setOmitted([...omitted, index])
-                          }
-                          convert={options.mode === "convert"}
-                          settings={settings}
-                        />
+                        <Suspense fallback={<Loader size="sm" />}>
+                          <AnkiCardPreview
+                            type={type}
+                            preview={preview}
+                            language={options.language}
+                            deckIds={options.deckIds}
+                            bindings={bindings}
+                            omittedFields={omitted}
+                            onOmitField={(index) =>
+                              setOmitted([...omitted, index])
+                            }
+                            convert={options.mode === "convert"}
+                            settings={settings}
+                          />
+                        </Suspense>
                       )}
                       {type.fields.some((_, index) => !mapped.has(index)) && (
                         <MultiSelect

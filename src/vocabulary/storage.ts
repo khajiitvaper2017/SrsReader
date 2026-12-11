@@ -12,7 +12,7 @@ import {
   saveCustomFields,
   selectCardForReading,
 } from "@/cards/storage";
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { escapeHtml } from "@/cards/defaults";
 import { definitionSenses } from "@/dictionaries/definitions";
 import { t } from "@/shared/i18n/i18n";

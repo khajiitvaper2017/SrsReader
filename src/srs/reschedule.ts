@@ -1,3 +1,8 @@
+import {
+  fsrsModelKey,
+  modelVersion,
+  scheduleModelKey,
+} from "@/srs/fsrs-config";
 import { db } from "@/platform/database/db";
 import { cardDeckPreferences } from "@/srs/preferences";
 import { deckReviewSettingsForCards } from "@/srs/decks";
@@ -6,17 +11,18 @@ import { t } from "@/shared/i18n/i18n";
 import { rwkvInterval } from "@/srs/engines/rwkv/interval";
 import { loadRwkvState } from "@/srs/engines/rwkv/state";
 import { rwkvStatus } from "@/srs/engines/rwkv/cache";
-import { specHash, weightHash } from "@/srs/engines/rwkv/assets";
+import { specHash, weightHash } from "@/srs/engines/rwkv/asset-names";
 import type { Settings } from "@/settings/model";
 import type { Card } from "@/cards/model";
 import { effectiveRetention } from "@/srs/retention";
 import { rescheduleCard } from "@/srs/storage";
 import { scheduleSchema, type Schedule } from "@/srs/model";
 import {
-  preferredFsrsConfig,
   createScheduler,
-  toFsrsCard,
+  fsrsModel,
   fsrsScheduler,
+  preferredFsrsConfig,
+  toFsrsCard,
 } from "@/srs/scheduler";
 import { Reschedule } from "ts-fsrs/reschedule";
 import { reviewCards } from "@/vocabulary/storage";
@@ -85,7 +91,8 @@ export async function previewFsrsMigration(version: Settings["fsrsVersion"]) {
     skipped = 0;
   for (const card of await db.cards.toArray()) {
     const schedule = card.schedule;
-    if (!schedule || schedule.fsrs.version === version) continue;
+    if (!schedule || modelVersion(scheduleModelKey(schedule.fsrs)) === version)
+      continue;
     if (schedule.state === 0 || (await fsrsHistory(card.id, schedule)))
       eligible++;
     else skipped++;
@@ -108,17 +115,13 @@ export async function requireScheduledModel(settings: Settings) {
 
 async function migrateFsrsBatch(after: string, settings: Settings) {
   const model = preferredFsrsConfig(settings);
+  const key = fsrsModelKey(model);
   const cards = await db.cards
     .where("id")
     .above(after)
     .filter(
       (card) =>
-        card.schedule !== null &&
-        (card.schedule.fsrs.version !== model.version ||
-          card.schedule.fsrs.weights.length !== model.weights.length ||
-          card.schedule.fsrs.weights.some(
-            (weight, index) => weight !== model.weights[index],
-          )),
+        card.schedule !== null && scheduleModelKey(card.schedule.fsrs) !== key,
     )
     .limit(100)
     .toArray();
@@ -132,7 +135,7 @@ async function migrateFsrsBatch(after: string, settings: Settings) {
         stability: 0,
         difficulty: 0,
         stabilityFast: settings.fsrsVersion === "7" ? 0 : undefined,
-        fsrs: model,
+        fsrs: key,
       });
       count++;
       continue;
@@ -149,7 +152,7 @@ async function migrateFsrsBatch(after: string, settings: Settings) {
     await rescheduleCard(card.id, {
       ...before,
       ...memory,
-      fsrs: model,
+      fsrs: key,
     });
     count++;
   }
@@ -278,10 +281,10 @@ export async function rescheduleExisting(
     const scheduler = createScheduler(
       { ...preferences, learningSteps: [], relearningSteps: [] },
       retention,
-      card.fsrs,
+      fsrsModel(card.fsrs, preferences),
       intervals,
     );
-    const input = toFsrsCard(word.id, card, card.fsrs);
+    const input = toFsrsCard(word.id, card, fsrsModel(card.fsrs, preferences));
     const days = Math.max(
       Math.min(preferences.minimumInterval, preferences.maximumInterval),
       scheduler.nextInterval(input, retention, {

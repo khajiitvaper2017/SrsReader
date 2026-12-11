@@ -8,7 +8,7 @@ import {
   getCardDocument,
   readingCard,
 } from "@/cards/storage";
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { escapeHtml } from "@/cards/snapshot";
 
 const bindingFor = (kind: CardMedia["kind"]) =>

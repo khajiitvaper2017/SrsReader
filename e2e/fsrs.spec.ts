@@ -2,6 +2,12 @@ import { test, expect, rpc, records, seedFsrs6 } from "./extension";
 import type { Card } from "../src/cards/model";
 import type { Review } from "../src/srs/history";
 
+// A schedule's FSRS version: "7:hash" keys, or whole models in older rows.
+const modelVersion = (fsrs: unknown) =>
+  typeof fsrs === "string"
+    ? fsrs.split(":")[0]
+    : (fsrs as { version: string }).version;
+
 async function prepare(page: import("@playwright/test").Page, url: string) {
   const source = await seedFsrs6(page);
   await page.goto(`${url}/app.html#settings/review`);
@@ -39,7 +45,7 @@ test("migrates FSRS-6 memory to FSRS-7 without altering dates or history", async
     expect(card.schedule!.learningStep).toBe(before.schedule.learningStep);
     expect(card.schedule!.state).toBe(before.schedule.state);
     expect(card.suspended).toBe(before.suspended);
-    expect(card.schedule!.fsrs.version).toBe(
+    expect(modelVersion(card.schedule!.fsrs)).toBe(
       ["incomplete", "broken", "empty"].includes(card.id) ? "6" : "7",
     );
     if (
@@ -132,7 +138,7 @@ test("uses actual review times and restores cards with the returned v6 review lo
       review.fsrsLog!.reviewTime,
     ]).size,
   ).toBe(3);
-  expect(result.word.card!.fsrs.version).toBe("7");
+  expect(modelVersion(result.word.card!.fsrs)).toBe("7");
   expect(result.word.card!.stabilityFast).toBeGreaterThan(0);
   await rpc(page, { action: "undo", id: result.reviewId });
   const restored = (await records<Card>(page, "cards")).find(
@@ -265,7 +271,7 @@ test("keeps incomplete-history cards reviewable with their matching FSRS-6 confi
     version: card.srsVersion,
   });
   expect(result.word.card!.fsrs).toEqual(card.schedule!.fsrs);
-  expect(result.word.card!.fsrs.version).toBe("6");
+  expect(modelVersion(result.word.card!.fsrs)).toBe("6");
   expect(Number.isFinite(result.word.card!.dueAt)).toBe(true);
   const review = (await records<Review>(page, "reviews")).find(
     (review) => review.id === result.reviewId,
@@ -420,7 +426,7 @@ test("preserves recorded order when replaying answers with equal timestamps", as
   const migrated = (await records<Card>(page, "cards")).find(
     (entry) => entry.id === card.id,
   )!;
-  expect(migrated.schedule!.fsrs.version).toBe("6");
+  expect(modelVersion(migrated.schedule!.fsrs)).toBe("6");
   expect(migrated.schedule!.dueAt).toBe(card.schedule!.dueAt);
   expect(migrated.schedule!.lastReviewAt).toBe(time);
   expect(migrated.schedule!.reps).toBe(2);

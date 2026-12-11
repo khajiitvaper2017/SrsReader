@@ -214,6 +214,10 @@ function scopeCss(css: string, scope: string): string {
   return result + css.slice(start);
 }
 
+const baseStyleKey = "base";
+const baseStyles =
+  ".srs-meaning{margin-block:var(--mantine-spacing-sm)}.srs-dictionary-title,.srs-tags,.srs-attribution{font-size:.85em;color:var(--mantine-color-dimmed)}.srs-glossary>div+div{margin-top:var(--mantine-spacing-xs)}";
+
 export async function prepareDictionarySnapshot(
   word: Pick<LookupWord, "id" | "meanings"> & { hiddenDictionaries?: string[] },
   {
@@ -228,8 +232,9 @@ export async function prepareDictionarySnapshot(
   );
   const parts = dictionaryPartsOfSpeech(meanings);
   let html = `${parts.length ? `<div class="srs-tags" data-srs-pos>${parts.map(escapeHtml).join(" · ")}</div>` : ""}${serializeMeanings(meanings, images, live)}`;
-  let css =
-    ".srs-meaning{margin-block:var(--mantine-spacing-sm)}.srs-dictionary-title,.srs-tags,.srs-attribution{font-size:.85em;color:var(--mantine-color-dimmed)}.srs-glossary>div+div{margin-top:var(--mantine-spacing-xs)}";
+  // Styles are shared by every card of a dictionary: they are stored once on
+  // the note type (see cardStyles), keyed by dictionary, not in each note.
+  const styles = new Map<string, string>([[baseStyleKey, baseStyles]]);
   for (const dictionaryId of new Set(
     meanings.map((meaning) => meaning.dictionaryId),
   )) {
@@ -239,31 +244,37 @@ export async function prepareDictionarySnapshot(
       dictionary.styles,
       `[data-dictionary="${dictionaryId.replace(/["\\\n\r]/g, (char) => `\\${char.codePointAt(0)!.toString(16)} `)}"]`,
     );
-    css += scoped.replace(
-      /url\(\s*(["']?)(.*?)\1\s*\)/gi,
-      (whole, quote: string, path: string) => {
-        if (/^(?:https?:|#)/i.test(path)) return whole;
-        if (path.startsWith("data:")) {
-          if (live) return whole;
-          const name = snapshotImageName(dictionaryId, path, images);
-          images.set(name, { dictionaryId, path });
-          return `url("${name}")`;
-        }
-        let filePath = path.split(/[?#]/)[0]!.replace(/^\.?\//, "");
-        try {
-          filePath = decodeURIComponent(filePath);
-        } catch {
-          /* Keep a literal percent in dictionary filenames. */
-        }
-        const name = dictionaryImageName(dictionaryId, filePath);
-        images.set(name, { dictionaryId, path: filePath });
-        const fragment = path.includes("#")
-          ? `#${path.split("#").slice(1).join("#")}`
-          : "";
-        return `url(${quote || '"'}${name}${fragment}${quote || '"'})`;
-      },
+    styles.set(
+      dictionaryId,
+      scoped.replace(
+        /url\(\s*(["']?)(.*?)\1\s*\)/gi,
+        (whole, quote: string, path: string) => {
+          if (/^(?:https?:|#)/i.test(path)) return whole;
+          if (path.startsWith("data:")) {
+            if (live) return whole;
+            const name = snapshotImageName(dictionaryId, path, images);
+            images.set(name, { dictionaryId, path });
+            return `url("${name}")`;
+          }
+          let filePath = path.split(/[?#]/)[0]!.replace(/^\.?\//, "");
+          try {
+            filePath = decodeURIComponent(filePath);
+          } catch {
+            /* Keep a literal percent in dictionary filenames. */
+          }
+          const name = dictionaryImageName(dictionaryId, filePath);
+          images.set(name, { dictionaryId, path: filePath });
+          const fragment = path.includes("#")
+            ? `#${path.split("#").slice(1).join("#")}`
+            : "";
+          return `url(${quote || '"'}${name}${fragment}${quote || '"'})`;
+        },
+      ),
     );
   }
+  const replaceInStyles = (replace: (css: string) => string) => {
+    for (const [key, css] of styles) styles.set(key, replace(css));
+  };
   const assets: CardAsset[] = [];
   for (const [name, image] of live ? [] : images) {
     let blob: Blob | undefined;
@@ -294,9 +305,11 @@ export async function prepareDictionarySnapshot(
         `src="${name}"`,
         `src="${filename}${escapeHtml(fragment)}"`,
       );
-      css = css.replaceAll(
-        `url("${name}")`,
-        `url("${filename}${fragment.replaceAll('"', "%22")}")`,
+      replaceInStyles((css) =>
+        css.replaceAll(
+          `url("${name}")`,
+          `url("${filename}${fragment.replaceAll('"', "%22")}")`,
+        ),
       );
     } else {
       const media = await dictionaryImage(image.dictionaryId, image.path);
@@ -316,12 +329,14 @@ export async function prepareDictionarySnapshot(
         const extension = image.path.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? ".bin";
         filename = `_srs_asset_${digest}${extension}`;
         html = html.replaceAll(`src="${name}"`, `src="${filename}"`);
-        css = css.replace(
-          /url\(\s*(["']?)(.*?)\1\s*\)/gi,
-          (whole, quote: string, value: string) =>
-            value === name || value.startsWith(`${name}#`)
-              ? `url(${quote || '"'}${filename}${value.slice(name.length)}${quote || '"'})`
-              : whole,
+        replaceInStyles((css) =>
+          css.replace(
+            /url\(\s*(["']?)(.*?)\1\s*\)/gi,
+            (whole, quote: string, value: string) =>
+              value === name || value.startsWith(`${name}#`)
+                ? `url(${quote || '"'}${filename}${value.slice(name.length)}${quote || '"'})`
+                : whole,
+          ),
         );
       }
     }
@@ -337,11 +352,10 @@ export async function prepareDictionarySnapshot(
       blob,
     });
   }
-  html = `<style>${css.replace(/<\/style/gi, "\\3c /style")}</style>${html}`;
   return {
     html,
     assets,
-    css,
+    styles,
     dictionaryAssets: live ? [...images.keys()] : undefined,
   };
 }

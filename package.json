@@ -35,6 +35,7 @@
     "bzip2": "^0.1.1",
     "dexie": "^4.4.7",
     "dexie-export-import": "^4.4.2",
+    "entities": "^7.0.1",
     "fzstd": "^0.1.1",
     "i18next": "^26.7.1",
     "linkedom": "^0.18.15",

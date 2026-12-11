@@ -25,30 +25,25 @@ export type CachedSentence = z.infer<typeof sentenceSchema>;
 export const sentenceId = (language: string, sentence: string) =>
   JSON.stringify([language, sentence]);
 
+/** Longer text is a page chunk, not an example sentence worth caching. */
+export const exampleWordLimit = 40;
+
 export function sentenceFromContext(
   language: string,
   context: ReadingContext,
   wordId: string,
 ): CachedSentence {
-  const tokens = [
-    ...new Intl.Segmenter(language, { granularity: "word" }).segment(
-      context.sentence,
-    ),
-  ]
-    .filter((part) => part.isWordLike)
-    .map((part) => ({
-      start: part.index,
-      end: part.index + part.segment.length,
-      ids: [] as string[],
-    }));
-  if (context.end > context.start)
-    tokens.push({ start: context.start, end: context.end, ids: [wordId] });
   return {
     ...context,
     id: sentenceId(language, context.sentence),
     language,
     wordIds: [wordId],
-    tokens,
+    // Only tokens naming a word are stored; examples count the other words
+    // from the sentence text.
+    tokens:
+      context.end > context.start
+        ? [{ start: context.start, end: context.end, ids: [wordId] }]
+        : [],
   };
 }
 

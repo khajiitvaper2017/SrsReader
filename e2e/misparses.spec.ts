@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { DOMParser } from "linkedom";
 import { displayedWords } from "../src/dictionaries/display";
 import { phraseMatchesPartOfSpeech } from "../src/reader/phrase-matching";
 import { ankiFieldText } from "../src/anki/field-text";
@@ -39,6 +40,9 @@ import {
   occurrenceGrammar,
   type AnalysisToken,
 } from "../src/languages/analysis";
+
+// Card HTML helpers use the DOMParser pages provide.
+globalThis.DOMParser ??= DOMParser as unknown as typeof globalThis.DOMParser;
 
 test("Zeit surname tags are separate from the common feminine noun", () => {
   const meaning = (tags: string) => ({ dictionaryId: "Wiktionary", tags });

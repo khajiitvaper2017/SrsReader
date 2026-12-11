@@ -1,4 +1,4 @@
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { t } from "@/shared/i18n/i18n";
@@ -28,6 +28,7 @@ import {
 } from "@/cards/encounter-key";
 import { prepareDictionarySnapshot } from "@/cards/snapshot";
 import { invalidateRwkv } from "@/srs/engines/rwkv/storage";
+import { saveCardStyles } from "@/cards/styles";
 
 export function noteHeadword(
   note: CardDocument["note"],
@@ -163,7 +164,7 @@ export async function ensureReaderCard(
       if (existing) return existing;
       if (!encounter && (await getWordCards(word.id)).length)
         throw new Error(t("select_reading_card"));
-      await db.noteTypes.put(prepared.noteType);
+      await saveCardStyles(prepared.noteType, snapshot.styles);
       await db.notes.add(prepared.note);
       if (snapshot.assets.length) await db.cardAssets.bulkPut(snapshot.assets);
       await db.cards.add(card);
@@ -228,14 +229,19 @@ export async function refreshDictionaryFields(id: string, noteId?: string) {
   );
   const fields = [...note.fields];
   fields[type.bindings.definitions] = snapshot.html;
-  await db.transaction("rw", [db.notes, db.cardAssets], async () => {
-    if (snapshot.assets.length) await db.cardAssets.bulkPut(snapshot.assets);
-    await db.notes.update(note.id, {
-      fields,
-      version: note.version + 1,
-      updated: Date.now(),
-    });
-  });
+  await db.transaction(
+    "rw",
+    [db.notes, db.noteTypes, db.cardAssets],
+    async () => {
+      if (snapshot.assets.length) await db.cardAssets.bulkPut(snapshot.assets);
+      await saveCardStyles(type, snapshot.styles);
+      await db.notes.update(note.id, {
+        fields,
+        version: note.version + 1,
+        updated: Date.now(),
+      });
+    },
+  );
 }
 
 export async function refreshNote(noteId: string) {

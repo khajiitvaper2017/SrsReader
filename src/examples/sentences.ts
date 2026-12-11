@@ -10,9 +10,10 @@ import type { ReadingContext, Vocabulary } from "@/vocabulary/model";
 import { wordExamples } from "@/examples/query";
 import type { SentenceExample } from "@/examples/model";
 import { exampleFormRank, isCompleteExample } from "@/examples/matching";
+import { exampleWordLimit } from "@/examples/sentence-model";
 import { analyzeWords } from "@/languages/morphology";
 import { sentenceSegments } from "@/languages/sentences";
-import { folded } from "@/languages/text";
+import { collapseWhitespace, folded } from "@/languages/text";
 import { withoutSyncTracking } from "@/sync/tracking";
 
 async function storeSentences(records: CachedSentence[], tracked = true) {
@@ -52,35 +53,32 @@ export async function cacheScannedTexts(
   const words = new Intl.Segmenter(language, { granularity: "word" });
   for (const [index, text] of texts.entries()) {
     for (const part of sentenceSegments(text, language)) {
-      const sentence = part.segment.trim();
+      // Cached with collapsed whitespace, like mined sentences, so a line
+      // break in a subtitle does not store the sentence twice.
+      const { text: sentence, offset: collapsed } = collapseWhitespace(
+        part.segment,
+      );
       if (!isCompleteExample(sentence)) continue;
-      const wordParts = [...words.segment(sentence)].filter(
+      const wordCount = [...words.segment(sentence)].filter(
         (word) => word.isWordLike,
+      ).length;
+      if (wordCount <= 4 || wordCount > exampleWordLimit) continue;
+      const offset = part.index;
+      // The word the reader showed for each token; the other candidates are
+      // dictionary noise (a pronoun can match dozens of headwords).
+      const tokens = (scans[index] || []).flatMap((span) =>
+        span.start >= offset &&
+        span.end <= offset + part.segment.length &&
+        span.ids[0]
+          ? [
+              {
+                start: collapsed(span.start - offset),
+                end: collapsed(span.end - offset),
+                ids: [span.ids[0]],
+              },
+            ]
+          : [],
       );
-      if (wordParts.length <= 4) continue;
-      const offset = part.index + part.segment.indexOf(sentence);
-      const spans = (scans[index] || []).filter(
-        (span) => span.start >= offset && span.end <= offset + sentence.length,
-      );
-      const tokens = spans.map((span) => ({
-        start: span.start - offset,
-        end: span.end - offset,
-        ids: span.ids,
-      }));
-      for (const word of wordParts) {
-        if (
-          !tokens.some(
-            (token) =>
-              token.start <= word.index &&
-              token.end >= word.index + word.segment.length,
-          )
-        )
-          tokens.push({
-            start: word.index,
-            end: word.index + word.segment.length,
-            ids: [],
-          });
-      }
       const wordIds = [...new Set(tokens.flatMap((token) => token.ids))];
       if (!wordIds.length) continue;
       records.push({
@@ -173,17 +171,26 @@ export async function sentenceExamples(
           b.record.mined - a.record.mined,
       ),
   );
+  // One entry per sentence: whitespace variants count as the same sentence,
+  // and a mined one (it has its page, and the audio key) wins over a scan.
+  const key = (sentence: string) => collapseWhitespace(sentence).text;
+  const keys = new Set(pools.flat().map(({ record }) => key(record.sentence)));
+  // A notice such as asbplayer's "Copied: <line>" repeats a listed line.
+  const labelled = /^[\p{L}\p{M}]{1,20}:\s+(.+)$/u;
   const seen = new Set<string>();
   return pools
     .flat()
     .sort(
       (a, b) =>
         a.target.rank - b.target.rank ||
-        Math.max(0, a.length - 12) - Math.max(0, b.length - 12),
+        Math.max(0, a.length - 12) - Math.max(0, b.length - 12) ||
+        Number(!a.record.url) - Number(!b.record.url),
     )
     .filter(({ record }) => {
-      if (seen.has(record.sentence)) return false;
-      seen.add(record.sentence);
+      const sentence = key(record.sentence);
+      const inner = labelled.exec(sentence)?.[1];
+      if (seen.has(sentence) || (inner && keys.has(inner))) return false;
+      seen.add(sentence);
       return true;
     })
     .slice(0, 20)

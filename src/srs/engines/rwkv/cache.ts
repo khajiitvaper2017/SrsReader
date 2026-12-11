@@ -3,7 +3,7 @@ import {
   cacheName,
   specHash,
   weightHash,
-} from "@/srs/engines/rwkv/assets";
+} from "@/srs/engines/rwkv/asset-names";
 import { loadMeta, reviewSequence } from "@/srs/engines/rwkv/storage";
 import type { SchedulingPreferences as Settings } from "@/srs/preferences";
 

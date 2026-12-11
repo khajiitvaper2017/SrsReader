@@ -155,9 +155,13 @@ export function installCardGestures(
       if (!direction) return;
       if (event.cancelable) event.preventDefault();
       if (side === "back") direction = x < 0 ? "again" : "good";
+      // A grading swipe follows the finger past the commit threshold.
       preview?.(
         direction,
-        Math.min(1, Math.max(0, (side === "front" ? -y : Math.abs(x)) / 56)),
+        Math.min(
+          side === "front" ? 1 : 8,
+          Math.max(0, (side === "front" ? -y : Math.abs(x)) / 56),
+        ),
       );
     },
     { ...capture, passive: false },
@@ -169,16 +173,23 @@ export function installCardGestures(
       if (!event.isTrusted || !start) return;
       const { x, y } = displacement(event.changedTouches[0]!, start);
       const swipe = direction;
+      const graded =
+        !!swipe &&
+        swipe !== "reveal" &&
+        Math.abs(x) >= 56 &&
+        Math.abs(x) > Math.abs(y) &&
+        !selected();
+      // A grading swipe leaves its card where the finger left it, so the
+      // review page can throw it off screen instead of snapping it back.
+      if (graded) {
+        start = undefined;
+        direction = undefined;
+        send(x < 0 ? "again" : "good");
+        return;
+      }
       reset();
       if (selected()) return;
-      if (
-        (swipe === "reveal" && -y >= 56 && -y > Math.abs(x)) ||
-        (swipe &&
-          swipe !== "reveal" &&
-          Math.abs(x) >= 56 &&
-          Math.abs(x) > Math.abs(y))
-      )
-        send(swipe === "reveal" ? swipe : x < 0 ? "again" : "good");
+      if (swipe === "reveal" && -y >= 56 && -y > Math.abs(x)) send(swipe);
     },
     capture,
   );

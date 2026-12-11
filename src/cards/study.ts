@@ -1,4 +1,3 @@
-import { parseHTML } from "linkedom";
 import type {
   CardDocument,
   CardEncounter,
@@ -33,6 +32,7 @@ import { db } from "@/platform/database/db";
 import { t } from "@/shared/i18n/i18n";
 import type { Vocabulary } from "@/vocabulary/model";
 import { applyDefinitionOverrides } from "@/vocabulary/definitions";
+import { cardStyles, withCardStyles } from "@/cards/styles";
 
 function lexicalClass(meanings: Meaning[], imported: string[]) {
   if (imported.some((part) => /^phrase$/i.test(part))) return undefined;
@@ -275,7 +275,11 @@ export async function prepareStudyDocument(
   let stored =
     reader && field !== undefined ? (document.note.fields[field] ?? "") : "";
   if (stored.includes("srs-meaning")) {
-    const { document: html } = parseHTML(`<html><body>${stored}</body></html>`);
+    // Study documents are prepared in pages, which parse HTML natively.
+    const html = new DOMParser().parseFromString(
+      `<html><body>${stored}</body></html>`,
+      "text/html",
+    );
     for (const section of html.querySelectorAll(
       "section.srs-meaning[data-dictionary]",
     )) {
@@ -294,18 +298,21 @@ export async function prepareStudyDocument(
   const fresh = meanings.filter((meaning) =>
     liveDictionaries.has(meaning.dictionaryId),
   );
+  let css = document.noteType.css;
   if (fresh.length) {
-    const { html, dictionaryAssets } = await prepareDictionarySnapshot(
+    const { html, styles, dictionaryAssets } = await prepareDictionarySnapshot(
       { id: document.note.wordId, meanings: fresh },
       { live: true },
     );
     stored += html;
     study.dictionaryAssets = dictionaryAssets;
+    // Shown, not saved: its styles join this document's note type styles.
+    css = withCardStyles(css, cardStyles(css), styles);
   }
   study.definitions =
     germanReflexiveBase(word.language, word.lemma) ||
     encounter?.feats.Reflex?.split(",").includes("Yes")
       ? filterReflexiveSenses(stored)
       : stored;
-  return { ...document, study };
+  return { ...document, noteType: { ...document.noteType, css }, study };
 }

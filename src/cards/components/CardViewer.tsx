@@ -3,7 +3,8 @@ import { deckTree } from "@/srs/deck-tree";
 import { useColorScheme } from "@mantine/hooks";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { reviewAnswerMaxLength, type CardDocument } from "@/cards/model";
-import { fieldText, renderCard, templateWarnings } from "@/cards/template";
+import { renderCard, templateWarnings } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { loadCardAssets, requestedCardAsset } from "@/cards/sandbox/assets";
 import type {
   CardFrameMessage,

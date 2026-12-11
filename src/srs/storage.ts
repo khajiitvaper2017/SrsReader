@@ -1,3 +1,4 @@
+import { modelVersion, scheduleModelKey } from "@/srs/fsrs-config";
 import type { Card } from "@/cards/model";
 import { db } from "@/platform/database/db";
 import { t } from "@/shared/i18n/i18n";
@@ -77,7 +78,9 @@ export async function commitReview({
           settings.algorithm === "rwkv" ? { rwkvMode: settings.rwkvMode } : {},
         scheduler:
           settings.algorithm === "fsrs"
-            ? fsrsScheduler(saved.schedule!.fsrs.version)
+            ? fsrsScheduler(
+                modelVersion(scheduleModelKey(saved.schedule!.fsrs)),
+              )
             : "rwkv-sm56-w8-s8",
         retention: result.retention,
         durationMs,

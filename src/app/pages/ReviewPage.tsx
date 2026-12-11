@@ -14,7 +14,7 @@ import { CardViewer } from "@/cards/components/CardViewer";
 import { reviewAnswerMaxLength } from "@/cards/model";
 import { installCardGestures } from "@/cards/sandbox/input";
 import type { CardGesture, CardSelection } from "@/cards/sandbox/protocol";
-import { fieldText } from "@/cards/template";
+import { fieldText } from "@/cards/field-text";
 import { SentenceTranslation } from "@/translation/components/SentenceTranslation";
 import type { ReadingContext } from "@/vocabulary/model";
 import { CardTools } from "@/cards/components/CardTools";
@@ -56,9 +56,20 @@ import {
   Pause,
   Play,
   Timer,
+  Trash2,
   Undo2,
   MoreHorizontal,
 } from "lucide-react";
+
+/** Puts a swiped card back in place at once, without animating its return. */
+function settleSwipe(panel: HTMLElement) {
+  if (!panel.dataset.reviewSwipe && !panel.dataset.reviewSwipeOut) return;
+  panel.style.transition = "none";
+  delete panel.dataset.reviewSwipe;
+  delete panel.dataset.reviewSwipeOut;
+  void panel.offsetWidth;
+  panel.style.transition = "";
+}
 
 export function ReviewPage({
   settings,
@@ -86,9 +97,11 @@ export function ReviewPage({
     context,
     contexts,
     sentenceLoading,
-    load,
+    refresh,
     gradeWord,
     bury,
+    leaveCard,
+    patchNote,
     playAudio,
     reveal,
     undo,
@@ -114,7 +127,17 @@ export function ReviewPage({
     }
     if (gesture === "reveal") {
       if (!revealed) reveal();
-    } else void gradeWord(gesture === "again" ? 1 : 3);
+      return;
+    }
+    if (!revealed) {
+      if (panel) delete panel.dataset.reviewSwipe;
+      return;
+    }
+    // The card flies off screen while the next one is shown.
+    if (panel) panel.dataset.reviewSwipeOut = gesture;
+    void gradeWord(gesture === "again" ? 1 : 3).finally(() => {
+      if (panel?.dataset.reviewSwipeOut) settleSwipe(panel);
+    });
   }
   const handleViewportGesture = useEffectEvent(handleGesture);
   useEffect(() => {
@@ -131,7 +154,7 @@ export function ReviewPage({
     );
     return () => {
       stop();
-      if (panel) delete panel.dataset.reviewSwipe;
+      if (panel) settleSwipe(panel);
     };
   }, [word?.id, revealed]);
   const displayedCard = useRef("");
@@ -242,11 +265,14 @@ export function ReviewPage({
     setSelection(undefined);
     setSavingAnswer(true);
     setError("");
+    // The answer shows at once; the card is saved behind it.
+    patchNote(word.noteId, { reviewAnswer: text });
     try {
       await saveNoteFields(word.noteId, { reviewAnswer: text });
-      await rpc({ action: "invalidate" });
+      void rpc({ action: "invalidate" }).catch(() => {});
     } catch (error) {
       setError((error as Error).message);
+      refresh();
     } finally {
       setSavingAnswer(false);
     }
@@ -338,7 +364,7 @@ export function ReviewPage({
                       leftSection={<RefreshCw aria-hidden size={16} />}
                       onClick={() =>
                         void refreshNote(word.noteId)
-                          .then(load)
+                          .then(refresh)
                           .catch((error: Error) => setError(error.message))
                       }
                     >
@@ -349,14 +375,14 @@ export function ReviewPage({
                   leftSection={<Check aria-hidden="true" size={16} />}
                   disabled={busy || !word.wordId}
                   onClick={() =>
-                    void vocabularyClient({
-                      action: "known",
-                      id: word.wordId!,
-                      term: word.lemma,
-                      value: true,
+                    void leaveCard(async (card) => {
+                      await vocabularyClient({
+                        action: "known",
+                        id: card.wordId!,
+                        term: card.lemma,
+                        value: true,
+                      });
                     })
-                      .then(load)
-                      .catch((error) => setError(error.message))
                   }
                 >
                   {t("master")}
@@ -365,13 +391,13 @@ export function ReviewPage({
                   leftSection={<Pause aria-hidden="true" size={16} />}
                   disabled={busy}
                   onClick={() =>
-                    void vocabularyClient({
-                      action: "suspend",
-                      cardId: word.id,
-                      value: true,
+                    void leaveCard(async (card) => {
+                      await vocabularyClient({
+                        action: "suspend",
+                        cardId: card.id,
+                        value: true,
+                      });
                     })
-                      .then(load)
-                      .catch((error) => setError(error.message))
                   }
                 >
                   {t("suspend")}
@@ -383,6 +409,37 @@ export function ReviewPage({
                 >
                   {t("bury_card")}
                 </Menu.Item>
+                {word.wordId && (
+                  <Menu.Item
+                    color="red"
+                    leftSection={<Trash2 aria-hidden size={16} />}
+                    disabled={busy}
+                    onClick={() => {
+                      const contextual = !!queue.document!.note.encounter;
+                      if (
+                        !confirm(
+                          t(
+                            contextual
+                              ? "delete_contextual_card_confirm"
+                              : "delete_word_and_recording_confirm",
+                            { lemma: word.lemma },
+                          ),
+                        )
+                      )
+                        return;
+                      void leaveCard(async (card) => {
+                        await vocabularyClient({
+                          action: "deleteWord",
+                          id: card.wordId!,
+                          // A card from a reading context is forgotten alone.
+                          ...(contextual ? { cardId: card.id } : {}),
+                        });
+                      });
+                    }}
+                  >
+                    {t("forget")}
+                  </Menu.Item>
+                )}
               </Menu.Dropdown>
             </Menu>
           </Group>
@@ -396,7 +453,10 @@ export function ReviewPage({
           document={queue.document}
           settings={settings}
           context={context}
-          onChanged={load}
+          onChanged={(saved) => {
+            if (saved) patchNote(queue.document!.note.id, saved);
+            refresh();
+          }}
         />
       )}
       {word && timer.enabled && settings.timedReview.showBar && (
