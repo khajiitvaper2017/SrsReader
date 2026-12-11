@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.19 (2026-12-11)
+
+### Changes
+
+- Reviews are faster ([#34](https://github.com/khajiitvaper2017/SrsReader/issues/34)): grading, burying, mastering, suspending and forgetting show the next card at once and save in the background. Swipes follow your finger and throw the card off the screen. Reviews can now forget a word from the actions menu.
+- The review queue is ready about three times faster when the app starts after a pause.
+- SrsReader stores much less data: dictionary styles are kept once per note type instead of in every card, scheduling no longer copies the FSRS parameters into every card and review, and cached example sentences keep only what examples need. On a collection of 3,500 cards this cuts stored study data from about 250 MB to 67 MB. Existing data is compacted once in the background after the update.
+- Pages load less code: the Study page loads about a third less JavaScript.
+
+### Fixes
+
+- Editing a card's fields during review no longer switches to another card.
+- Short answers and edited fields show on the card right away.
+- Automatic sync no longer shows an error for a brief connection loss that it retries itself, and sync with an SrsReader account no longer mentions Google Drive ([#33](https://github.com/khajiitvaper2017/SrsReader/issues/33)).
+- Mining a word from asbplayer subtitles no longer stores the sentence two or three times, and asbplayer's "Copied:" notice is no longer read as a sentence.
+
 ## 0.3.18 (2026-12-09)
 
 ### Fixes
