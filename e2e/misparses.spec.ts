@@ -1,3 +1,14 @@
+import {
+  preferGermanSense,
+  rankGermanWords,
+} from "../src/dictionaries/german-ranking";
+import {
+  germanContext,
+  germanNominalContinuation,
+  germanLiteralNounPhrase,
+  germanFalsePhrase,
+  type ScanToken,
+} from "../src/reader/german-context";
 import { matchGermanCompounds } from "../src/dictionaries/german-compounds";
 import { test, expect } from "@playwright/test";
 import { DOMParser } from "linkedom";
@@ -838,6 +849,317 @@ test("a misparsed separable particle in geht gleich can stand alone", () => {
   });
 });
 
+function germanWord(lemma: string, tags: string) {
+  return {
+    id: lemma,
+    lemma,
+    reading: "",
+    language: "de",
+    forms: [],
+    meanings: [{ dictionaryId: "Wiktionary", tags } as Meaning],
+  };
+}
+
+test("German verb questions keep the noun available after ranking", () => {
+  const noun = germanWord("Spiele", "n pl");
+  const verb = germanWord("spielen", "v");
+  expect(
+    rankGermanWords([noun, verb], "Spiele", [noun], {
+      parserLemma: "spielen",
+      verb: true,
+    }),
+  ).toEqual([verb, noun]);
+  expect(
+    rankGermanWords([verb, noun], "Spiele", [noun], { parserLemma: "Spiel" }),
+  ).toEqual([noun, verb]);
+});
+
+function offlineGerman(text: string, matches: Map<string, LookupResult>) {
+  const words: ScanToken[] = [...text.matchAll(/\p{L}+/gu)].map(
+    ({ 0: term, index: start }) => ({
+      term,
+      start,
+      end: start + term.length,
+    }),
+  );
+  const context = germanContext(text, words);
+  for (const join of context.resolve(matches)) join.apply();
+  return words;
+}
+
+test("German offline parsing distinguishes Fragen Sie, Band der Reihe and separated verbs", () => {
+  const matches = new Map<string, LookupResult>();
+  for (const [form, lemma] of [
+    ["fragen", "fragen"],
+    ["band", "binden"],
+    ["rufe", "rufen"],
+    ["anrufen", "anrufen"],
+    ["rief", "rufen"],
+    ["hervorrufen", "hervorrufen"],
+    ["spiegelt", "spiegeln"],
+    ["widerspiegeln", "widerspiegeln"],
+    ["steht", "stehen"],
+    ["aufstehen", "aufstehen"],
+  ] as const)
+    matches.set(form, { words: [germanWord(lemma, "v")], unresolved: [] });
+  function parse(text: string) {
+    const words = offlineGerman(text, matches);
+    return words
+      .filter((word) => word.hint)
+      .map((word) => [word.term, word.hint?.occurrence.local?.lemma]);
+  }
+  expect(parse("„Fragen Sie bitte!“")).toEqual([["Fragen", "fragen"]]);
+  expect(parse("Der letzte Band der Reihe?")).toEqual([]);
+  expect(parse("Ich rufe dich an.")).toEqual([
+    ["rufe", "anrufen"],
+    ["an", "anrufen"],
+  ]);
+  expect(parse("Ich rufe dich auf.")).toEqual([]);
+  expect(parse("Sie rief Änderungen hervor.")).toEqual([
+    ["rief", "hervorrufen"],
+    ["hervor", "hervorrufen"],
+  ]);
+  expect(parse("Es spiegelt die Lage wider.")).toEqual([
+    ["spiegelt", "widerspiegeln"],
+    ["wider", "widerspiegeln"],
+  ]);
+  expect(parse("Sie steht auf dem Balkon.")).toEqual([]);
+  expect(parse("Sie steht dort. Auf geht’s!")).toEqual([]);
+  expect(germanNominalContinuation("steht auf", " dem Balkon.")).toBe(true);
+  expect(germanNominalContinuation("steht auf", " und geht.")).toBe(false);
+});
+
+test("German offline parsing ignores indirect verb links and obsolete noun variants", () => {
+  const matches = new Map<string, LookupResult>([
+    [
+      "ihre",
+      {
+        words: [
+          germanWord("ihre", ""),
+          { ...germanWord("stutzen", "v"), forms: ["accusative", "past"] },
+        ],
+        unresolved: [],
+      },
+    ],
+    [
+      "Preise",
+      {
+        words: [
+          { ...germanWord("Prise", "n fem"), forms: ["obsolete"] },
+          { ...germanWord("Preis", "n masc"), forms: ["nominative plural"] },
+        ],
+        unresolved: [],
+      },
+    ],
+    [
+      "weiß",
+      {
+        words: [
+          germanWord("weiß", "adj"),
+          {
+            ...germanWord("wissen", "v"),
+            forms: ["first/third-person singular present indicative"],
+          },
+        ],
+        unresolved: [],
+      },
+    ],
+  ]);
+  const words = offlineGerman("Man weiß, dass ihre Preise steigen.", matches);
+  expect(words[1]?.hint?.occurrence.local?.lemma).toBe("wissen");
+  expect(words[3]?.hint).toBeUndefined();
+  expect(words[4]?.hint?.occurrence.local?.lemma).toBe("Preis");
+  expect(
+    offlineGerman("Die Wand ist weiß.", matches).at(-1)?.hint,
+  ).toBeUndefined();
+});
+
+test("German offline parsing keeps in der, die kleinen Läden and in der Tat distinct", () => {
+  expect(germanFalsePhrase("in der", " Stadt")).toBe(true);
+  expect(germanFalsePhrase("in der Tat", ".")).toBe(false);
+  expect(germanFalsePhrase("der Weise", " zu denken", "in ")).toBe(true);
+  expect(germanFalsePhrase("der Weise", " antwortete")).toBe(false);
+  expect(germanFalsePhrase("die kleinen", " Läden")).toBe(true);
+  expect(germanFalsePhrase("die Kleinen", " spielen.")).toBe(false);
+});
+
+test("German offline parsing resolves In, hat and Preisen without changing waren", () => {
+  const matches = new Map<string, LookupResult>([
+    ["in", { words: [germanWord("in", "prep")], unresolved: [] }],
+    [
+      "hat",
+      {
+        words: [
+          { ...germanWord("haten", "v"), forms: ["imperative"] },
+          {
+            ...germanWord("haben", "v"),
+            forms: ["third-person singular present indicative"],
+          },
+        ],
+        unresolved: [],
+      },
+    ],
+    [
+      "Preisen",
+      {
+        words: [
+          { ...germanWord("preisen", "v"), forms: ["gerund"] },
+          { ...germanWord("Preis", "n"), forms: ["dative plural"] },
+        ],
+        unresolved: [],
+      },
+    ],
+    [
+      "waren",
+      {
+        words: [
+          germanWord("waren", "v pl"),
+          {
+            ...germanWord("sein", "v"),
+            forms: ["first/third-person plural indicative preterite"],
+          },
+          { ...germanWord("stoßen", "v"), forms: ["plural past"] },
+        ],
+        unresolved: [],
+      },
+    ],
+  ]);
+  matches.set("schauen", {
+    words: [
+      germanWord("schauen", "v"),
+      { ...germanWord("schau", "adj"), forms: ["plural weak"] },
+    ],
+    unresolved: [],
+  });
+  expect(
+    offlineGerman("Schauen Sie!", matches)[0]?.hint?.occurrence.local?.lemma,
+  ).toBe("schauen");
+  const words = offlineGerman(
+    "In Berlin hat man mit Preisen gerechnet. Sie waren hoch.",
+    matches,
+  );
+  expect(words[0]?.hint?.occurrence.local?.lemma).toBe("in");
+  expect(words[2]?.hint?.occurrence.local?.lemma).toBe("haben");
+  expect(words[5]?.hint?.occurrence.local?.lemma).toBe("Preis");
+  expect(words[8]?.hint?.occurrence.local?.lemma).toBe("sein");
+  expect(
+    offlineGerman("Gestern waren sie da.", matches)[1]?.hint?.occurrence.local
+      ?.lemma,
+  ).toBe("sein");
+});
+
+test("German offline parsing distinguishes besuchte er from die besuchte Stadt", () => {
+  const matches = new Map<string, LookupResult>([
+    [
+      "besuchte",
+      {
+        words: [
+          {
+            ...germanWord("besucht", "adj"),
+            forms: ["singular feminine strong/mixed"],
+          },
+          {
+            ...germanWord("besuchen", "v"),
+            forms: [
+              "singular feminine strong/mixed",
+              "third-person singular present indicative",
+            ],
+          },
+        ],
+        unresolved: [],
+      },
+    ],
+  ]);
+  const target = (text: string) =>
+    offlineGerman(text, matches)[1]?.hint?.occurrence.local?.lemma;
+  expect(target("Dann besuchte er Berlin.")).toBe("besuchen");
+  expect(target("Die besuchte Stadt.")).toBe("besucht");
+});
+
+test("German offline parsing separates ist verschwunden from ist geschlossen", () => {
+  const matches = new Map<string, LookupResult>();
+  for (const [form, lemma, tag] of [
+    ["verschwunden", "verschwinden", "v vi"],
+    ["geschlossen", "schließen", "v vt"],
+  ] as const)
+    matches.set(form, {
+      words: [
+        germanWord(form, "adj"),
+        { ...germanWord(lemma, tag), forms: ["past participle"] },
+      ],
+      unresolved: [],
+    });
+  const last = (text: string) =>
+    offlineGerman(text, matches).at(-1)?.hint?.occurrence.local?.lemma;
+  expect(last("Der Schlüssel ist gestern verschwunden.")).toBe("verschwinden");
+  expect(last("Sie hat die Tür geschlossen.")).toBe("schließen");
+  expect(last("Der Laden ist geschlossen.")).toBeUndefined();
+  expect(last("Sie hat Zeit. Der Laden bleibt geschlossen.")).toBeUndefined();
+});
+
+test("German offline parsing ranks Band senses without discarding alternatives or guessing dem Band", () => {
+  const noun = germanWord("Band", "n neut");
+  const neuter = noun.meanings[0]!;
+  const feminine = { ...neuter, tags: "n fem" };
+  const masculine = { ...neuter, tags: "n masc" };
+  noun.meanings.push(feminine, masculine);
+  const matches = new Map<string, LookupResult>([
+    ["Band", { words: [noun], unresolved: [] }],
+    ["alte", { words: [germanWord("alt", "adj")], unresolved: [] }],
+  ]);
+  const gender = (text: string) =>
+    offlineGerman(text, matches).at(-1)?.hint?.occurrence.local?.senseGender;
+  expect(gender("Der alte Band")).toBe("Masc");
+  expect(gender("Die alte Band")).toBe("Fem");
+  expect(gender("Das alte Band")).toBe("Neut");
+  expect(gender("Die Musik der Band")).toBe("Fem");
+  expect(gender("Mit dem Band")).toBeUndefined();
+  matches.set("Leiter", {
+    words: [{ ...noun, lemma: "Leiter" }],
+    unresolved: [],
+  });
+  expect(
+    offlineGerman("Die Leiter sind da.", matches)[1]?.hint,
+  ).toBeUndefined();
+  expect(gender("Die alte. Band")).toBeUndefined();
+  expect(preferGermanSense(noun.meanings, "Fem")).toEqual([
+    feminine,
+    neuter,
+    masculine,
+  ]);
+  expect(noun.meanings).toEqual([neuter, feminine, masculine]);
+});
+
+test("German offline parsing distinguishes im Grunde des Sees and keeps plural-only Leute", () => {
+  expect(germanLiteralNounPhrase("im grunde", " des Sees")).toBe(true);
+  expect(germanLiteralNounPhrase("im grunde", " genommen")).toBe(false);
+  const matches = new Map<string, LookupResult>();
+  for (const [form, lemma, tag] of [
+    ["Fragen", "Frage", "n pl"],
+    ["Leute", "Leut", "n pl pl-only"],
+  ] as const)
+    matches.set(form, {
+      words: [
+        germanWord(form, tag),
+        { ...germanWord(lemma, "n"), forms: ["nominative plural definite"] },
+      ],
+      unresolved: [],
+    });
+  expect(
+    offlineGerman("Die Fragen", matches).at(-1)?.hint?.occurrence.local?.lemma,
+  ).toBe("Frage");
+  expect(offlineGerman("Die Leute", matches).at(-1)?.hint).toBeUndefined();
+});
+
+test("the third-person weißen lemma in Der Maler weißt keeps its meaning", () => {
+  const [, , verb] = germanAnalysis("Der Maler weißt die Wand.", [
+    ["Der", "der\tDET\tART\t_\t2\tdet\t_"],
+    ["Maler", "Maler\tNOUN\tNN\t_\t3\tnsubj\t_"],
+    ["weißt", "weißen\tVERB\tVVFIN\tPerson=3|VerbForm=Fin\t0\troot\t_"],
+  ]);
+  expect(verb?.terms).toEqual(["weißen", "weißt"]);
+});
+
 test("UDPipe's weißen lemma for Du weißt is read as wissen", () => {
   const text = "Du weißt, wo du sitzt.";
   const [, verb] = germanAnalysis(text, [
@@ -1067,7 +1389,7 @@ test("German compounds use an attested -er plural before trying shorter parts", 
     ["Er", "Er"],
     ["Zimmer", "Zimmer"],
   ]);
-  const splits = await matchGermanCompounds(["Kinderzimmer"], async (parts) => {
+  const lookup = async (parts: string[]) => {
     const results = new Map<string, LookupResult>();
     for (const part of parts) {
       const lemma = entries.get(part);
@@ -1096,7 +1418,17 @@ test("German compounds use an attested -er plural before trying shorter parts", 
       results.set(part, { words: [word], unresolved: [] });
     }
     return results;
-  });
+  };
+  const splits = await matchGermanCompounds(["Kinderzimmer"], lookup);
+  entries.set("Mi", "Mi");
+  entries.set("Es", "Es");
+  const automatic = await matchGermanCompounds(
+    ["Kinderzimmer", "Mises"],
+    lookup,
+    true,
+  );
+  expect(automatic.has("Mises")).toBe(false);
+  expect(automatic.get("Kinderzimmer")).toEqual(splits.get("Kinderzimmer"));
   expect(splits.get("Kinderzimmer")).toEqual([
     { term: "Kind", start: 0, end: 6 },
     { term: "Zimmer", start: 6, end: 12 },

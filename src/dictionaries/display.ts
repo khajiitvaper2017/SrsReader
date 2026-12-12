@@ -125,35 +125,35 @@ export function displayedWords(
   const order = new Map(
     visible.map((meaning, index) => [meaning.dictionaryId, index]),
   );
-  const priority = (word: LookupWord) => {
-    const index = preferredLemmas.findIndex(
-      (lemma) =>
-        folded(lemma, word.language) === folded(word.lemma, word.language),
-    );
-    if (index < 0) return preferredLemmas.length * 2;
-    return (
-      index * 2 +
-      Number(
-        word.language === "de" &&
-          normalize(preferredLemmas[index]!) !== normalize(word.lemma),
-      )
-    );
-  };
-  return words
-    .flatMap((word) => {
-      const meanings = preferredLemmas.some(
-        (lemma) =>
-          folded(lemma, word.language) === folded(word.lemma, word.language),
-      )
+  // A common spelling can have dozens of readings. Fold each spelling
+  // once instead of repeating locale conversions in the sort comparator.
+  const preferredByLanguage = new Map<string, string[]>();
+  const ranked = [];
+  for (const word of words) {
+    let preferred = preferredByLanguage.get(word.language);
+    if (!preferred) {
+      preferred = preferredLemmas.map((lemma) => folded(lemma, word.language));
+      preferredByLanguage.set(word.language, preferred);
+    }
+    const index = preferred.indexOf(folded(word.lemma, word.language));
+    const meanings =
+      index >= 0
         ? displayedMeanings(word.meanings, settings, dictionaries)
         : word.meanings
             .filter((meaning) => order.has(meaning.dictionaryId))
             .sort(
               (a, b) => order.get(a.dictionaryId)! - order.get(b.dictionaryId)!,
             );
-      return meanings.length || !word.meanings.length
-        ? [{ ...word, meanings }]
-        : [];
-    })
-    .sort((a, b) => priority(a) - priority(b));
+    if (!meanings.length && word.meanings.length) continue;
+    const priority =
+      index < 0
+        ? preferred.length * 2
+        : index * 2 +
+          Number(
+            word.language === "de" &&
+              normalize(preferredLemmas[index]!) !== normalize(word.lemma),
+          );
+    ranked.push({ priority, word: { ...word, meanings } });
+  }
+  return ranked.sort((a, b) => a.priority - b.priority).map(({ word }) => word);
 }

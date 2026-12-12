@@ -29,7 +29,8 @@ async function storeSentences(records: CachedSentence[], tracked = true) {
     const changes: CachedSentence[] = [];
     for (const [index, before] of previous.entries()) {
       const next = mergeSentence(before, rows[index]!);
-      if (JSON.stringify(before) !== JSON.stringify(next)) changes.push(next);
+      if (!before || JSON.stringify(before) !== JSON.stringify(next))
+        changes.push(next);
     }
     if (!changes.length) return;
     const write = () => db.sentences.bulkPut(changes);
@@ -41,13 +42,21 @@ export async function cacheContext(
   word: Pick<Vocabulary, "id" | "language">,
   context?: ReadingContext,
 ) {
-  if (context)
-    await storeSentences([
-      {
-        ...sentenceFromContext(word.language, context, word.id),
-        selectedWordIds: [word.id],
-      },
-    ]);
+  if (context) await cacheContexts([{ word, context }]);
+}
+
+export function cacheContexts(
+  entries: {
+    word: Pick<Vocabulary, "id" | "language">;
+    context: ReadingContext;
+  }[],
+) {
+  return storeSentences(
+    entries.map(({ word, context }) => ({
+      ...sentenceFromContext(word.language, context, word.id),
+      selectedWordIds: [word.id],
+    })),
+  );
 }
 
 export async function cacheScannedTexts(

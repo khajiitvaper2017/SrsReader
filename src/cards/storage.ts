@@ -101,20 +101,19 @@ export async function selectReadingCard(id: string, cardId: string) {
   await db.vocabulary.update(id, { readingCardId: cardId });
 }
 
-export async function ensureReaderCard(
+export async function prepareReaderCard(
   word: Vocabulary,
-  encounter?: CardEncounter,
-  minedAt?: number,
-): Promise<Card> {
-  const selected = await readingCard(word.id, undefined, encounter);
-  if (selected) return selected;
-  if (!encounter && (await getWordCards(word.id)).length)
-    throw new Error(t("select_reading_card"));
+  encounter: CardEncounter | undefined,
+  minedAt: number | undefined,
+  nativeLanguage: string,
+  scopedStyles?: Map<string, string>,
+) {
+  // The encounter-specific snapshot supplies the definitions field.
   const prepared = readerNote(
-    word,
+    { ...word, meanings: [] },
     encounter?.context,
     [],
-    (await getSettings()).nativeLanguage,
+    nativeLanguage,
   );
   const now = Date.now();
   if (encounter) {
@@ -132,7 +131,7 @@ export async function ensureReaderCard(
         ? meaningsForEncounter(meanings, encounter)
         : meanings,
     },
-    { namespace: prepared.note.mediaNamespace },
+    { namespace: prepared.note.mediaNamespace, scopedStyles },
   );
   prepared.note.fields[prepared.noteType.bindings.definitions!] = snapshot.html;
   const card: Card = {
@@ -151,6 +150,29 @@ export async function ensureReaderCard(
     created: prepared.note.created,
     updated: prepared.note.updated,
   };
+  return {
+    ...prepared,
+    card,
+    assets: snapshot.assets,
+    styles: snapshot.styles,
+  };
+}
+
+export async function ensureReaderCard(
+  word: Vocabulary,
+  encounter?: CardEncounter,
+  minedAt?: number,
+): Promise<Card> {
+  const selected = await readingCard(word.id, undefined, encounter);
+  if (selected) return selected;
+  if (!encounter && (await getWordCards(word.id)).length)
+    throw new Error(t("select_reading_card"));
+  const { note, noteType, card, assets, styles } = await prepareReaderCard(
+    word,
+    encounter,
+    minedAt,
+    (await getSettings()).nativeLanguage,
+  );
   return db.transaction(
     "rw",
     [db.vocabulary, db.noteTypes, db.notes, db.cards, db.cardAssets],
@@ -159,9 +181,9 @@ export async function ensureReaderCard(
       if (existing) return existing;
       if (!encounter && (await getWordCards(word.id)).length)
         throw new Error(t("select_reading_card"));
-      await saveCardStyles(prepared.noteType, snapshot.styles);
-      await db.notes.add(prepared.note);
-      if (snapshot.assets.length) await db.cardAssets.bulkPut(snapshot.assets);
+      await saveCardStyles(noteType, styles);
+      await db.notes.add(note);
+      if (assets.length) await db.cardAssets.bulkPut(assets);
       await db.cards.add(card);
       const saved = await db.vocabulary.get(word.id);
       if (!saved?.readingCardId)

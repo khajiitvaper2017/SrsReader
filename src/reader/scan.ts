@@ -1,18 +1,24 @@
+import {
+  lookupPhrases,
+  type MiningLookupCache,
+} from "@/dictionaries/lookup-rows";
 import type { ScanWarning } from "@/platform/messaging/events";
 import {
   lookupGermanCompounds,
-  lookupMany,
-  lookupPhrases,
   type DictionaryLookupTiming,
 } from "@/dictionaries/lookup";
 import { lookup } from "@/dictionaries/resolve";
 import { isOnlineDictionary } from "@/dictionaries/online";
 import { listDictionaries } from "@/dictionaries/storage";
+import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
+import { rankGermanWords } from "@/dictionaries/german-ranking";
 import {
-  dictionaryTagValues,
-  preferAttestedLemmas,
-  preferPluralHeadword,
-} from "@/dictionaries/grammar";
+  germanContext,
+  germanFalsePhrase,
+  germanNominalContinuation,
+  germanLiteralNounPhrase,
+  type ScanToken,
+} from "@/reader/german-context";
 import { phraseMatcher } from "@/dictionaries/phrase-index";
 import { phraseMatchesPartOfSpeech } from "@/reader/phrase-matching";
 import { displayedWords } from "@/dictionaries/display";
@@ -36,29 +42,16 @@ import {
 } from "@/languages/text";
 import type { Occurrence, SurfaceAnalysis } from "@/languages/analysis";
 import { db } from "@/platform/database/db";
+import {
+  lookupScanTerms,
+  type Candidate,
+  type CompoundPart,
+} from "@/reader/scan-terms";
 import { getWords } from "@/vocabulary/storage";
 import { readingWordState, type ReadingWordState } from "@/vocabulary/state";
 import { getSettings } from "@/settings/store";
 import type { WordState } from "@/vocabulary/state";
 import { cardEncounterKey, cardsForEncounter } from "@/cards/encounter-key";
-
-type CompoundPart = {
-  before: number;
-  after: number;
-  occurrence?: Occurrence;
-  headword?: string;
-};
-
-type Candidate = {
-  start: number;
-  end: number;
-  term: string;
-  analysis?: SurfaceAnalysis;
-  phrasePartsOfSpeech?: string[];
-  nominalAttachment?: boolean;
-  compoundPart?: CompoundPart;
-  joined?: string;
-};
 
 export type ScanSpan = {
   start: number;
@@ -117,6 +110,7 @@ type ScanOptions =
     }
   | {
       online?: never;
+      miningCache?: MiningLookupCache;
       onMatch: (
         index: number,
         span: ScanMatch,
@@ -135,6 +129,7 @@ export async function scanTexts(
   options: ScanOptions,
 ) {
   const { online, onMatch } = options;
+  const miningCache = onMatch ? options.miningCache : undefined;
   const started = performance.now();
   const ordered = await listDictionaries(settings);
   const segmentStarted = performance.now();
@@ -169,11 +164,13 @@ export async function scanTexts(
   const { byFirst, phraseRows, databaseRows } = await lookupPhrases(
     dictionaries.map((dictionary) => dictionary.revisionId),
     [...firsts],
+    miningCache?.phrases,
   );
   const matchStarted = performance.now();
   timing.phraseQueryMs = matchStarted - phrasesStarted;
   timing.phraseRows = phraseRows;
   timing.phraseDatabaseRows = databaseRows;
+  const local = new Map<number, ReturnType<typeof germanContext>>();
   const dottedTerms = new Map<Candidate, string>();
   const blocks = texts.map((text, index) => {
     // Slash-separated words use word segments and indexed dictionary phrases.
@@ -200,6 +197,10 @@ export async function scanTexts(
     const matchPhrases = byFirst.size
       ? phraseMatcher(text, language, graphemes)
       : undefined;
+    const localWords =
+      language === "de" && dictionaries.length && !analysis.length
+        ? ([] as ScanToken[])
+        : undefined;
     let contextual = 0;
     for (const segment of segments[index]!) {
       while (analysis[contextual] && analysis[contextual]!.end <= segment.index)
@@ -210,15 +211,27 @@ export async function scanTexts(
           ? candidates[contextual]!.analysis
           : undefined;
       if (analyzed && analyzed.start !== segment.index) continue;
-      if (!analyzed)
-        candidates.push({
+      if (!analyzed) {
+        const word = {
           start: segment.index,
           end: segment.index + segment.segment.length,
           term: segment.segment,
-        });
+        };
+        candidates.push(word);
+        localWords?.push(word);
+      }
       const indexes = byFirst.get(segment.first);
       if (!indexes || !matchPhrases) continue;
       for (const [phrase, end] of matchPhrases(segment.index, indexes)) {
+        if (
+          localWords &&
+          germanFalsePhrase(
+            text.slice(segment.index, end),
+            text.slice(end),
+            text.slice(Math.max(0, segment.index - 12), segment.index),
+          )
+        )
+          continue;
         const phraseSurfaces: SurfaceAnalysis[] | undefined = analyzed
           ? []
           : undefined;
@@ -231,7 +244,9 @@ export async function scanTexts(
         }
         const last = phraseSurfaces?.at(-1);
         const nominalAttachment =
-          language === "de" && last?.end === end && last.nominalAttachment;
+          language === "de" &&
+          ((last?.end === end && last.nominalAttachment) ||
+            (!analyzed && germanNominalContinuation(phrase, text.slice(end))));
         if (
           analyzed &&
           (end <= analyzed.end ||
@@ -249,10 +264,13 @@ export async function scanTexts(
               (surface) => surface.partsOfSpeech,
             ),
             nominalAttachment,
+            literalNoun:
+              !!localWords && germanLiteralNounPhrase(phrase, text.slice(end)),
           });
       }
     }
     if (language === "de") {
+      if (localWords) local.set(index, germanContext(text, localWords));
       for (const { 0: written, index: start } of germanInitialAbbreviations(
         text,
       )) {
@@ -282,108 +300,35 @@ export async function scanTexts(
         if (
           text[candidate.end] === "." &&
           /^[\p{L}\p{M}]+$/u.test(candidate.term)
-        )
+        ) {
+          if (
+            localWords &&
+            candidate.term.length > 1 &&
+            /^(?:$|[”»“"’)]*(?:\s*$|\s+\p{Lu}))/u.test(
+              text.slice(candidate.end + 1),
+            )
+          )
+            candidate.sentenceFinal = true;
           dottedTerms.set(candidate, candidate.term + ".");
+        }
     }
     return candidates;
   });
   const lookupStarted = performance.now();
   timing.phraseMatchMs = lookupStarted - matchStarted;
-  const matches = await lookupMany(
-    [
-      ...new Set([
-        ...dottedTerms.values(),
-        ...blocks.flatMap((candidates) =>
-          candidates.flatMap(
-            (candidate) => candidate.analysis?.terms || [candidate.term],
-          ),
-        ),
-      ]),
-    ],
+  const { matches, savedReadings, lookupAdditional } = await lookupScanTerms(
+    blocks,
     language,
-    blocks.some((candidates) =>
-      candidates.some((candidate) => !candidate.analysis),
-    ),
-    false,
+    dottedTerms,
+    [...local.values()],
     timing,
+    miningCache,
   );
-  for (const [candidate, dotted] of dottedTerms) {
-    if (
-      !matches
-        .get(normalize(dotted))
-        ?.words.some(
-          (word) =>
-            word.meanings.length &&
-            (folded(word.lemma, language) === folded(dotted, language) ||
-              word.forms.some((form) =>
-                /^(?:abbreviation|abkürzung)$/iu.test(form),
-              )),
-        )
-    )
-      continue;
-    candidate.term = dotted;
-    candidate.end++;
-    if (candidate.analysis) candidate.analysis.terms = [dotted];
-  }
-  const unattested = blocks.flatMap((candidates) =>
-    candidates.flatMap(({ analysis }) =>
-      analysis?.separableVerb &&
-      !matches.get(normalize(analysis.separableVerb.lemma))?.words.length
-        ? [analysis]
-        : [],
-    ),
-  );
-  for (const analysis of unattested) {
-    analysis.terms = analysis.separableVerb!.terms;
-    analysis.partsOfSpeech = analysis.separableVerb!.partsOfSpeech;
-    analysis.related = undefined;
-  }
-  const separableFallbacks = [
-    ...new Set(unattested.flatMap((analysis) => analysis.terms)),
-  ].filter((term) => !matches.has(normalize(term)));
-  if (separableFallbacks.length)
-    for (const [term, result] of await lookupMany(
-      separableFallbacks,
-      language,
-      false,
-      false,
-      timing,
-    ))
-      matches.set(term, result);
-  if (language === "de")
-    for (const [index, candidates] of blocks.entries()) {
-      const joined = candidates.filter((candidate) => {
-        const term = candidate.joined;
-        if (
-          !term ||
-          !matches
-            .get(normalize(candidate.term))
-            ?.words.some(
-              (word) =>
-                word.meanings.length &&
-                folded(word.lemma, "de") === folded(term, "de"),
-            )
-        )
-          return false;
-        // Parser fragments cannot outrank the attested whole word.
-        candidate.analysis = undefined;
-        return true;
-      });
-      if (joined.length)
-        blocks[index] = candidates.filter(
-          (candidate) =>
-            !joined.some(
-              (whole) =>
-                candidate !== whole &&
-                candidate.start >= whole.start &&
-                candidate.end <= whole.end,
-            ),
-        );
-    }
   if (splitGerman) {
     const splitTerms = new Map<Candidate, string>();
     for (const candidates of blocks) {
       for (const candidate of candidates) {
+        if (candidate.hint) continue;
         const suspended = hasGermanSuspensionHyphen(candidate.term);
         if (candidate.analysis?.properName && !suspended && !candidate.joined)
           continue;
@@ -414,6 +359,7 @@ export async function scanTexts(
         ]),
       ],
       timing,
+      true,
     );
     const partTerms = new Set<string>();
     const foldGerman = (text: string) =>
@@ -519,30 +465,31 @@ export async function scanTexts(
           : (replacements.get(candidate) ?? [candidate]),
       );
     }
-    if (partTerms.size)
-      for (const [term, result] of await lookupMany(
-        [...partTerms],
-        language,
-        false,
-        false,
-        timing,
-      ))
-        matches.set(term, result);
+    if (partTerms.size) await lookupAdditional([...partTerms]);
   }
   const wordStateStarted = performance.now();
   timing.termLookupMs = wordStateStarted - lookupStarted;
-  const ids = [
-    ...new Set([...matches.values()].flatMap((m) => m.words.map((w) => w.id))),
-  ];
+  const ids = new Set<string>();
+  if (!savedReadings || (!onMatch && savedReadings.size)) {
+    for (const result of matches.values())
+      for (const word of result.words)
+        if (!savedReadings || savedReadings.has(word.id)) ids.add(word.id);
+  }
   const vocabulary = new Map(
     onMatch
       ? []
-      : (await getWords(ids)).flatMap((word) =>
+      : (await getWords([...ids], savedReadings)).flatMap((word) =>
           word ? [[word.id, word] as const] : [],
         ),
   );
   const saved = onMatch
-    ? new Set(await db.vocabulary.where("id").anyOf(ids).primaryKeys())
+    ? (savedReadings ??
+      new Set(
+        await db.vocabulary
+          .where("id")
+          .anyOf([...ids])
+          .primaryKeys(),
+      ))
     : vocabulary;
   // Only the dictionary display is shared. Grammar, gender and card state
   // still depend on the individual occurrence.
@@ -562,24 +509,49 @@ export async function scanTexts(
     const candidates = blocks[index]!;
     const text = texts[index]!;
     const spans: ScanSpan[] = [];
+    const particles = local.get(index)?.particles;
+    const separatedVerbs = new Set(particles?.values());
     let end = -1;
     for (const candidate of candidates.sort(
       (a, b) => a.start - b.start || b.end - a.end,
     )) {
       if (candidate.start < end) continue;
-      const terms = candidate.analysis?.terms ?? [candidate.term];
-      const matchKey = !candidate.phrasePartsOfSpeech
-        ? JSON.stringify(terms)
-        : undefined;
+      // A shorter reflexive phrase must not hide an attested particle
+      // verb, e.g. "weitet sich aus" belongs to ausweiten.
+      if (
+        separatedVerbs.has(candidate.start) &&
+        !candidate.hint &&
+        /\s(?:sich|mich|dich|uns|euch)$/u.test(candidate.term)
+      )
+        continue;
+      if (
+        particles?.size &&
+        !candidate.hint &&
+        (particles.get(candidate.end) ?? Infinity) < candidate.start
+      )
+        continue;
+      const terms = candidate.analysis?.terms ??
+        candidate.hint?.terms ?? [candidate.term];
+      const matchKey =
+        !candidate.phrasePartsOfSpeech &&
+        !candidate.nominalAttachment &&
+        !candidate.literalNoun
+          ? JSON.stringify(terms)
+          : undefined;
       let words =
         matchKey === undefined ? undefined : displayedMatches.get(matchKey);
       if (!words) {
         const found: LookupWord[] = [];
         for (const term of terms) {
           for (const word of matches.get(normalize(term))?.words || []) {
+            if (
+              candidate.literalNoun &&
+              dictionaryTagValues(word.meanings, "UPOS").includes("ADV")
+            )
+              continue;
             // Inflected phrase forms must agree with the sentence.
             if (
-              candidate.phrasePartsOfSpeech &&
+              (candidate.phrasePartsOfSpeech || candidate.nominalAttachment) &&
               !phraseMatchesPartOfSpeech(
                 candidate.phrasePartsOfSpeech,
                 dictionaryTagValues(word.meanings, "UPOS"),
@@ -622,18 +594,22 @@ export async function scanTexts(
       }
       const surface = text.slice(candidate.start, candidate.end);
       if (language === "de")
-        words = preferAttestedLemmas(
+        words = rankGermanWords(
           words,
-          candidate.analysis?.parserLemma,
+          surface,
           matches.get(normalize(surface))?.words ?? [],
+          {
+            parserLemma: candidate.analysis?.parserLemma,
+            verb: partsOfSpeech?.includes("VERB"),
+            local: candidate.hint?.occurrence.local,
+          },
         );
-      preferPluralHeadword(words, surface);
       end = candidate.end;
       const match = {
         start: candidate.start,
         end: candidate.end,
         encounterKey,
-        related: candidate.analysis?.related,
+        related: candidate.analysis?.related ?? candidate.hint?.related,
         properName: candidate.analysis?.properName,
       };
       if (onMatch) {
@@ -653,7 +629,8 @@ export async function scanTexts(
       spans.push({
         ...match,
         term: candidate.term,
-        occurrence: candidate.analysis?.occurrence,
+        occurrence:
+          candidate.analysis?.occurrence ?? candidate.hint?.occurrence,
         compoundPart: candidate.compoundPart,
         ids: words.map((w) => w.id),
         candidates: wordCandidates,

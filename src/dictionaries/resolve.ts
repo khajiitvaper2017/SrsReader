@@ -22,11 +22,11 @@ import type { Occurrence } from "@/languages/analysis";
 import { numberSpellout } from "@/languages/number-spellout";
 import { listDictionaries } from "@/dictionaries/storage";
 import { dictionaryDisplay, displayedWords } from "@/dictionaries/display";
+import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import {
-  dictionaryTagValues,
-  preferAttestedLemmas,
-  preferPluralHeadword,
-} from "@/dictionaries/grammar";
+  preferGermanSense,
+  rankGermanWords,
+} from "@/dictionaries/german-ranking";
 import { wordId } from "@/vocabulary/model";
 import { applyDefinitionOverrides } from "@/vocabulary/definitions";
 
@@ -48,12 +48,14 @@ export async function lookup(
   const lookupTerm =
     settings.studyLanguage === "cs" ? normalizeCzechReflexive(term) : term;
   const contextual = await occurrenceAnalysis(occurrence, term);
+  const local = settings.studyLanguage === "de" ? occurrence?.local : undefined;
+  const localTerms = local ? [local.form] : [];
   const separable = contextual?.separableVerb;
   const [matches, dictionaries] = await Promise.all([
     lookupMany(
       [
         ...new Set([
-          ...(contextual?.terms || []),
+          ...(contextual?.terms || localTerms),
           ...(separable?.terms || []),
           lookupTerm,
         ]),
@@ -66,7 +68,7 @@ export async function lookup(
     !!separable && !matches.get(normalize(separable.lemma))?.words.length;
   const terms = [
     ...new Set([
-      ...((unattested ? separable.terms : contextual?.terms) || []),
+      ...((unattested ? separable.terms : contextual?.terms) || localTerms),
       lookupTerm,
     ]),
   ];
@@ -185,23 +187,33 @@ export async function lookup(
       (word) => (word ? [[word.id, word] as const] : []),
     ),
   );
-  result.words = preferPluralHeadword(
-    preferAttestedLemmas(
-      displayedWords(
-        result.words,
-        settings,
-        dictionaries,
-        bases.length ? bases : [lookupTerm],
-        saved,
-      ),
-      settings.studyLanguage === "de" ? contextual?.parserLemma : undefined,
+  result.words = displayedWords(
+    result.words,
+    settings,
+    dictionaries,
+    bases.length ? bases : local ? terms : [lookupTerm],
+    saved,
+  );
+  if (settings.studyLanguage === "de")
+    result.words = rankGermanWords(
+      result.words,
+      lookupTerm,
       matches.get(normalize(lookupTerm))?.words ?? [],
-    ),
-    lookupTerm,
-  ).map((word) => ({
+      {
+        parserLemma: contextual?.parserLemma,
+        verb: baseTokens.some((token) => token.upos === "VERB"),
+        local,
+      },
+    );
+  result.words = result.words.map((word) => ({
     ...word,
     meanings: applyDefinitionOverrides(word.meanings, saved.get(word.id)),
   }));
+  if (local?.senseGender) {
+    for (const word of result.words)
+      if (word.lemma === local.lemma)
+        word.meanings = preferGermanSense(word.meanings, local.senseGender);
+  }
   const germanNoun =
     settings.studyLanguage === "de" &&
     baseTokens.some((token) => token.upos === "NOUN" || token.upos === "PROPN");

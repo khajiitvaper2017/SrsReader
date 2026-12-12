@@ -1,7 +1,9 @@
-import { ensureReaderCard } from "@/cards/storage";
+import { readerNoteType } from "@/cards/defaults";
+import { saveCardStyles } from "@/cards/styles";
+import { prepareReaderCard } from "@/cards/storage";
 import { lookupMany } from "@/dictionaries/lookup";
 import { normalize } from "@/languages/text";
-import { cacheContext } from "@/examples/sentences";
+import { cacheContexts } from "@/examples/sentences";
 import type { MiningWord } from "@/mining/analysis";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
@@ -10,8 +12,8 @@ import { getSettings } from "@/settings/store";
 import { t } from "@/shared/i18n/i18n";
 import type { Deck } from "@/srs/deck-model";
 import { deckTree } from "@/srs/deck-tree";
-import { freshWord } from "@/vocabulary/service";
-import { dictionaryRevisions, snapshot } from "@/vocabulary/snapshot";
+import { freshWordFromSnapshot } from "@/vocabulary/service";
+import { dictionaryRevisions, snapshotInPlace } from "@/vocabulary/snapshot";
 import { wordWriteTables } from "@/vocabulary/storage";
 
 export const miningSplits = ["none", "source", "dictionary", "part"] as const;
@@ -54,6 +56,100 @@ export function miningGroups(words: MiningWord[], split: MiningSplit) {
 
 export type MiningGroup = ReturnType<typeof miningGroups>[number];
 
+const batchSize = 200;
+
+async function freshEntries<T extends { word: { id: string } }>(batch: T[]) {
+  const saved = await db.vocabulary.bulkGet(batch.map(({ word }) => word.id));
+  return batch.filter((_, index) => !saved[index]);
+}
+
+async function loadDefinitions(batch: MiningWord[], language: string) {
+  const fresh = await freshEntries(batch);
+  if (!fresh.length) return [];
+  // headwordsOnly bypasses the lookup cache, so this batch owns its
+  // definitions and can embed images without cloning the entire tree.
+  const definitions = await lookupMany(
+    fresh.map(({ word }) => word.lemma),
+    language,
+    false,
+    true,
+    undefined,
+    { headwordsOnly: true },
+  );
+  return fresh.flatMap(({ word, encounter }) => {
+    const resolved = definitions
+      .get(normalize(word.lemma))
+      ?.words.find((w) => w.id === word.id);
+    return resolved?.meanings.some((m) => m.tags !== "ipa")
+      ? [{ resolved, encounter }]
+      : [];
+  });
+}
+
+async function prepareGroups(
+  groups: MiningGroup[],
+  language: string,
+  nativeLanguage: string,
+  created: number,
+) {
+  const revisions = await dictionaryRevisions();
+  const scopedStyles = new Map<string, string>();
+  const seen = new Set<string>();
+  const prepared = [];
+  for (const group of groups) {
+    const records = [];
+    let batch = await loadDefinitions(
+      group.words.slice(0, batchSize),
+      language,
+    );
+    for (let offset = batchSize; ; offset += batchSize) {
+      // Start the next dictionary read while rendering the current batch.
+      // Keep the extra memory bounded, including on phones.
+      const [next, rendered] = await Promise.all([
+        offset < group.words.length
+          ? loadDefinitions(
+              group.words.slice(offset, offset + batchSize),
+              language,
+            )
+          : undefined,
+        render(batch),
+      ]);
+      records.push(...rendered);
+      if (!next) break;
+      batch = next;
+    }
+    prepared.push({ label: group.label, records });
+  }
+  async function render(batch: Awaited<ReturnType<typeof loadDefinitions>>) {
+    const records = [];
+    for (const { resolved, encounter } of batch) {
+      if (seen.has(resolved.id)) continue;
+      const saved = freshWordFromSnapshot(
+        await snapshotInPlace(resolved, revisions),
+      );
+      const { note, card, assets, styles } = await prepareReaderCard(
+        saved,
+        encounter,
+        created,
+        nativeLanguage,
+        scopedStyles,
+      );
+      saved.readingCardId = card.id;
+      records.push({
+        word: saved,
+        context: encounter.context,
+        note,
+        card,
+        assets,
+        styles,
+      });
+      seen.add(resolved.id);
+    }
+    return records;
+  }
+  return prepared;
+}
+
 export async function saveMiningDeck(
   name: string,
   language: string,
@@ -64,7 +160,8 @@ export async function saveMiningDeck(
   if (!name || name.length > 200 || name.includes("::") || /\p{Cc}/u.test(name))
     throw new Error(t("study_deck_name_invalid"));
   const result = await srsWrite(async () => {
-    if (!(await getSettings()).studyLanguages.includes(language))
+    const settings = await getSettings();
+    if (!settings.studyLanguages.includes(language))
       throw new Error(t("mining_language_unavailable"));
     const created = Date.now();
     const root: Deck = {
@@ -74,31 +171,12 @@ export async function saveMiningDeck(
       parentId: null,
       created,
     };
-    const prepared = await Promise.all(
-      groups.map(async (group) => {
-        const entries = [];
-        for (let offset = 0; offset < group.words.length; offset += 100) {
-          const batch = group.words.slice(offset, offset + 100);
-          const saved = await db.vocabulary.bulkGet(
-            batch.map(({ word }) => word.id),
-          );
-          const fresh = batch.filter((_, index) => !saved[index]);
-          const definitions = await lookupMany(
-            fresh.map(({ word }) => word.lemma),
-            language,
-            false,
-          );
-          const revisions = await dictionaryRevisions();
-          for (const entry of fresh) {
-            const word = definitions
-              .get(normalize(entry.word.lemma))
-              ?.words.find((word) => word.id === entry.word.id);
-            if (word?.meanings.some((meaning) => meaning.tags !== "ipa"))
-              entries.push({ ...entry, word: await snapshot(word, revisions) });
-          }
-        }
-        return { ...group, words: entries };
-      }),
+    // Media reads, hashing and rendering must finish before the atomic write.
+    const prepared = await prepareGroups(
+      groups,
+      language,
+      settings.nativeLanguage,
+      created,
     );
     return db.transaction("rw", [...wordWriteTables(), db.decks], async () => {
       const decks = await db.decks.where("language").equals(language).toArray();
@@ -109,6 +187,7 @@ export async function saveMiningDeck(
       )
         throw new Error(t("study_deck_name_exists"));
 
+      const styles = new Map<string, string>();
       let count = 0;
       for (const group of prepared) {
         const deck =
@@ -121,19 +200,33 @@ export async function saveMiningDeck(
                 parentId: root.id,
               };
         let added = 0;
-        for (const { word, encounter } of group.words) {
-          if (await db.vocabulary.get(word.id)) continue;
-          const saved = freshWord(word);
-          await db.vocabulary.add(saved);
-          await cacheContext(word, encounter.context);
-          const card = await ensureReaderCard(saved, encounter, created);
-          await db.cards.update(card.id, { deckId: deck.id });
-          added++;
+        for (
+          let offset = 0;
+          offset < group.records.length;
+          offset += batchSize
+        ) {
+          // Another tab may have saved a word while its definitions were loading.
+          const records = await freshEntries(
+            group.records.slice(offset, offset + batchSize),
+          );
+          if (!records.length) continue;
+          for (const { card, styles: sections } of records) {
+            card.deckId = deck.id;
+            for (const [key, css] of sections) styles.set(key, css);
+          }
+          await db.vocabulary.bulkAdd(records.map((r) => r.word));
+          await db.notes.bulkAdd(records.map((r) => r.note));
+          await db.cards.bulkAdd(records.map((r) => r.card));
+          const assets = records.flatMap((r) => r.assets);
+          if (assets.length) await db.cardAssets.bulkPut(assets);
+          await cacheContexts(records);
+          added += records.length;
         }
         if (added && deck !== root) await db.decks.add(deck);
         count += added;
       }
       if (!count) throw new Error(t("mining_no_new_words"));
+      await saveCardStyles(readerNoteType(), styles);
       await db.decks.add(root);
       return { deck: root, count };
     });

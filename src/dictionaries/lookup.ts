@@ -1,12 +1,11 @@
-import type {
-  Dictionary,
-  Entry,
-  EntryMatch,
-  LookupResult,
-  LookupWord,
-} from "@/dictionaries/model";
+import type { Entry, LookupResult, LookupWord } from "@/dictionaries/model";
 import { matchGermanCompounds } from "@/dictionaries/german-compounds";
-import { indexPhrases, type PhraseIndex } from "@/dictionaries/phrase-index";
+import {
+  clearPhraseCache,
+  fetchTerms,
+  type LookupEntry,
+  type MiningLookupCache,
+} from "@/dictionaries/lookup-rows";
 import { lookupIpa } from "@/dictionaries/ipa";
 import { nechybujteCacheKey } from "@/dictionaries/nechybujte";
 import { isOnlineDictionary, mergeOnline } from "@/dictionaries/online";
@@ -18,14 +17,21 @@ import {
 } from "@/languages/parsing-rules";
 import { folded, joinedGermanCompound, normalize } from "@/languages/text";
 import { db } from "@/platform/database/db";
-import { wordId } from "@/vocabulary/model";
+import { wordId, type Vocabulary } from "@/vocabulary/model";
 import { germanArticleSpellings, germanNounField } from "@/cards/noun-article";
 import { getSettings } from "@/settings/store";
 import { listDictionaries } from "@/dictionaries/storage";
 import { displayedMeanings } from "@/dictionaries/display";
 import { applyDefinitionOverrides, meaningKey } from "@/vocabulary/definitions";
 
-type LookupEntry = Omit<Entry, "sequence"> & { defined: boolean };
+function hasDefinition(entry: LookupEntry, rows: LookupEntry[]) {
+  return rows.some(
+    (candidate) =>
+      candidate.defined &&
+      candidate.key === entry.key &&
+      candidate.reading === entry.reading,
+  );
+}
 
 function isLookupReference(
   entry: LookupEntry,
@@ -51,115 +57,15 @@ function isLookupReference(
 let lookupCache = new Map<string, LookupResult>();
 // Prefix probes should not evict ordinary word lookups.
 let compoundCache = new Map<string, LookupResult>();
-let phraseCache = { size: 0, rowsByKey: new Map<string, PhraseIndex>() };
-const phraseCacheLimit = 50_000;
 
 export function clearLookupCache() {
   lookupCache = new Map();
   compoundCache = new Map();
-  phraseCache = { size: 0, rowsByKey: new Map() };
+  clearPhraseCache();
 }
 export async function activeDictionaries(language: string) {
   return (await db.dictionaries.orderBy("order").toArray()).filter(
     (d) => d.enabled && d.language === language && d.count > 0,
-  );
-}
-
-export async function lookupPhrases(revisions: string[], firstWords: string[]) {
-  const current = phraseCache;
-  const keys = revisions
-    .flatMap((revision) => firstWords.map((word) => [revision, word]))
-    .sort((a, b) => indexedDB.cmp(a, b));
-  const rows: PhraseIndex[] = [];
-  const misses = keys.flatMap((key, index) => {
-    const id = JSON.stringify(key);
-    const cached = current.rowsByKey.get(id);
-    if (!cached) return [{ id, key, index }];
-    current.rowsByKey.delete(id);
-    current.rowsByKey.set(id, cached);
-    rows[index] = cached;
-    return [];
-  });
-  let databaseRows = 0;
-  if (misses.length) {
-    const loaded = await db.transaction("r", db.phrases, () =>
-      Promise.all(
-        misses.map(({ key }) =>
-          db.phrases.where("[revisionId+first]").equals(key).toArray(),
-        ),
-      ),
-    );
-    for (const [i, { id, index: position }] of misses.entries()) {
-      const phrases = loaded[i]!;
-      const index = indexPhrases(phrases);
-      rows[position] = index;
-      databaseRows += phrases.length;
-      const size = index.count + 1;
-      if (size > phraseCacheLimit || current.rowsByKey.has(id)) continue;
-      while (current.size + size > phraseCacheLimit) {
-        const [oldest, evicted] = current.rowsByKey.entries().next().value!;
-        current.rowsByKey.delete(oldest);
-        current.size -= evicted.count + 1;
-      }
-      current.rowsByKey.set(id, index);
-      current.size += size;
-    }
-  }
-  const byFirst = new Map<string, PhraseIndex[]>();
-  let phraseRows = 0;
-  for (const [i, index] of rows.entries()) {
-    if (!index.prefixes.size) continue;
-    const first = keys[i]![1]!;
-    const indexes = byFirst.get(first) ?? [];
-    indexes.push(index);
-    byFirst.set(first, indexes);
-    phraseRows += index.count;
-  }
-  return { byFirst, phraseRows, databaseRows };
-}
-
-async function fetchTerms(
-  terms: string[],
-  dictionaries: Dictionary[],
-  language: string,
-  withDefinitions: boolean,
-) {
-  const keys = [...new Set(terms.map((t) => folded(t, language)))];
-  const table = withDefinitions ? db.entries : db.entryMatches;
-  const indexKeys = dictionaries
-    .flatMap((dictionary) => keys.map((key) => [dictionary.revisionId, key]))
-    .sort((a, b) => indexedDB.cmp(a, b));
-  const rows = (
-    await db.transaction("r", table, () =>
-      Promise.all(
-        indexKeys.map((key) =>
-          table.where("[revisionId+folded]").equals(key).toArray(),
-        ),
-      ),
-    )
-  ).flat();
-  const entries: LookupEntry[] = rows.map((entry) => ({
-    ...entry,
-    defined: withDefinitions
-      ? entry.definitions.some((definition) => !Array.isArray(definition))
-      : (entry as EntryMatch).defined,
-  }));
-  const groups = new Map<string, LookupEntry[]>();
-  for (const entry of entries) {
-    const group = groups.get(entry.folded) || [];
-    group.push(entry);
-    groups.set(entry.folded, group);
-  }
-  return new Map(
-    terms.map((term) => {
-      const key = normalize(term);
-      const rows = groups.get(folded(key, language)) || [];
-      if (language === "de") {
-        const exact = rows.filter((entry) => entry.key === key);
-        if (exact.length) return [key, exact];
-      }
-      return [key, rows];
-    }),
   );
 }
 
@@ -176,18 +82,22 @@ async function dictionaryLookup(
   withDefinitions: boolean,
   timing: DictionaryLookupTiming | undefined,
   cache: Map<string, LookupResult>,
+  headwordsOnly: boolean,
+  miningCache?: MiningLookupCache,
 ): Promise<Map<string, LookupResult>> {
   const results = new Map<string, LookupResult>();
-  const missing = terms.filter((term) => {
-    const hit = cache.get(
-      JSON.stringify([language, term, localAnalysis, withDefinitions]),
-    );
-    if (hit) {
-      results.set(term, hit);
-      return false;
-    }
-    return true;
-  });
+  const missing = headwordsOnly
+    ? terms
+    : terms.filter((term) => {
+        const hit = cache.get(
+          JSON.stringify([language, term, localAnalysis, withDefinitions]),
+        );
+        if (hit) {
+          results.set(term, hit);
+          return false;
+        }
+        return true;
+      });
   if (!missing.length) return results;
   const dictionaries = await activeDictionaries(language);
   if (!dictionaries.length) return results;
@@ -198,6 +108,7 @@ async function dictionaryLookup(
       dictionaries,
       language,
       withDefinitions,
+      miningCache,
     );
     if (timing) {
       timing.entryQueryMs += performance.now() - started;
@@ -229,6 +140,9 @@ async function dictionaryLookup(
           if (!graph.has(candidate.term)) refs.add(candidate.term);
       }
       for (const entry of rows) {
+        // Mining has already selected a headword. Only unresolved references
+        // can contribute definitions to that same spelling and reading.
+        if (headwordsOnly && hasDefinition(entry, rows)) continue;
         for (const definition of entry.definitions)
           if (isLookupReference(entry, definition, rows)) {
             const target = normalize(definition[0]);
@@ -240,6 +154,7 @@ async function dictionaryLookup(
     if (frontier.length)
       for (const [key, value] of await readEntries(frontier))
         graph.set(key, value);
+    if (headwordsOnly) break;
   }
   const dictionaryByRevision = new Map(
     dictionaries.map((d) => [d.revisionId, d]),
@@ -290,12 +205,7 @@ async function dictionaryLookup(
           !Array.isArray(definition)
             ? [definition]
             : isLookupReference(entry, definition, rows) &&
-                !rows.some(
-                  (candidate) =>
-                    candidate.defined &&
-                    candidate.key === entry.key &&
-                    candidate.reading === entry.reading,
-                ) &&
+                !hasDefinition(entry, rows) &&
                 !graph.get(normalize(definition[0]))?.length
               ? [
                   [definition[1].join(", "), definition[0]]
@@ -332,6 +242,7 @@ async function dictionaryLookup(
           });
           resolved.set(id, word);
         }
+        if (headwordsOnly) continue;
         for (const definition of entry.definitions)
           if (isLookupReference(entry, definition, rows)) {
             const target = normalize(definition[0]);
@@ -366,6 +277,7 @@ async function dictionaryLookup(
       unresolved: [...unresolved],
     };
     results.set(term, value);
+    if (headwordsOnly) continue;
     if (cache.size >= 1000) cache.delete(cache.keys().next().value!);
     cache.set(
       JSON.stringify([language, term, localAnalysis, withDefinitions]),
@@ -381,7 +293,17 @@ export async function lookupMany(
   localAnalysis = true,
   withDefinitions = true,
   timing?: DictionaryLookupTiming,
-  cache = lookupCache,
+  {
+    cache = lookupCache,
+    headwordsOnly = false,
+    miningCache,
+    vocabulary,
+  }: {
+    cache?: Map<string, LookupResult>;
+    headwordsOnly?: boolean;
+    miningCache?: MiningLookupCache;
+    vocabulary?: Map<string, Vocabulary>;
+  } = {},
 ): Promise<Map<string, LookupResult>> {
   // Different readings can share a spelling. Merge saved definitions once per key.
   terms = [...new Set(terms.map(normalize))];
@@ -403,6 +325,8 @@ export async function lookupMany(
       withDefinitions,
       timing,
       cache,
+      headwordsOnly,
+      miningCache,
     ),
   ]);
   const lemmas = [
@@ -432,6 +356,10 @@ export async function lookupMany(
       : [],
   );
   if (timing) timing.savedWordQueryMs += performance.now() - savedQueryStarted;
+  // The reader already needs all saved readings for these lemmas.
+  // Reuse that result instead of fetching every candidate ID again.
+  if (vocabulary)
+    for (const word of savedEntries) vocabulary.set(word.id, word);
   const byId = new Map(savedEntries.map((word) => [word.id, word]));
   const byLemma = new Map<string, typeof savedEntries>();
   for (const word of savedEntries) {
@@ -565,9 +493,13 @@ export async function lookupMany(
 export async function lookupGermanCompounds(
   terms: string[],
   timing?: DictionaryLookupTiming,
+  automatic = false,
 ) {
-  return matchGermanCompounds(terms, (parts) =>
-    lookupMany(parts, "de", false, false, timing, compoundCache),
+  return matchGermanCompounds(
+    terms,
+    (parts) =>
+      lookupMany(parts, "de", false, false, timing, { cache: compoundCache }),
+    automatic,
   );
 }
 

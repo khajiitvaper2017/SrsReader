@@ -6,7 +6,7 @@ export function phraseMatchesPartOfSpeech(
 ) {
   // An article or a preposition attached to a following noun is not a verb particle.
   if (
-    inflected &&
+    (inflected || !parsed) &&
     nominalAttachment &&
     expected.length &&
     expected.every((pos) => pos === "VERB" || pos === "AUX")

@@ -18,6 +18,7 @@ import { folded } from "@/languages/text";
 import { getSettings } from "@/settings/store";
 import type { Settings } from "@/settings/model";
 
+const retryInterval = 10 * 60 * 1000;
 const readerBudget = 512 * 1024;
 const miningBudget = 16 * 1024;
 const timeoutMs = 30_000;
@@ -230,7 +231,7 @@ async function requestBatch(
     const local = groups[index]!;
     if (local.length) record.analysis = { sentences: local };
     if (attempted && (bulk ? !hasFullAnalysis(record) : !record.analysis)) {
-      record.retryAt = Date.now() + 10 * 60 * 1000;
+      record.retryAt = Date.now() + retryInterval;
       unresolved.push(record);
     }
   }
@@ -314,6 +315,15 @@ export async function analyzeTexts(
     if (pending) {
       if (timing) timing.sharedChunks++;
       results.set(record.text, pending);
+      continue;
+    }
+    // Keep cached analyses available offline, and don't start a retry
+    // loop or persist a failed request for text we never sent.
+    if (globalThis.navigator?.onLine === false) {
+      results.set(
+        record.text,
+        Promise.resolve({ ...record, retryAt: Date.now() + retryInterval }),
+      );
       continue;
     }
     const length = encoder.encode(record.text).length + 2;
@@ -470,7 +480,7 @@ export async function occurrenceAnalysis(
   occurrence: Occurrence | undefined,
   surface: string,
 ) {
-  if (!occurrence) return;
+  if (!occurrence || occurrence.local) return;
   const record = await db.analyses.get(occurrence.key);
   if (!record) return;
   const splitAbbreviation =

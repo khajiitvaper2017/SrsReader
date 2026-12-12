@@ -2,12 +2,22 @@ import { multiwordRange } from "@/languages/conllu";
 import { z } from "zod";
 import { cardEncounterKey, grammarFeatures } from "@/cards/encounter-key";
 
-export const occurrenceSchema = z.object({
-  key: z.string().length(64),
-  start: z.number().int().nonnegative(),
-  end: z.number().int().positive(),
-  phrases: z.array(z.string().max(1000)).optional(),
-});
+export const occurrenceSchema = z
+  .object({
+    // Local hints are scoped to one scan and never stored as UDPipe analyses.
+    key: z.string().length(64).or(z.uuid()),
+    local: z
+      .object({
+        lemma: z.string().min(1).max(1000),
+        form: z.string().min(1).max(1000),
+        senseGender: z.enum(["Masc", "Fem", "Neut"]).optional(),
+      })
+      .optional(),
+    start: z.number().int().nonnegative(),
+    end: z.number().int().positive(),
+    phrases: z.array(z.string().max(1000)).optional(),
+  })
+  .refine(({ key, local }) => (local ? key.length === 36 : key.length === 64));
 export type Occurrence = z.infer<typeof occurrenceSchema>;
 
 export type AnalysisToken = {
@@ -325,7 +335,21 @@ export function normalizeTokens(
         }
         if (token.upos === "AUX" && lemma === "isein") lemma = "sein";
         // UDPipe reads "weiß"/"weißt" as rare "weißen" (to whitewash) instead of "wissen".
-        if (lemma === "weißen" && /^weißt?$/iu.test(form)) lemma = "wissen";
+        if (
+          lemma === "weißen" &&
+          /^weißt?$/iu.test(form) &&
+          !(
+            token.feats.Person === "3" &&
+            /t$/u.test(form) &&
+            sentence.tokens.some(
+              (subject) =>
+                subject.head === token.id &&
+                subject.deprel === "nsubj" &&
+                subject.lemma !== "du",
+            )
+          )
+        )
+          lemma = "wissen";
         lemma = germanEszett(form, lemma);
         // An attributive present participle ("angehender") is its own
         // adjective ("angehend"), not the infinitive UDPipe returns.

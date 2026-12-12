@@ -18,7 +18,7 @@ export async function resolveCardEncounter(
     pos: "",
     feats: {},
   };
-  if (!occurrence) return encounter;
+  if (!occurrence || occurrence.local) return encounter;
   const record = await db.analyses.get(occurrence.key);
   const offset = occurrence.start - encounter.context.start;
   if (

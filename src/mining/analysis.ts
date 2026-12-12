@@ -1,5 +1,6 @@
 import type { CardEncounter } from "@/cards/model";
 import type { SurfaceAnalysis } from "@/languages/analysis";
+import { miningLookupCache } from "@/dictionaries/lookup-rows";
 import { wordFrequencyRanks } from "@/dictionaries/frequency";
 import { dictionaryTagValues } from "@/dictionaries/grammar";
 import { isProperNameMeaning, type LookupWord } from "@/dictionaries/model";
@@ -23,7 +24,6 @@ export type MiningWord = {
 };
 
 const blockSize = 4_000;
-const batchSize = 3;
 
 function* textBlocks(text: string, language: string) {
   let block = "";
@@ -44,6 +44,40 @@ function* textBlocks(text: string, language: string) {
   if (block) yield block;
 }
 
+// Keep ambiguous expansions available in the reader. Initials, footnote
+// numbers and name variants are poor evidence for teaching a new word.
+function uncertainGermanMatch(
+  word: LookupWord,
+  text: string,
+  start: number,
+  end: number,
+) {
+  const surface = text.slice(start, end);
+  // English titles often contain German homographs ("Bank of ...").
+  // Only skip the adjacent title words, keeping the rest of the sentence.
+  if (
+    /^[A-Z][a-z]+$/u.test(surface) &&
+    (/^[ \t]+(?:of|for|and|or|to)[ \t]+[A-Z][a-z]/u.test(text.slice(end)) ||
+      /[A-Z][a-z]+[ \t]+(?:of|for|and|or|to)[ \t]+$/u.test(
+        text.slice(Math.max(0, start - 48), start),
+      ))
+  )
+    return true;
+  if (/^(?:\d+|\p{Lu}\.|[IVXLCDM]+\.)$/u.test(surface)) return true;
+  if (
+    word.forms.includes("abbreviation") &&
+    !surface.endsWith(".") &&
+    !/^[A-ZÄÖÜ]{2,}$/u.test(surface)
+  )
+    return true;
+  if (
+    word.forms.includes("variant") &&
+    word.meanings.every(isProperNameMeaning)
+  )
+    return true;
+  return false;
+}
+
 export async function analyzeMiningSource(
   source: MiningSource,
   language: string,
@@ -56,6 +90,8 @@ export async function analyzeMiningSource(
   const text = miningText(source.text, language);
   const model = await availableUdpipeModel(settings, language);
   const blocks = [...textBlocks(text, language)];
+  const batchSize = model ? 3 : 8;
+  const miningCache = miningLookupCache();
   const batches = Array.from(
     { length: Math.ceil(blocks.length / batchSize) },
     (_, index) => blocks.slice(index * batchSize, (index + 1) * batchSize),
@@ -103,6 +139,7 @@ export async function analyzeMiningSource(
       logScanWarning,
       dictionaryScanTiming(),
       {
+        miningCache,
         onMatch(index, span, match, analysis) {
           if (
             !match.meanings.some((meaning) => meaning.tags !== "ipa") ||
@@ -111,6 +148,11 @@ export async function analyzeMiningSource(
           )
             return;
 
+          if (
+            language === "de" &&
+            uncertainGermanMatch(match, batch[index]!, span.start, span.end)
+          )
+            return;
           // Separable verb components can refer to the same occurrence.
           const position = Math.min(
             span.start,
@@ -121,7 +163,18 @@ export async function analyzeMiningSource(
           counted[index]!.add(key);
 
           const previous = words.get(match.id);
-          if (previous) {
+          // "sein" shares one dictionary ID for the verb and possessive.
+          // For the verb card prefer an unambiguous example if one appears.
+          const replacePossessive =
+            previous &&
+            language === "de" &&
+            match.lemma === "sein" &&
+            previous.part === "VERB" &&
+            /^seine[nmrs]?$/iu.test(previous.encounter.context.surface) &&
+            /^(?:bin|bist|ist|sind|seid|war|waren)$/iu.test(
+              batch[index]!.slice(span.start, span.end),
+            );
+          if (previous && !replacePossessive) {
             previous.count++;
             return;
           }
@@ -171,7 +224,7 @@ export async function analyzeMiningSource(
               dictionaryParts[0] ||
               (/\s/u.test(match.lemma) ? "PHRASE" : ""),
             properName,
-            count: 1,
+            count: (previous?.count ?? 0) + 1,
           });
         },
       },

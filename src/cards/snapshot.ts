@@ -224,7 +224,13 @@ export async function prepareDictionarySnapshot(
     namespace = word.id,
     allowMissingMedia = false,
     live = false,
-  }: { namespace?: string; allowMissingMedia?: boolean; live?: boolean } = {},
+    scopedStyles,
+  }: {
+    scopedStyles?: Map<string, string>;
+    namespace?: string;
+    allowMissingMedia?: boolean;
+    live?: boolean;
+  } = {},
 ) {
   const images = new Map<string, { dictionaryId: string; path: string }>();
   const meanings = word.meanings.filter(
@@ -238,12 +244,23 @@ export async function prepareDictionarySnapshot(
   for (const dictionaryId of new Set(
     meanings.map((meaning) => meaning.dictionaryId),
   )) {
-    const dictionary = await db.dictionaries.get(dictionaryId);
-    if (!dictionary?.styles) continue;
-    const scoped = scopeCss(
-      dictionary.styles,
-      `[data-dictionary="${dictionaryId.replace(/["\\\n\r]/g, (char) => `\\${char.codePointAt(0)!.toString(16)} `)}"]`,
-    );
+    let scoped = scopedStyles?.get(dictionaryId);
+    if (scoped === undefined) {
+      const css = (await db.dictionaries.get(dictionaryId))?.styles;
+      scoped = css
+        ? scopeCss(
+            css,
+            `[data-dictionary="${dictionaryId.replace(/["\\\n\r]/g, (char) => `\\${char.codePointAt(0)!.toString(16)} `)}"]`,
+          )
+        : "";
+      scopedStyles?.set(dictionaryId, scoped);
+    }
+    // Resolve media separately for each note's asset namespace.
+    if (!scoped) continue;
+    if (!/url\(/i.test(scoped)) {
+      styles.set(dictionaryId, scoped);
+      continue;
+    }
     styles.set(
       dictionaryId,
       scoped.replace(

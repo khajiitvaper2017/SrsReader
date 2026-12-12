@@ -139,8 +139,15 @@ export async function getWord(id: string, encounter?: CardEncounter) {
     await projectWords([await db.vocabulary.get(id)], true, encounter)
   )[0];
 }
-export async function getWords(ids: string[]) {
-  return projectWords(await db.vocabulary.bulkGet(ids));
+export async function getWords(
+  ids: string[],
+  vocabulary?: ReadonlyMap<string, Vocabulary>,
+) {
+  return projectWords(
+    vocabulary
+      ? ids.map((id) => vocabulary.get(id))
+      : await db.vocabulary.bulkGet(ids),
+  );
 }
 export async function languageWords(language: string) {
   return (

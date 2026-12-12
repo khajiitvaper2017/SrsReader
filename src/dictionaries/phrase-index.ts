@@ -1,4 +1,3 @@
-import type { Phrase } from "@/dictionaries/model";
 import {
   collapseWhitespace,
   folded,
@@ -23,15 +22,15 @@ function prefix(text: string) {
   return /^\S+\s+\S/u.exec(text)?.[0].replace(/\s+/u, " ") || "";
 }
 
-export function indexPhrases(rows: Phrase[]): PhraseIndex {
+export function indexPhrases(texts: string[]): PhraseIndex {
   const prefixes = new Map<string, IndexedPhrase[]>();
-  for (const [order, { text }] of rows.entries()) {
+  for (const [order, text] of texts.entries()) {
     const key = prefix(text);
     const list = prefixes.get(key) ?? [];
     list.push({ text, literal: text.trimEnd().replace(/\s+/gu, " "), order });
     prefixes.set(key, list);
   }
-  return { count: rows.length, prefixes };
+  return { count: texts.length, prefixes };
 }
 
 function candidates({ prefixes }: PhraseIndex, key: string) {

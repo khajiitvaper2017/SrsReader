@@ -11,7 +11,7 @@ import { dailyCounts } from "@/srs/workload";
 import { queueEntries } from "@/srs/queue-entries";
 import { deckQueueScope } from "@/srs/deck-queue";
 import type { Vocabulary } from "@/vocabulary/model";
-import { freshWord } from "@/vocabulary/service";
+import { freshWord, freshWordFromSnapshot } from "@/vocabulary/service";
 import { dictionaryRevisions, snapshot } from "@/vocabulary/snapshot";
 import { studyGroups } from "@/srs/deck-words";
 import {
@@ -332,7 +332,7 @@ export async function createFrequencyDeck(
       (!coveredByImport(word) ||
         frequencyGenders(word.language, word.meanings).length > 1)
     ) {
-      const saved = freshWord(await snapshot(word, revisions));
+      const saved = freshWordFromSnapshot(await snapshot(word, revisions));
       saved.mined = false;
       vocabulary.push(saved);
     }

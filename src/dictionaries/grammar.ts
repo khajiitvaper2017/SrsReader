@@ -7,75 +7,9 @@ import {
 import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
 import { grammarFeatures, importedGendersMatch } from "@/cards/encounter-key";
 import { t } from "@/shared/i18n/i18n";
-import { folded, normalize } from "@/languages/text";
+import { dictionaryTagValues, tagFeatures } from "@/dictionaries/grammar-tags";
 
-const tagFeatures = new Map<string, [string, string[]]>(
-  [
-    ["UPOS", "NOUN,PROPN", "n noun s substantiv"],
-    ["UPOS", "PROPN", "propn proper-noun"],
-    ["UPOS", "VERB,AUX", "v verb"],
-    ["UPOS", "ADJ", "adj adjective"],
-    ["UPOS", "ADV", "adv adverb"],
-    ["UPOS", "PRON,DET", "pron pronoun"],
-    ["UPOS", "DET", "det determiner"],
-    ["UPOS", "ADP", "prep preposition postposition"],
-    ["UPOS", "CCONJ,SCONJ", "conj conjunction"],
-    ["UPOS", "NUM", "num numeral"],
-    ["UPOS", "INTJ", "int interj interjection intj"],
-    ["UPOS", "PART", "particle ptkl"],
-    ["Animacy", "Anim", "anim animate"],
-    ["Animacy", "Inan", "inanim inanimate"],
-    ["Gender", "Masc", "m masc masculine mask"],
-    ["Gender", "Fem", "f fem feminine"],
-    ["Gender", "Neut", "neut neuter"],
-    ["Aspect", "Imp", "impf imperfective"],
-    ["Aspect", "Perf", "pf perfective"],
-    ["Number", "Sing", "sg singular"],
-    ["Number", "Plur", "pl plural"],
-    ["Case", "Nom", "nom nominative"],
-    ["Case", "Gen", "gen genitive"],
-    ["Case", "Dat", "dat dative"],
-    ["Case", "Acc", "acc accusative"],
-    ["Case", "Voc", "voc vocative"],
-    ["Case", "Loc", "loc locative"],
-    ["Case", "Ins", "ins instrumental"],
-    ["VerbForm", "Inf", "inf infinitive"],
-    ["VerbForm", "Part", "participle"],
-    ["Voice", "Act", "active"],
-    ["Voice", "Pass", "passive"],
-    ["Tense", "Past", "past"],
-    ["Tense", "Pres", "pres present"],
-    ["Tense", "Fut", "fut future"],
-    ["Mood", "Ind", "ind indicative"],
-    ["Mood", "Cnd", "cond conditional"],
-    ["Mood", "Imp", "imp imperative"],
-    ["Reflex", "Yes", "vr refl reflexive"],
-  ].flatMap(([feature, values, aliases]) =>
-    aliases!.split(" ").map((alias) => [alias, [feature!, values!.split(",")]]),
-  ),
-);
-
-export function dictionaryTagValues(
-  meanings: Pick<Meaning, "dictionaryId" | "tags">[],
-  feature: string,
-): string[] {
-  return [
-    ...new Set(
-      meanings.flatMap((meaning) =>
-        meaningTags(meaning).flatMap((tag) => {
-          const explicit = tag.match(/^([A-Z][\w[\]]*)=(.+)$/u);
-          if (explicit)
-            return explicit[1] === feature ? explicit[2]!.split(",") : [];
-          const rule = tagFeatures.get(tag.toLowerCase());
-          if (rule?.[0] === feature) return rule[1];
-          return feature === "UPOS" && tag.toLowerCase() === "vr"
-            ? ["VERB", "AUX"]
-            : [];
-        }),
-      ),
-    ),
-  ];
-}
+export { dictionaryTagValues };
 
 export function matchesImportedGender(
   meaning: Pick<Meaning, "dictionaryId" | "tags">,
@@ -414,40 +348,4 @@ export function meaningsMatchPartOfSpeech(
     !parsed.length ||
     parsed.some((pos) => !pos || pos === "_" || expected.has(pos))
   );
-}
-
-// A plural-only headword such as "Leute" ranks above its parsed singular.
-export function preferPluralHeadword(words: LookupWord[], surface: string) {
-  const index = words.findIndex(
-    (word) =>
-      word.language === "de" &&
-      normalize(word.lemma) === normalize(surface) &&
-      dictionaryTagValues(word.meanings, "Number").includes("Plur") &&
-      dictionaryTagValues(word.meanings, "UPOS").includes("NOUN"),
-  );
-  if (index > 0) words.unshift(...words.splice(index, 1));
-  return words;
-}
-
-/**
- * Ranks the dictionary's own lemmas for a surface form first when the
- * parser's lemma is not among them: UDPipe guesses lemmas for forms it does
- * not know ("reingekommen" -> "reinnehmen"), while a dictionary that lists
- * the form names its real lemma ("reinkommen").
- */
-export function preferAttestedLemmas(
-  words: LookupWord[],
-  parserLemma: string | undefined,
-  surfaceWords: LookupWord[],
-) {
-  if (!parserLemma || !surfaceWords.length || !words.length) return words;
-  const language = words[0]!.language;
-  const lemma = folded(parserLemma, language);
-  if (surfaceWords.some((word) => folded(word.lemma, language) === lemma))
-    return words;
-  const attested = new Set(surfaceWords.map((word) => word.id));
-  return [
-    ...words.filter((word) => attested.has(word.id)),
-    ...words.filter((word) => !attested.has(word.id)),
-  ];
 }

@@ -1,5 +1,6 @@
 import {
   meaningTags,
+  isProperNameMeaning,
   type LookupResult,
   type LookupWord,
 } from "@/dictionaries/model";
@@ -26,6 +27,7 @@ type GermanCompoundMatch = {
 function* splitGermanCompound(
   term: string,
   lemmas: Map<string, GermanCompoundMatch>,
+  automatic: boolean,
 ): Generator<string[], GermanCompoundPart[]> {
   if (
     !/^[\p{L}\p{M}]+$/u.test(term) &&
@@ -46,6 +48,9 @@ function* splitGermanCompound(
   const hyphens = startsAt.flatMap((start, index) =>
     /[-‐‑]/u.test(term[start - 1] ?? "") ? [index] : [],
   );
+  // Omit short and bound fragments that an automatic scan would discard.
+  const inferred = automatic && !hyphens.length && !suspended;
+  const minimum = inferred ? 3 : 2;
   // Short fragments can be syllable breaks, as in don-au.
   const preferred = new Set(
     hyphens.filter(
@@ -82,7 +87,7 @@ function* splitGermanCompound(
       (end === word.length || preferred.has(end)) &&
       /^\p{Ll}$/u.test(word[start]!);
     const choices: Edge[] = [{ part, end, caseFallback }];
-    if (start > 0)
+    if (start > 0 && !inferred)
       choices.push({
         part: "-" + folded(word.slice(start, end).join(""), "de"),
         end,
@@ -104,8 +109,8 @@ function* splitGermanCompound(
         );
     }
   }
-  for (let split = 2; split <= word.length - 2; split++) {
-    addEdges(0, split, word.length - 2);
+  for (let split = minimum; split <= word.length - minimum; split++) {
+    addEdges(0, split, word.length - minimum);
     addEdges(split, word.length, word.length);
     edges[0]!.push({
       part: folded(word.slice(0, split).join(""), "de") + "-",
@@ -272,11 +277,12 @@ function* splitGermanCompound(
       );
     }),
   );
-  if (firstInterior + 2 > lastInterior)
+  const interior = inferred ? 4 : 2;
+  if (firstInterior + interior > lastInterior)
     return pairs?.paths.length === 1 ? pairs.paths[0]! : [];
 
-  for (let start = firstInterior; start + 2 <= lastInterior; start++) {
-    for (let end = start + 2; end <= lastInterior; end++)
+  for (let start = firstInterior; start + interior <= lastInterior; start++) {
+    for (let end = start + interior; end <= lastInterior; end++)
       addEdges(start, end, lastInterior);
   }
   yield edges.flatMap((choices) => choices.map(({ part }) => part));
@@ -385,12 +391,58 @@ function compoundMatch(
   };
 }
 
+// A lookup can show a speculative decomposition. An automatic scan turns
+// *every* piece into a word, so each one must stand on its own. Hyphens
+// supply explicit boundaries, including short words and suspended stems.
+function supportedSplit(
+  surface: string,
+  parts: GermanCompoundPart[],
+  lexical: Set<string>,
+) {
+  if (!parts.length) return false;
+  if (
+    /[-‐‑]/u.test(surface) &&
+    parts.some(({ start, end }) =>
+      /^(?:der|des|die|das|dem|den|und|oder|von|zu)$/u.test(
+        surface.slice(start, end),
+      ),
+    )
+  )
+    return false;
+  if (
+    /[-‐‑]/u.test(surface) &&
+    parts.every(
+      (part, i) =>
+        !i || /[-‐‑]/u.test(surface.slice(parts[i - 1]!.end, part.start)),
+    )
+  )
+    return true;
+  const head = parts.at(-1)!.term;
+  if (/^\p{Lu}/u.test(surface) !== /^\p{Lu}/u.test(head)) return false;
+  if (
+    /^\p{Ll}/u.test(head) &&
+    !surface.endsWith(head) &&
+    !surface.replace(/e[nmrs]?$/u, "").endsWith(head)
+  )
+    return false;
+  const minLength = parts.length > 2 ? 4 : 3;
+  return parts.every(
+    ({ term, start, end }) =>
+      term.length >= minLength &&
+      end - start >= minLength &&
+      lexical.has(term) &&
+      !/^[-‐‑]|[-‐‑]$/u.test(term),
+  );
+}
+
 // Advance all splits together so each round needs only one dictionary lookup.
 export async function matchGermanCompounds(
   terms: string[],
   lookup: (parts: string[]) => Promise<Map<string, LookupResult>>,
+  automatic = false,
 ) {
   const lemmas = new Map<string, GermanCompoundMatch>();
+  const lexical = new Set<string>();
   async function readLemmas(parts: Set<string>) {
     const missing = [...parts];
     if (!missing.length) return;
@@ -404,14 +456,32 @@ export async function matchGermanCompounds(
     );
 
     const matches = await lookup([...missing, ...[...stems.values()].flat()]);
+    if (automatic)
+      for (const result of matches.values())
+        for (const word of result.words)
+          if (
+            word.meanings.some(
+              (meaning) =>
+                !isProperNameMeaning(meaning) &&
+                /(?:^| )(?:n|s|noun|substantiv|adj|adjective|v|verb)(?: |$)/iu.test(
+                  meaning.tags,
+                ) &&
+                !/(?:^| )(?:abbv|abbr|letter|symbol|poet|dated|obsolete)(?: |$)/iu.test(
+                  meaning.tags,
+                ),
+            )
+          )
+            lexical.add(word.lemma);
     for (const part of missing)
       lemmas.set(part, compoundMatch(part, stems.get(part)!, matches));
   }
   const splits = new Map<string, GermanCompoundPart[]>();
-  let pending = terms.map((term) => ({
-    term,
-    split: splitGermanCompound(term, lemmas),
-  }));
+  let pending = terms
+    .filter((term) => !automatic || term.length >= 9 || /[-‐‑]/u.test(term))
+    .map((term) => ({
+      term,
+      split: splitGermanCompound(term, lemmas, automatic),
+    }));
   while (pending.length) {
     const parts = new Set<string>();
     pending = pending.filter(({ term, split }) => {
@@ -420,7 +490,11 @@ export async function matchGermanCompounds(
         for (const part of step.value) if (!lemmas.has(part)) parts.add(part);
         return true;
       }
-      if (step.value.length) splits.set(term, step.value);
+      if (
+        step.value.length &&
+        (!automatic || supportedSplit(term, step.value, lexical))
+      )
+        splits.set(term, step.value);
       return false;
     });
     await readLemmas(parts);
