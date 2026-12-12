@@ -24,7 +24,7 @@ import { MoreHorizontal, RefreshCw } from "lucide-react";
 
 export function SyncSettings() {
   const sync = useSync({ refreshStorageOnMount: true });
-  const { status, operation, loading, canceling, error } = sync;
+  const { status, operation, loading, canceling, errorMessage } = sync;
   const [replaceAccount, setReplaceAccount] = useState(false);
   const [dismissed, setDismissed] = useState<string>();
   const [selected, setSelected] = useState("");
@@ -55,14 +55,6 @@ export function SyncSettings() {
             ? "sync_progress_storage"
             : "sync_in_progress",
       );
-  const errorMessage =
-    error &&
-    !(status?.authorizationRequired && errorKey === "sync_auth_required")
-      ? errorKey && i18n.exists(errorKey)
-        ? t(errorKey)
-        : t("sync_error_detail", { detail: error })
-      : "";
-
   return (
     <>
       <Stack gap="sm">
@@ -166,7 +158,7 @@ export function SyncSettings() {
                   : t("sync_not_connected")}
             </Text>
             {status.authorizationRequired && !busy && (
-              <Text variant="supporting">{t("sync_auth_required")}</Text>
+              <Text variant="supporting">{sync.authorizationMessage}</Text>
             )}
             <Switch
               label={t("sync_automatic")}

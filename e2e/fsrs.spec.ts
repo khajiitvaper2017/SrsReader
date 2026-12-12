@@ -349,6 +349,15 @@ test("rebuilds RWKV in chronological order without changing saved answers", asyn
   } while (!status.ready);
   expect(status.total).toBe(history.length + 1);
   expect(status.processed).toBe(status.total);
+  // RWKV uses elapsed seconds as an input. Compare preview and grade at
+  // the same instant in this test's disposable extension worker.
+  await page
+    .context()
+    .serviceWorkers()[0]!
+    .evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now;
+    });
   for (const rwkvMode of ["curve", "instant"] as const) {
     await rpc(page, {
       action: "activateAlgorithm",
@@ -377,7 +386,7 @@ test("rebuilds RWKV in chronological order without changing saved answers", asyn
       version: before.srsVersion,
       durationMs: 1200,
     });
-    expect(Math.abs(result.word.card!.dueAt - due[2]!)).toBeLessThan(5000);
+    expect(result.word.card!.dueAt).toBe(due[2]);
     const review = (await records<Review>(page, "reviews")).find(
       (entry) => entry.id === result.reviewId,
     )!;

@@ -4,254 +4,261 @@
 
 ### Changes
 
-- Reviews are faster ([#34](https://github.com/khajiitvaper2017/SrsReader/issues/34)): grading, burying, mastering, suspending and forgetting show the next card at once and save in the background. Swipes follow your finger and throw the card off the screen. Reviews can now forget a word from the actions menu.
-- The review queue is ready about three times faster when the app starts after a pause.
-- SrsReader stores much less data: dictionary styles are kept once per note type instead of in every card, scheduling no longer copies the FSRS parameters into every card and review, and cached example sentences keep only what examples need. On a collection of 3,500 cards this cuts stored study data from about 250 MB to 67 MB. Existing data is compacted once in the background after the update.
-- Pages load less code: the Study page loads about a third less JavaScript.
+- Grading, burying, suspending, or marking a word as mastered now shows the next prepared card immediately. SrsReader saves your changes in the background. You can also choose **Forget** from the review menu. [#34](https://github.com/khajiitvaper2017/SrsReader/issues/34)
+- When you swipe to grade, the card follows your finger and slides off the screen.
+- Reviews start faster after a break. In one test, preparing the queue took about half a second, down from 1.5 seconds.
+- Collections take up less space. SrsReader now stores dictionary styles once per note type, shares scheduling settings across cards, and keeps fewer details for cached examples. The update reduced one 3,500-card collection from 250 MB to 67 MB.
+- SrsReader compacts existing collections in the background.
+- The Study page also loads about a third less JavaScript.
 
 ### Fixes
 
-- Editing a card's fields during review no longer switches to another card.
-- Short answers and edited fields show on the card right away.
-- Automatic sync no longer shows an error for a brief connection loss that it retries itself, and sync with an SrsReader account no longer mentions Google Drive ([#33](https://github.com/khajiitvaper2017/SrsReader/issues/33)).
-- Mining a word from asbplayer subtitles no longer stores the sentence two or three times, and asbplayer's "Copied:" notice is no longer read as a sentence.
+- Editing a field keeps the current card on screen. Short answers and other edits appear immediately.
+- Automatic sync retries brief connection failures without showing an error. Messages for SrsReader accounts now refer to the correct service. [#33](https://github.com/khajiitvaper2017/SrsReader/issues/33)
+- Line breaks in asbplayer subtitles no longer create duplicate examples. SrsReader also ignores the “Copied” notification.
 
 ## 0.3.18 (2026-12-09)
 
 ### Fixes
 
-- Lookups trust the dictionary over the sentence parser's guess: when a dictionary lists a word as a form of other words, those come first ("reingekommen" opens reinkommen, not reinnehmen).
-- Words with ß keep it instead of the Swiss spelling, so "Viel Spaß!" opens Spaß and colors it with your Spaß card.
-- Nouns made from adjectives or participles open the noun first ("Ihre Verflossenen" opens Verflossener).
-- "K.O.-Tropfen" opens the dictionary's K.-o.-Tropfen.
-- A network failure while syncing with an SrsReader account says the sync server could not be reached instead of naming Google Drive.
+- German lookups now prefer dictionary entries that match the word in the sentence. Looking up _reingekommen_ opens _reinkommen_.
+- Words such as _Spaß_ keep their ß, so the reader can match them to saved cards and show the right color.
+- German nouns formed from adjectives or participles appear first in lookups. For example, _Ihre Verflossenen_ opens _Verflossener_.
+- Looking up _K.O.-Tropfen_ finds the dictionary spelling _K.-o.-Tropfen_.
+- If an SrsReader account cannot reach the sync server, the error identifies the correct service.
 
 ## 0.3.17 (2026-12-08)
 
 ### Changes
 
-- Grammar drills for German ([#32](https://github.com/khajiitvaper2017/SrsReader/issues/32)): practice articles, plurals, irregular verbs, and every noun and verb form of the words you have learned. Start one from a German deck's menu, or the language's menu, on the Study page, and choose mature or reviewed words. Forms you miss come first in the next drill.
-- When every dictionary entry conflicts with the sentence's grammar, the lookup shows them instead of hiding them all.
-- The sync step that writes downloaded data is now labeled "Saving downloaded changes".
+- Practice German articles, plurals, irregular verbs, and other noun and verb forms. In **Study**, open the menu for a German deck or the whole language. Choose mature cards or all reviewed cards. Forms you miss come first next time. [#32](https://github.com/khajiitvaper2017/SrsReader/issues/32)
+- If no dictionary entry matches the grammar of a sentence, the popup shows all the entries.
+- Sync now displays “Saving downloaded changes” while it writes them to your device.
 
 ### Fixes
 
-- A subtitle line that starts with a dialogue dash ("-Treten Sie ein.") no longer keeps the dash on its first word, so the word is found in the dictionary and colored like the rest of its verb.
-- A word misread as part of a separable verb ("Mein Flieger geht gleich") is looked up on its own when the joined verb does not exist.
-- Plural-only nouns such as Leute and Perseiden open their own entry instead of a singular or an empty headword.
-- Modal verbs keep their own entry: in "du kannst losfahren", "kannst" opens können.
-- Corrected lookups for weißt (wissen), angehender (angehend), beim Einsteigen (einsteigen), a vocative "Papa," and English loanwords used as adjectives, such as "crazy".
+- The reader recognizes the first word after a dialogue dash in subtitles such as _-Treten Sie ein._
+- In _Mein Flieger geht gleich_, the reader looks up _geht_ and _gleich_ separately. In _du kannst losfahren_, _kannst_ opens _können_.
+- Plural-only nouns such as _Leute_ and _Perseiden_ now open their own entries.
+- Corrected lookups for _weißt_ (_wissen_), _angehender_ (_angehend_), _beim Einsteigen_ (_einsteigen_), _Papa_ in direct address, and borrowed adjectives such as _crazy_.
 
 ## 0.3.16 (2026-12-07)
 
 ### Changes
 
-- Mining a word from a sentence makes it the card's sentence, so audio captured from asbplayer shows and plays on the card. Each sentence keeps its own recorded audio.
-- Subtitle lines from asbplayer are parsed together with the neighboring lines that complete their sentences, so lookups and mined cards get the whole sentence. Captions without punctuation stay line by line.
-- Mining a sentence that spans several subtitle lines records every line and joins the audio when asbplayer records MP3.
-- SrsReader account sync sends each sync in one request instead of 1 MB pieces, and transfers media in batches of up to 32 MB instead of one request per file.
+- Mining a word again replaces the example on its card. The previous example keeps its recording.
+- SrsReader combines neighboring asbplayer subtitles into complete sentences for lookups and mining. It keeps captions without punctuation separate.
+- When asbplayer records MP3 audio, SrsReader joins the recordings for sentences that span multiple subtitle lines.
+- SrsReader account sync now uploads data in chunks of up to 32 MB, streams downloads, and groups media files into batches.
 
 ### Fixes
 
-- Uploading media to an SrsReader account no longer crashes the extension.
+- Fixed a crash when uploading media to an SrsReader account.
 
 ## 0.3.15 (2026-12-07)
 
 ### Changes
 
-- Sync through an SrsReader account with a username and password, without Google. Only changed records are sent, so syncs are small and fast. Settings → Sync switches between an SrsReader account and Google Drive.
-- "Replace this device with the server copy" loads the account's collection onto a device.
-- Mining a word from an asbplayer subtitle adds the line's audio and a screenshot to the card. asbplayer 1.24 or later asks once to approve SrsReader.
+- You can now sync with an SrsReader account using a username and password. Choose an account or Google Drive in **Settings → Sync**. After the initial sync, SrsReader sends only changes to your account.
+- Choose **Replace this device with the server copy** to restore your collection from your account.
+- Mining from asbplayer subtitles adds audio and a screenshot to the card. With asbplayer 1.24 or later, you only need to grant permission once.
 
 ### Fixes
 
-- Sync no longer fails with "Transaction committed too early" while replacing the local collection.
+- Fixed a “Transaction committed too early” error when replacing a local collection during sync.
 
 ## 0.3.14 (2026-12-06)
 
 ### Changes
 
-- Rescheduling cards with FSRS first fits its parameters to your review history. With too little history, the current parameters stay.
+- When you reschedule with FSRS, SrsReader first optimizes the settings using your review history. If there are too few reviews, it keeps your current settings.
 
 ### Fixes
 
-- Reading pages no longer starts a Google Drive sync. Example sentences collected while reading are saved with your next real change, such as a review or a new card.
-- A Google Drive sync rewrites only the records that changed instead of replacing the whole local collection, and RWKV rebuilds its review state only when cards or review history changed.
-- Lowercase German nouns, as in automatic YouTube subtitles, open the dictionary entry (mathematik → Mathematik) instead of an empty lowercase word.
-- The RWKV model downloads again after its release archive was repackaged. Each model file is still verified.
+- Reading a page no longer triggers a Google Drive sync. New examples sync with your next review or other change.
+- Google Drive sync now writes only changed records. RWKV rebuilds its predictions only when cards or review history change.
+- The reader recognizes lowercase German nouns in automatic subtitles. For example, _mathematik_ opens _Mathematik_.
+- Fixed RWKV downloads after the model archive changed. SrsReader verifies each file individually.
 
 ## 0.3.13 (2026-12-06)
 
-### Changes
+### Before you update
 
-- Chromium builds, unpacked or from the Chrome Web Store, now share the Web Store extension ID and one Google Drive sign-in. Installs under the previous unpacked ID start empty: restore a full backup or your Google Drive collection after updating.
+- Unpacked Chromium builds now use the same extension ID and Google Drive sign-in as the Chrome Web Store version. If you used the previous unpacked build, the new installation starts empty. Restore your collection from a full backup or Google Drive.
+- Full backups must use database version 28 or later.
 
 ### Fixes
 
-- Show that Google Drive needs you to sign in again only when automatic sync cannot recover on its own. Brief sign-in failures now retry in the background.
-- Parse asbplayer subtitle cues once, ahead of playback, so the player and subtitle list color words immediately.
-- Keep the lookup popup visible on pages such as YouTube whose body or inline elements report overflow without clipping.
-- Read card fields the same way everywhere, including named HTML entities such as `&eacute;`.
-- Stop writing translated text to the browser console.
-- Full backups from before database version 28 can no longer be restored.
+- Automatic sync retries temporary Google sign-in failures before asking you to sign in again.
+- Word colors appear sooner in asbplayer playback and the subtitle list.
+- Fixed dictionary popups disappearing on YouTube and other sites.
+- Card fields now display HTML characters such as `&eacute;` consistently.
+- Translations no longer appear in the browser console.
 
 ## 0.3.12 (2026-12-06)
 
 ### Changes
 
-- Restore a Google Drive collection directly from the first-run setup screen.
+- You can restore a Google Drive collection during initial setup.
 
 ### Fixes
 
-- Use the subtitle track’s language when short asbplayer cues are too brief to identify, and keep dictionary lookups accessible in fullscreen.
-- Keep the selected collection when retrying interrupted Google Drive sync, avoid duplicate uploads, and restore the chosen copy’s synced settings while preserving device-only preferences.
+- SrsReader uses the subtitle track’s language for short asbplayer lines and keeps lookups available in fullscreen.
+- Retrying an interrupted Google Drive sync keeps your chosen collection and avoids duplicate uploads. Restoring a collection applies its synced settings and keeps preferences specific to this device.
 
 ## 0.3.11 (2026-12-06)
 
 ### Fixes
 
-- Speed up mining from EPUBs and pages, skip foreign-language text and book boilerplate, and show analysis progress as a percentage. Retry smaller batches through UDPipe and report how much of the source it fully analyzed when local matching was needed. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31)
-- Keep wrapped sentences together for translation and improve German contextual matching in the reader. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31)
-- Make scheduled reviews available at the study-day rollover while keeping same-day learning steps on their own timers. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31#issuecomment-7458580525)
-- Load Anki import code on demand, show a loading indicator while opening pages, and give deck names more space on narrow screens.
+- Mining from EPUBs and web pages is faster. SrsReader skips boilerplate and text in other languages, shows progress as a percentage, and retries smaller sections when UDPipe struggles. You can see how much text UDPipe analyzed before local matching took over. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31)
+- Wrapped sentences stay together for translation. German lookups use more of the surrounding sentence. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31)
+- Scheduled reviews become available at the start of the study day. Same-day learning steps keep their own timers. [#31](https://github.com/khajiitvaper2017/SrsReader/issues/31#issuecomment-7458580525)
+- Pages show a loading indicator, and deck names have more room on narrow screens. Anki import tools load only when you open them.
 
 ## 0.3.10 (2026-12-05)
 
 ### Changes
 
-- Mine new words from pasted text, TXT, EPUB, HTML, or a web page. Preview a deck named for its source and choose which subdecks to keep by frequency or part of speech. Open page mining from the toolbar or right-click menu. [#30](https://github.com/khajiitvaper2017/SrsReader/issues/30)
-- See the share of parsed words you are still learning on the toolbar icon. Hover to see the word count for the current tab. [#30](https://github.com/khajiitvaper2017/SrsReader/issues/30)
+- Create a deck from pasted text, a TXT, EPUB, or HTML file, or a web page. Preview the deck and choose which subdecks to keep by frequency or part of speech. To mine a page, use the toolbar or right-click menu. [#30](https://github.com/khajiitvaper2017/SrsReader/issues/30)
+- The toolbar icon shows what percentage of the words on a page you’re still learning. Hover over it to see the count for the current tab. [#30](https://github.com/khajiitvaper2017/SrsReader/issues/30)
 
 ## 0.3.9 (2026-12-05)
 
 ### Fixes
 
-- Spread new cards through the first 90% of due reviews and reserve at least one review for the end. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438211147)
-- Mix learning cards from earlier study days, including cards returning after burial, into the scheduled review queue. Same-day learning steps still take priority when due. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438211147)
-- Keep wrapped lines together when capturing sentences and skip incomplete snippets in automatic review examples. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438174676)
+- New cards are spread across the first 90% of due reviews. When reviews are due, at least one stays at the end of the queue. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438211147)
+- Learning cards carried over from previous days, including buried cards, now appear among scheduled reviews. Same-day learning steps still come first when due. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438211147)
+- Wrapped lines stay together when you save a sentence. Automatic examples skip incomplete sentences. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29#issuecomment-7438174676)
 
 ## 0.3.8 (2026-12-03)
 
 ### Fixes
 
-- Merge matching Anki and frequency entries when an existing collection upgrades. Keep both review histories and the schedule from the most recent answer. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
-- Skip proper-name senses in frequency study and give German noun senses with different genders separate cards and articles. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
-- Show “(UDPipe)” only in the grammar panel that opens from the word heading. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
+- The update merges duplicate Anki and frequency cards. It keeps both review histories and uses the schedule from the most recent answer. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
+- Frequency decks skip proper names and give German nouns separate cards and articles when their meanings have different genders. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
+- The UDPipe label now appears only in the grammar panel. Open it by selecting the word heading. [#29](https://github.com/khajiitvaper2017/SrsReader/issues/29)
 
 ## 0.3.7 (2026-11-30)
 
 ### Changes
 
-- Show a UDPipe badge in the dictionary popup when it uses sentence analysis. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
+- A UDPipe badge in the dictionary popup indicates when a lookup uses sentence analysis. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
 
 ### Fixes
 
-- Keep sentence-ending periods out of German word lookups, including before a closing quotation mark or when the next sentence starts without a space. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
-- Correct German dialogue parsing and avoid treating phrases such as _ist aus Gold_ and _lebte ein Holzhacker_ as separable verbs. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
-- Skip equivalent Anki entries when creating frequency decks. Refresh removes untouched duplicates that differ only by a phonetic reading and preserves reviewed or customized cards. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
+- German lookups exclude the period at the end of a sentence, even before closing quotes or when the next sentence starts immediately. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
+- Improved parsing of German dialogue. The reader no longer treats _ist aus Gold_ or _lebte ein Holzhacker_ as separable verbs. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
+- Frequency decks skip words you already have in Anki. Refreshing a deck removes untouched duplicates that differ only in pronunciation and keeps cards you’ve reviewed or edited. [#28](https://github.com/khajiitvaper2017/SrsReader/issues/28)
 
 ## 0.3.6 (2026-11-28)
 
 ### Fixes
 
-- Prefer examples that use the card’s exact word form. Skip partial words and unrelated abbreviations. [#27](https://github.com/khajiitvaper2017/SrsReader/issues/27)
-- Distinguish the German article _die_ from the capitalized noun _Die_ when creating or refreshing a frequency deck. [#27](https://github.com/khajiitvaper2017/SrsReader/issues/27)
-- Show the saved card’s color in the reader before lookup, including for cards without a saved sentence. [#27](https://github.com/khajiitvaper2017/SrsReader/issues/27)
-- Align the word and controls in the lookup popup on narrow screens. Use a configured touch hold to look up the selected label in a native dropdown. [#27](https://github.com/khajiitvaper2017/SrsReader/issues/27)
+- Examples favor the exact form on the card and exclude partial matches and unrelated abbreviations. [#27](https://github.com/khajiitvaper2017/SrsReader/issues/27)
+- German frequency decks distinguish the article _die_ from the noun _Die_. [#27](https://github.com/khajiitvaper2017/SrsReader/issues/27)
+- Saved words show the correct color before you open a lookup, even on cards without a sentence. [#27](https://github.com/khajiitvaper2017/SrsReader/issues/27)
+- Fixed misaligned controls in narrow popups. If you use touch and hold for lookups, you can now use it on the selected text in a dropdown. [#27](https://github.com/khajiitvaper2017/SrsReader/issues/27)
 
 ## 0.3.5 (2026-11-27)
 
 ### Changes
 
-- Open menus and switch between screens faster on phones.
-- Export a plain-text word list from Study. Filter by deck or language and choose words you struggled with, failed today, or had automatically buried. [#26](https://github.com/khajiitvaper2017/SrsReader/issues/26)
+- Menus open faster and switching screens takes less time on phones.
+- Export a plain-text word list from **Study**. Filter by deck or language, then choose difficult words, words you missed today, or cards SrsReader buried automatically. [#26](https://github.com/khajiitvaper2017/SrsReader/issues/26)
 
 ### Fixes
 
-- Make short answers larger on review cards. Prefer reflexive dictionary senses for German reflexive cards when the dictionary provides them. [#26](https://github.com/khajiitvaper2017/SrsReader/issues/26)
-- Refresh existing frequency decks using their saved dictionary even when the language is disabled for the reader. [#26](https://github.com/khajiitvaper2017/SrsReader/issues/26)
+- Short answers are larger. German reflexive verbs show reflexive definitions first when available. [#26](https://github.com/khajiitvaper2017/SrsReader/issues/26)
+- Frequency decks can refresh from their saved dictionary even when the reader has that language turned off. [#26](https://github.com/khajiitvaper2017/SrsReader/issues/26)
 
 ## 0.3.4 (2026-11-25)
 
 ### Changes
 
-- Optimize FSRS parameters in Review settings using your collection’s review history. Existing due dates are preserved. [#20](https://github.com/khajiitvaper2017/SrsReader/issues/20)
-- Study available German compound components before the full word in the same deck. For example, study _Last_ before _Lastwagen_. [#25](https://github.com/khajiitvaper2017/SrsReader/issues/25)
+- You can optimize FSRS using your review history in **Review settings**. This keeps existing due dates. [#20](https://github.com/khajiitvaper2017/SrsReader/issues/20)
+- When a German compound and its parts are in the same deck, you can study the parts first. For example, _Last_ comes before _Lastwagen_. [#25](https://github.com/khajiitvaper2017/SrsReader/issues/25)
 
 ### Fixes
 
-- Advance faster after grading or burying a card and start loading audio for upcoming cards sooner. Count learning cards while they wait for their timers, and alternate new cards and reviews while both are available. [#21](https://github.com/khajiitvaper2017/SrsReader/issues/21)
-- Move the short answer closer to the top of review cards, remove redundant headings, and prefer shorter examples. German phrases such as _Prost_ no longer get an automatic noun article. [#21](https://github.com/khajiitvaper2017/SrsReader/issues/21)
-- Preserve German reflexive headwords during Anki conversion and use the base verb’s dictionary entry when needed. [#22](https://github.com/khajiitvaper2017/SrsReader/issues/22)
-- Warn about missing media before importing an Anki package. Updates reuse saved media when available. [#23](https://github.com/khajiitvaper2017/SrsReader/issues/23)
-- Retry Google Drive authorization silently and show a single warning when reconnection needs your attention. [#24](https://github.com/khajiitvaper2017/SrsReader/issues/24)
+- The next card appears sooner after grading or burying. Audio for upcoming cards starts loading earlier.
+- Cards waiting for a learning step count toward the total. New cards and reviews alternate while both are available. [#21](https://github.com/khajiitvaper2017/SrsReader/issues/21)
+- Short answers appear higher on the card. Examples are shorter, and German phrases such as _Prost_ no longer get an article. [#21](https://github.com/khajiitvaper2017/SrsReader/issues/21)
+- Anki conversion keeps the _sich_ in German reflexive verbs and can find definitions under the base verb. [#22](https://github.com/khajiitvaper2017/SrsReader/issues/22)
+- Anki imports warn about missing media before you start. Updating a deck reuses media you already have. [#23](https://github.com/khajiitvaper2017/SrsReader/issues/23)
+- Google Drive retries sign-in silently and shows a single warning if you need to reconnect. [#24](https://github.com/khajiitvaper2017/SrsReader/issues/24)
 
 ## 0.3.3 (2026-11-20)
 
 ### Changes
 
-- Tap a review card or swipe up to reveal the answer. Swipe left for Again or right for Good. The card follows the swipe and shows the action it will take. [#19](https://github.com/khajiitvaper2017/SrsReader/issues/19)
-- Select text on a review card to open a dictionary lookup. On a revealed card, you can also save the selection as the short answer.
-- Sync one shared collection through Google Drive. If both copies have changes, choose whether to keep the collection on this device or the copy on Drive. To switch to the new sync format, upload first from the device that has your complete collection.
-- Sync study data before attachments and transfer only attachment files that are missing from the receiving side. [#18](https://github.com/khajiitvaper2017/SrsReader/issues/18)
+- Tap a card or swipe up to reveal the answer. Swipe left for **Again** or right for **Good**. The card moves with your finger and shows the selected rating. [#19](https://github.com/khajiitvaper2017/SrsReader/issues/19)
+- Select text on a card to look it up. After revealing the answer, you can also save the selection as the short answer.
+- Google Drive now syncs one shared collection. **When switching to this format, upload from the device with your complete collection first.** If both copies have changed, choose which one to keep.
+- Study data syncs before attachments. Only missing files need to transfer. [#18](https://github.com/khajiitvaper2017/SrsReader/issues/18)
 
 ### Fixes
 
-- Keep review card swipes inside the page so they do not cause horizontal scrolling.
+- Swiping a review card no longer scrolls the page sideways.
 
 ## 0.3.2 (2026-11-19)
 
 ### Fixes
 
-- Keep media-heavy Google Drive sync merges reliable by committing downloaded media in batches before publishing the merged collection. [#17](https://github.com/khajiitvaper2017/SrsReader/issues/17)
+- Google Drive sync now saves downloaded media in batches to prevent failures when merging large collections. [#17](https://github.com/khajiitvaper2017/SrsReader/issues/17)
 
 ## 0.3.1 (2026-11-19)
 
 ### Changes
 
-- Highlight text on a revealed review card and save it as the short answer. You can also edit the answer manually. Converted Anki cards use the mapped translation or definition as their short answer. [#15](https://github.com/khajiitvaper2017/SrsReader/issues/15)
-- Show genitive singular forms on German review cards when the dictionary supplies them.
-- Choose separate autoplay settings for the front and back of review cards. Enable automatic pronunciation in dictionary popups from Audio settings. [#16](https://github.com/khajiitvaper2017/SrsReader/issues/16)
-- Read the changelog in the extension under Settings and on the website. The website also includes the terms of service.
-- Report an issue on GitHub from the extension’s main navigation.
+- Save a short answer by selecting text on a revealed card or typing it yourself. Converted Anki cards use the translation or definition you selected during import. [#15](https://github.com/khajiitvaper2017/SrsReader/issues/15)
+- German cards show the genitive singular when the dictionary provides it.
+- Choose whether to play audio automatically on the front, back, or both sides of a card. You can also turn on automatic pronunciation for lookups in **Audio settings**. [#16](https://github.com/khajiitvaper2017/SrsReader/issues/16)
+- Read the changelog in **Settings** or on the website. The website also includes the terms of service.
+- Report a GitHub issue from the main menu.
 
 ### Fixes
 
-- Show definitions from newly installed dictionaries on existing review cards alongside the saved short answer. [#15](https://github.com/khajiitvaper2017/SrsReader/issues/15)
-- Wait until reviews finish before starting automatic Google Drive sync. [#15](https://github.com/khajiitvaper2017/SrsReader/issues/15)
-- Keep the Google Drive sign-in configuration for Chrome Web Store builds separate from unpacked builds.
+- Existing cards show definitions from newly installed dictionaries alongside your saved short answer. [#15](https://github.com/khajiitvaper2017/SrsReader/issues/15)
+- Automatic Google Drive sync waits until your review session ends. [#15](https://github.com/khajiitvaper2017/SrsReader/issues/15)
+- Chrome Web Store and unpacked builds now use separate Google Drive sign-in settings.
 
 ## 0.3.0 (2026-11-19)
 
-### Changes
+### Study
 
-- View review activity, retention, card counts, and upcoming reviews in Study. Filter statistics by deck, language, and time period.
-- Set review limits, learning steps, and other scheduling options per deck or for mined words in each language. Import supported deck review settings from Anki presets.
-- Optionally delay newly mined cards until the next study day. Rating a card while reading still starts learning immediately. [#14](https://github.com/khajiitvaper2017/SrsReader/issues/14)
-- Bury cards until the next study day. An optional setting buries a card after three consecutive Again answers on the same study day and shows a notification. [#13](https://github.com/khajiitvaper2017/SrsReader/issues/13)
-- Preview converted Anki cards with dictionary definitions before import. [#4](https://github.com/khajiitvaper2017/SrsReader/issues/4)
-- Choose which unmapped Anki fields to omit. Import parts of speech and Ankigen disambiguation hints, and edit card hints in SrsReader.
-- Import merged IPA pronunciation dictionaries. See the preferred pronunciation in lookup, Words, and Study.
-- Play imported word recordings from the pronunciation menu. When you play a recording or voice from the menu, the card remembers it as the default. [#10](https://github.com/khajiitvaper2017/SrsReader/issues/10)
-- Mine or forget a card from the lookup popup. The word and actions stay visible while you scroll.
-- Use the redesigned Words list to see cleaner definition previews and upcoming review dates. Study highlights the target word in examples and uses clearer review ratings. Scrollable panels and dialogs use consistent controls.
-- Start Google Drive sync from Study and see a warning when changes are waiting to upload or sync needs attention. [#7](https://github.com/khajiitvaper2017/SrsReader/issues/7)
-- Preview the amount of data affected before resetting reviews, deleting dictionaries, clearing learning data, or resetting the extension. A full reset can also remove the linked Google Drive sync data.
-- Choose whether study cards show gendered articles before nouns. Reader word tint now defaults to 30 percent. The app and extension have new icons.
-- Reduce page scanning work by deferring off-screen text, and open review sessions faster by loading content after the queue is selected.
+- View activity, retention, card counts, and upcoming reviews in **Study**. Filter by deck, language, or time period.
+- Set review limits, learning steps, and other options for each deck or for mined words in each language. You can also import supported settings from Anki presets.
+- You can delay new cards until the next study day. Rating a word while reading still starts learning immediately. [#14](https://github.com/khajiitvaper2017/SrsReader/issues/14)
+- Bury a card until the next study day. You can also have SrsReader bury it automatically and notify you after three consecutive **Again** ratings on the same day. [#13](https://github.com/khajiitvaper2017/SrsReader/issues/13)
+- Examples highlight the word you’re studying. Review ratings are easier to read, and you can choose whether nouns show their articles.
+- Review sessions open faster because SrsReader picks the next cards before loading their content.
+
+### Cards and dictionaries
+
+- Preview converted Anki cards with dictionary definitions before importing. [#4](https://github.com/khajiitvaper2017/SrsReader/issues/4)
+- Choose which extra Anki fields to keep. Import parts of speech and Ankigen hints, then edit the hints in SrsReader.
+- Import merged IPA dictionaries and see your preferred pronunciation in lookups, **Words**, and **Study**.
+- Play imported recordings from the pronunciation menu. The card remembers the recording or voice you choose. [#10](https://github.com/khajiitvaper2017/SrsReader/issues/10)
+- Mine or forget a word in the lookup popup. The word and its controls stay visible as you scroll.
+- **Words** now shows definition previews and upcoming review dates. The reader scans off-screen text later and uses a default word tint of 30%.
+- Updated the app and extension icons and made scrolling controls consistent across panels and dialogs.
+
+### Sync and backups
+
+- Start Google Drive sync from **Study** and see when changes are waiting to upload or sync needs your attention. [#7](https://github.com/khajiitvaper2017/SrsReader/issues/7)
+- Preview what a reset or deletion will affect. A full reset can also remove the linked collection from Google Drive.
 
 ### Fixes
 
-- Keep cards linked when their deck is renamed or moved. [#5](https://github.com/khajiitvaper2017/SrsReader/issues/5)
-- Preserve studied cards when refreshing a frequency deck.
-- Recognize converted Anki cards in the reader. [#6](https://github.com/khajiitvaper2017/SrsReader/issues/6)
-- Keep dictionary definitions when an imported card has a reading and the dictionary entry has none. Prefer the imported reading when it contains phonetic notation. [#9](https://github.com/khajiitvaper2017/SrsReader/issues/9)
-- Filter dictionary definitions by gender for converted Anki cards when the gender is known. [#11](https://github.com/khajiitvaper2017/SrsReader/issues/11)
-- Use the displayed card and the word occurrence in the page for lookup actions and saved-word colors.
-- Give nested lookups priority over review mouse shortcuts and preserve German noun capitalization when selecting a lookup result. [#8](https://github.com/khajiitvaper2017/SrsReader/issues/8)
-- Use German determiners to fill in missing noun gender, number, and case.
-- Keep failed reader scans scheduled for retry when a block of text is removed.
-- Count pending study changes without inflating the total with background cache updates. [#12](https://github.com/khajiitvaper2017/SrsReader/issues/12)
-- Avoid failures when Google Drive sync handles large collections.
-- Keep imported Anki media linked to its cards, including during large imports. Retry failed Chromium background page loads during imports.
-- Restore older full backups using the schema version saved in the backup. Preserve changes when separate settings saves run at the same time.
+- Renaming or moving a deck keeps its cards linked. [#5](https://github.com/khajiitvaper2017/SrsReader/issues/5)
+- Refreshing a frequency deck preserves cards you’ve studied.
+- The reader recognizes converted Anki cards. [#6](https://github.com/khajiitvaper2017/SrsReader/issues/6)
+- Cards keep their definitions when a dictionary entry has no reading. Imported phonetic readings take priority for pronunciation. [#9](https://github.com/khajiitvaper2017/SrsReader/issues/9)
+- Converted Anki cards filter definitions by gender when the noun’s gender is known. [#11](https://github.com/khajiitvaper2017/SrsReader/issues/11)
+- Lookup actions and word colors now match the displayed card and the way the word is used in the sentence.
+- Mouse shortcuts work in nested lookups without triggering review actions. Selecting a German noun keeps its capitalization. [#8](https://github.com/khajiitvaper2017/SrsReader/issues/8)
+- The reader uses German determiners to identify missing gender, number, and case information.
+- Removing a block of text no longer prevents failed scans elsewhere on the page from retrying.
+- Background cache updates no longer inflate the number of changes waiting to sync. [#12](https://github.com/khajiitvaper2017/SrsReader/issues/12)
+- Improved Google Drive sync for large collections. Anki imports keep media linked to cards and retry failed background page loads in Chromium.
+- Older backups restore using their original database version. Saving settings in two places at once no longer loses changes.

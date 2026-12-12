@@ -8,7 +8,7 @@ import {
 } from "react";
 import { browser } from "wxt/browser";
 import { lookupClient } from "@/lookup/client";
-import { escapeHtml } from "@/cards/defaults";
+import { escapeHtml } from "@/cards/snapshot";
 import { useCardMedia } from "@/media/hooks/useCardMedia";
 import { CardViewer } from "@/cards/components/CardViewer";
 import { reviewAnswerMaxLength } from "@/cards/model";
@@ -92,7 +92,7 @@ export function ReviewPage({
     error,
     setError,
     busy,
-    last,
+    canUndo,
     example,
     setExample,
     word,
@@ -123,7 +123,11 @@ export function ReviewPage({
     if (progress !== undefined) {
       if (panel) {
         panel.dataset.reviewSwipe = gesture;
-        panel.style.setProperty("--review-swipe-progress", String(progress));
+        const limit = gesture === "reveal" ? 1 : 8;
+        panel.style.setProperty(
+          "--review-swipe-progress",
+          String(Math.min(progress, limit)),
+        );
       }
       return;
     }
@@ -753,7 +757,7 @@ export function ReviewPage({
               size="input-md"
               title={t("undo_last_review")}
               aria-label={t("undo_last_review")}
-              disabled={!last || busy}
+              disabled={!canUndo || busy}
               onClick={() => void undo()}
             >
               <Undo2 aria-hidden size={16} />
@@ -805,7 +809,7 @@ export function ReviewPage({
               queue={queue}
               settings={settings}
               busy={busy}
-              canUndo={!!last}
+              canUndo={canUndo}
               onStudyMore={() => void studyMore()}
               onUndo={() => void undo()}
             />

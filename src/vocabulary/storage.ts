@@ -13,7 +13,8 @@ import {
   selectCardForReading,
 } from "@/cards/storage";
 import { fieldText } from "@/cards/field-text";
-import { escapeHtml } from "@/cards/defaults";
+import { sentenceTranslation } from "@/cards/defaults";
+import { escapeHtml } from "@/cards/snapshot";
 import { definitionSenses } from "@/dictionaries/definitions";
 import { t } from "@/shared/i18n/i18n";
 import { db } from "@/platform/database/db";
@@ -301,18 +302,15 @@ async function useMinedSentence(card: Card, context: ReadingContext) {
   if (translation !== undefined) {
     // Read directly: getSettings also awaits the interface language, which
     // would end this transaction early.
-    const nativeLanguage = (
-      (await db.settings.get("main"))?.value as
-        { nativeLanguage?: string } | undefined
-    )?.nativeLanguage;
-    fields[translation] = escapeHtml(
-      (nativeLanguage && context.customTranslations?.[nativeLanguage]) ??
-        context.translation?.text ??
-        "",
-    );
+    const nativeLanguage = (await db.settings.get("main"))?.value
+      .nativeLanguages?.[0];
+    fields[translation] = sentenceTranslation(context, nativeLanguage);
   }
   await db.notes.update(document.note.id, {
     fields,
+    ...(document.note.encounter && {
+      encounter: { ...document.note.encounter, context },
+    }),
     version: document.note.version + 1,
     updated: Date.now(),
   });

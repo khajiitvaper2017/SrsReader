@@ -217,4 +217,9 @@ export async function replayHistoricalAnswers(
       features: global,
     });
   report?.(history.length, history.length);
+  // The caller recalculates lapses in this same transaction. Reuse the
+  // active rows we just sorted instead of scanning the review index again.
+  return history.filter(
+    (review) => review.active && targets.has(review.cardId),
+  );
 }

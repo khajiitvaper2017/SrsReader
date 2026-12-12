@@ -1,3 +1,4 @@
+import { workerProgress } from "@/imports/worker-progress";
 import { installExampleCorpus } from "@/examples/import";
 import { installMorphology } from "@/languages/morphology-data";
 import { setInterfaceLanguage } from "@/shared/i18n/i18n";
@@ -12,7 +13,7 @@ self.onmessage = async (
 ) => {
   await setInterfaceLanguage(event.data.locale);
   try {
-    const progress = (value: unknown) => self.postMessage({ progress: value });
+    const progress = workerProgress();
     const count =
       event.data.type === "morphology"
         ? await installMorphology(event.data.language, progress)

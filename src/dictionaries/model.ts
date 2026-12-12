@@ -87,19 +87,17 @@ export function isInflectionReference(definition: [string, string[]]) {
   );
 }
 
-function entryLemmaReferences(
-  entry: Pick<Entry, "revisionId" | "definitions">,
-) {
+export function entryMatch(entry: Entry): EntryMatch {
+  const definitions: EntryMatch["definitions"] = [];
   const references = new Set<string>();
-  for (const definition of entry.definitions)
-    if (Array.isArray(definition) && isInflectionReference(definition))
+  for (const definition of entry.definitions) {
+    if (!Array.isArray(definition)) continue;
+    definitions.push(definition);
+    if (isInflectionReference(definition))
       references.add(
         JSON.stringify([entry.revisionId, normalize(definition[0])]),
       );
-  return [...references];
-}
-
-export function entryMatch(entry: Entry): EntryMatch {
+  }
   return {
     id: entry.id,
     revisionId: entry.revisionId,
@@ -107,12 +105,9 @@ export function entryMatch(entry: Entry): EntryMatch {
     folded: entry.folded,
     reading: entry.reading,
     tags: entry.tags,
-    definitions: entry.definitions.filter(
-      (definition): definition is [string, string[]] =>
-        Array.isArray(definition),
-    ),
-    defined: entry.definitions.some((definition) => !Array.isArray(definition)),
-    lemmaReferences: entryLemmaReferences(entry),
+    definitions,
+    defined: definitions.length < entry.definitions.length,
+    lemmaReferences: [...references],
   };
 }
 

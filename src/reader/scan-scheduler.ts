@@ -29,3 +29,36 @@ export function createScanScheduler(run: () => void) {
 
   return { schedule, cancel };
 }
+
+// A rejected worker request has no result or retryAt. Give each failed
+// block one delayed retry, batching failures behind a single timer.
+export function createScanRetries(
+  requeue: (blocks: ReadonlyMap<Element, string>) => void,
+) {
+  const pending = new Map<Element, string>();
+  let attempted = new WeakMap<Element, string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  return {
+    retry(element: Element, text: string) {
+      if (attempted.get(element) === text) return;
+      pending.set(element, text);
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        for (const [element, text] of pending) attempted.set(element, text);
+        requeue(pending);
+        pending.clear();
+      }, 1000);
+    },
+    forget(element: Element) {
+      pending.delete(element);
+      attempted.delete(element);
+    },
+    clear() {
+      clearTimeout(timer);
+      timer = undefined;
+      pending.clear();
+      attempted = new WeakMap();
+    },
+  };
+}

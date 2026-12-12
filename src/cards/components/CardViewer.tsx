@@ -378,7 +378,7 @@ export function CardViewer({
           const progress = value.progress;
           if (
             progress === undefined ||
-            (typeof progress === "number" && progress >= 0 && progress <= 1)
+            (Number.isFinite(progress) && progress >= 0)
           )
             callbacks.current.onGesture?.(value.gesture, progress);
           return;

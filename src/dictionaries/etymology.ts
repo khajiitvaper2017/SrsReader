@@ -4,7 +4,7 @@ import type { Meaning } from "@/dictionaries/model";
 export type EtymologyPart = { term: string; affix: boolean };
 
 /** Etymology texts in Wiktionary dictionary entries, in meaning order. */
-export function etymologyTexts(meanings: Pick<Meaning, "definitions">[]) {
+function etymologyTexts(meanings: Pick<Meaning, "definitions">[]) {
   const texts: string[] = [];
   const text = (value: unknown): string =>
     typeof value === "string"

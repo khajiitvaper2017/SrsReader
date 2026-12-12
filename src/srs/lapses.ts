@@ -1,14 +1,21 @@
 import { db } from "@/platform/database/db";
+import type { Review } from "@/srs/history";
 
-export async function recalculateLapses(cardIds: string[]) {
+export async function recalculateLapses(
+  cardIds: string[],
+  orderedActiveReviews?: Review[],
+) {
   if (!cardIds.length) return;
-  const reviews = await db.reviews
-    .where("cardId")
-    .anyOf(cardIds)
-    .filter((review) => review.active)
-    .toArray();
+  const reviews =
+    orderedActiveReviews ??
+    (await db.reviews
+      .where("cardId")
+      .anyOf(cardIds)
+      .filter((review) => review.active)
+      .toArray());
   if (!reviews.length) return;
-  reviews.sort((a, b) => a.time - b.time || a.sequence - b.sequence);
+  if (!orderedActiveReviews)
+    reviews.sort((a, b) => a.time - b.time || a.sequence - b.sequence);
   const missingState = reviews.filter(
     (review) =>
       review.before?.schedule?.state === undefined &&

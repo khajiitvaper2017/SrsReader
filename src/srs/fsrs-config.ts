@@ -43,12 +43,8 @@ export function scheduleModelKey(value: unknown): string {
 export const modelVersion = (key: string) =>
   fsrsVersionSchema.parse(key.slice(0, key.indexOf(":")));
 
-export const fsrsModelKeySchema = z.preprocess(
-  (value) => {
-    // A whole model from an older row becomes its key; anything else is left
-    // to fail, so legacy schedule formats reach their own schema.
-    const model = fsrsConfigSchema.safeParse(value);
-    return model.success ? fsrsModelKey(model.data) : value;
-  },
+// Match compact keys first. Older memory-only objects are handled by scheduleSchema.
+export const fsrsModelKeySchema = z.union([
   z.string().regex(/^[67]:[0-9a-z]+$/),
-);
+  fsrsConfigSchema.transform(fsrsModelKey),
+]);

@@ -13,7 +13,7 @@ import { isWebsiteEnabled } from "@/reader/preferences";
 import { settingsClient } from "@/settings/client";
 import { useSettings } from "@/settings/hooks/useSettings";
 import { useChanges } from "@/shared/hooks/useChanges";
-import { i18n, t } from "@/shared/i18n/i18n";
+import { t } from "@/shared/i18n/i18n";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { Logo } from "@/shared/ui/Logo";
 import { srsClient } from "@/srs/client";
@@ -51,12 +51,6 @@ export function Popup() {
   const canSync = sync.status?.connected && !sync.status.authorizationRequired;
   const syncBusy = !!sync.operation || !!sync.status?.running;
   const syncLabel = t(canSync ? "sync_now" : "sync_title");
-  const syncErrorKey = sync.errorKey;
-  const syncError = sync.error
-    ? syncErrorKey && i18n.exists(syncErrorKey)
-      ? t(syncErrorKey)
-      : t("sync_error_detail", { detail: sync.error })
-    : "";
   const [data, setData] = useState<Awaited<ReturnType<typeof loadPopupData>>>();
   const host = data?.host ?? "";
   const stats = data?.stats;
@@ -126,7 +120,9 @@ export function Popup() {
           <RefreshCw aria-hidden="true" size={16} />
         </ActionIcon>
       </Group>
-      <ErrorBox error={error || syncError} />
+      <ErrorBox
+        error={error || sync.errorMessage || sync.authorizationMessage}
+      />
       {syncBusy && (
         <Text variant="supporting" role="status" aria-live="polite">
           {t(

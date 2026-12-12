@@ -18,15 +18,21 @@ import { withoutSyncTracking } from "@/sync/tracking";
 
 async function storeSentences(records: CachedSentence[], tracked = true) {
   if (!records.length) return;
+  // Adjacent subtitle contexts can contain the same sentence. Merge every
+  // occurrence in order, then read and write each distinct key only once.
+  const unique = new Map<string, CachedSentence>();
+  for (const record of records)
+    unique.set(record.id, mergeSentence(unique.get(record.id), record));
+  const rows = [...unique.values()];
   await db.transaction("rw", db.sentences, async () => {
-    const write = async () => {
-      for (const record of records) {
-        const before = await db.sentences.get(record.id);
-        const next = mergeSentence(before, record);
-        if (JSON.stringify(before) !== JSON.stringify(next))
-          await db.sentences.put(next);
-      }
-    };
+    const previous = await db.sentences.bulkGet([...unique.keys()]);
+    const changes: CachedSentence[] = [];
+    for (const [index, before] of previous.entries()) {
+      const next = mergeSentence(before, rows[index]!);
+      if (JSON.stringify(before) !== JSON.stringify(next)) changes.push(next);
+    }
+    if (!changes.length) return;
+    const write = () => db.sentences.bulkPut(changes);
     await (tracked ? write() : withoutSyncTracking(write));
   });
 }
@@ -52,7 +58,15 @@ export async function cacheScannedTexts(
   const records: CachedSentence[] = [];
   const words = new Intl.Segmenter(language, { granularity: "word" });
   for (const [index, text] of texts.entries()) {
+    const spans = scans[index] ?? [];
+    let cursor = 0;
     for (const part of sentenceSegments(text, language)) {
+      if (cursor >= spans.length) break;
+      const offset = part.index;
+      const end = offset + part.segment.length;
+      if (spans[cursor]!.start >= end) continue;
+      const first = cursor;
+      while (cursor < spans.length && spans[cursor]!.start < end) cursor++;
       // Cached with collapsed whitespace, like mined sentences, so a line
       // break in a subtitle does not store the sentence twice.
       const { text: sentence, offset: collapsed } = collapseWhitespace(
@@ -63,23 +77,22 @@ export async function cacheScannedTexts(
         (word) => word.isWordLike,
       ).length;
       if (wordCount <= 4 || wordCount > exampleWordLimit) continue;
-      const offset = part.index;
       // The word the reader showed for each token; the other candidates are
       // dictionary noise (a pronoun can match dozens of headwords).
-      const tokens = (scans[index] || []).flatMap((span) =>
-        span.start >= offset &&
-        span.end <= offset + part.segment.length &&
-        span.ids[0]
-          ? [
-              {
-                start: collapsed(span.start - offset),
-                end: collapsed(span.end - offset),
-                ids: [span.ids[0]],
-              },
-            ]
-          : [],
-      );
-      const wordIds = [...new Set(tokens.flatMap((token) => token.ids))];
+      const tokens: CachedSentence["tokens"] = [];
+      const ids = new Set<string>();
+      for (let i = first; i < cursor; i++) {
+        const span = spans[i]!;
+        const id = span.ids[0];
+        if (!id || span.end > end) continue;
+        ids.add(id);
+        tokens.push({
+          start: collapsed(span.start - offset),
+          end: collapsed(span.end - offset),
+          ids: [id],
+        });
+      }
+      const wordIds = [...ids];
       if (!wordIds.length) continue;
       records.push({
         id: sentenceId(language, sentence),

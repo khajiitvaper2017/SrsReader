@@ -26,7 +26,7 @@ import { settingsClient } from "@/settings/client";
 import type { Settings } from "@/settings/model";
 import { useChanges } from "@/shared/hooks/useChanges";
 import { PageHeader } from "@/shared/ui/PageHeader";
-import { i18n, number, t } from "@/shared/i18n/i18n";
+import { number, t } from "@/shared/i18n/i18n";
 import { TaskAlerts } from "@/shared/ui/TaskAlerts";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { srsClient } from "@/srs/client";
@@ -89,20 +89,12 @@ export function StudyPage({
       ? !status.connected
         ? t("sync_not_connected")
         : status.authorizationRequired
-          ? t("sync_auth_required")
+          ? sync.authorizationMessage
           : status.pending
             ? t("sync_local_pending")
             : !status.lastSuccess
               ? t("sync_never_synced")
               : ""
-      : "";
-  const syncErrorKey = sync.errorKey;
-  const syncError =
-    sync.error &&
-    !(status?.authorizationRequired && syncErrorKey === "sync_auth_required")
-      ? syncErrorKey && i18n.exists(syncErrorKey)
-        ? t(syncErrorKey)
-        : t("sync_error_detail", { detail: sync.error })
       : "";
   const [dictionaries, setDictionaries] = useState<Dictionary[]>([]);
   const [error, setError] = useState("");
@@ -377,7 +369,7 @@ export function StudyPage({
       ) : (
         syncWarning && <Alert color="yellow">{syncWarning}</Alert>
       )}
-      <ErrorBox error={syncError} />
+      <ErrorBox error={sync.errorMessage} />
       <TaskAlerts
         busy={busy}
         error={modal || confirmation ? "" : error || overviewError}

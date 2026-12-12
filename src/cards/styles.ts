@@ -58,6 +58,13 @@ export async function saveCardStyles(noteType: NoteType, styles: CardStyles) {
 
 /** A field without the stylesheet older snapshots put in front of it. */
 export function withoutFieldStyles(field: string) {
+  // A leading style tag alone can be user-authored Anki content.
+  if (
+    !field.startsWith(
+      "<style>.srs-meaning{margin-block:var(--mantine-spacing-sm)}",
+    )
+  )
+    return { field, css: undefined };
   const match = /^<style>([\s\S]*?)<\/style>/.exec(field);
   return match
     ? { field: field.slice(match[0].length), css: match[1]! }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { browser } from "wxt/browser";
 import { RpcError } from "@/platform/messaging/send";
+import { i18n, t } from "@/shared/i18n/i18n";
 import { useChanges } from "@/shared/hooks/useChanges";
 import { syncClient } from "@/sync/client";
 import type { Request } from "@/sync/contracts";
@@ -165,15 +166,23 @@ export function useSync({ refreshStorageOnMount = false } = {}) {
   }
 
   const syncError = error || refreshError || status?.error || null;
-  const errorKey = syncError?.toLowerCase();
+  const server = status?.provider === "server";
+  const authKey = server ? "sync_server_auth_required" : "sync_auth_required";
+  let errorKey = syncError?.toLowerCase();
+  if (errorKey === "sync_auth_required") errorKey = authKey;
+  if (server && errorKey === "sync_network") errorKey = "sync_server_network";
+  const authorizationMessage = status?.authorizationRequired ? t(authKey) : "";
+  const errorMessage =
+    !syncError || (authorizationMessage && errorKey === authKey)
+      ? ""
+      : errorKey && i18n.exists(errorKey)
+        ? t(errorKey)
+        : t("sync_error_detail", { detail: syncError });
   return {
     status,
-    error: syncError,
-    // Network failures name the provider that could not be reached.
-    errorKey:
-      errorKey === "sync_network" && status?.provider === "server"
-        ? "sync_server_network"
-        : errorKey,
+    errorKey,
+    errorMessage,
+    authorizationMessage,
     operation,
     loading,
     canceling,

@@ -19,6 +19,8 @@ const sessionKey = "syncServerSession";
 // Cloudflare accepts 100 MB bodies; the server holds a request in 128 MB of
 // memory, so parts and media batches stay at 32 MB.
 const partSize = 32 * 1024 * 1024;
+// Both media/missing and media/download limit the number of hashes per request.
+const maxMediaHashes = 5000;
 const requestTimeout = 60_000;
 // Large transfers get time for a slow (50 kB/s) connection.
 const transferTimeout = (bytes: number) =>
@@ -241,11 +243,13 @@ export async function downloadObject(
 
 export async function missingMedia(hashes: string[]) {
   const missing: string[] = [];
-  for (let offset = 0; offset < hashes.length; offset += 5000) {
+  for (let offset = 0; offset < hashes.length; offset += maxMediaHashes) {
     const response = await call("media/missing", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ hashes: hashes.slice(offset, offset + 5000) }),
+      body: JSON.stringify({
+        hashes: hashes.slice(offset, offset + maxMediaHashes),
+      }),
     });
     missing.push(...((await response.json()) as { missing: string[] }).missing);
   }
@@ -258,13 +262,17 @@ export function mediaBatches<T>(items: T[], bytes: (item: T) => number) {
   let current: T[] = [];
   let size = 0;
   for (const item of items) {
-    if (current.length && size + bytes(item) > partSize) {
+    const itemSize = bytes(item);
+    if (
+      current.length === maxMediaHashes ||
+      (current.length && size + itemSize > partSize)
+    ) {
       batches.push(current);
       current = [];
       size = 0;
     }
     current.push(item);
-    size += bytes(item);
+    size += itemSize;
   }
   if (current.length) batches.push(current);
   return batches;

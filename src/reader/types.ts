@@ -11,7 +11,6 @@ export type Block = {
   parts: Part[];
   spans: (ScanSpan & { range: Range })[];
   ranges: Range[];
-  generation: number;
 };
 export type ReaderOptions = {
   scope?: PageScope;

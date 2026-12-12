@@ -1,3 +1,4 @@
+import { workerProgress } from "@/imports/worker-progress";
 import { importPackage } from "@/anki/import";
 import type { AnkiImportOptions } from "@/anki/model";
 import { setInterfaceLanguage } from "@/shared/i18n/i18n";
@@ -14,7 +15,7 @@ self.onmessage = async (
     const result = await importPackage(
       event.data.blob,
       event.data.options,
-      (progress) => self.postMessage({ progress }),
+      workerProgress(),
     );
     self.postMessage({ result });
   } catch (error) {

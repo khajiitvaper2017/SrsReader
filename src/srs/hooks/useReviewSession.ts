@@ -56,16 +56,9 @@ export function useReviewSession({
     id: string;
     previous?: QueueProgress;
   }>(undefined);
-  const [last, setLast] = useState(sessionStorage.getItem("last-review") || "");
-  // Grades save after the next card shows, so undo reads the latest saved
-  // review here once that work has finished, not from an earlier render.
-  const lastRef = useRef(last);
-  function setLastReview(id: string) {
-    lastRef.current = id;
-    setLast(id);
-    if (id) sessionStorage.setItem("last-review", id);
-    else sessionStorage.removeItem("last-review");
-  }
+  const [canUndo, setCanUndo] = useState(
+    () => !!sessionStorage.getItem("last-review"),
+  );
   const [example, setExample] = useState(0);
   const readingRef = useRef<HTMLDivElement>(null);
   const word = queue?.words[0];
@@ -193,22 +186,24 @@ export function useReviewSession({
       const first = value.words[0];
       if (first && value.document) {
         const prepared = await preload.loadDocument(first, value.document);
-        if (prepared)
-          value.document = { ...value.document, study: prepared.study };
+        // Live definitions and their dictionary styles are prepared together.
+        if (prepared && prepared.noteType.id === value.document.noteType.id)
+          value.document = {
+            ...value.document,
+            noteType: prepared.noteType,
+            study: prepared.study,
+          };
       }
       return value;
     },
     [deckId, settings.studyLanguage, preload],
   );
-  // Server work for cards already left behind runs here in order, so the
-  // next card shows at once and queue refreshes wait until it is saved.
-  const pending = useRef(0);
-  const work = useRef<Promise<unknown>>(Promise.resolve());
-  const leaving = useRef<Promise<void>>(Promise.resolve());
-  const undoing = useRef(false);
+  // Serialize writes without blocking the next card. Only the last write
+  // refreshes the queue, even if an earlier one failed.
+  const work = useRef<Promise<void> | undefined>(undefined);
   const loadQueue = useCallback(
     (preserveCurrent: boolean) => {
-      if (busyRef.current || pending.current) return;
+      if (busyRef.current || work.current) return;
       const revision = ++queueRevision.current;
       void fetchQueue(preserveCurrent ? activeCardId.current : undefined)
         .then((value) => {
@@ -228,13 +223,15 @@ export function useReviewSession({
   const load = useCallback(() => loadQueue(false), [loadQueue]);
   const refresh = useCallback(() => loadQueue(true), [loadQueue]);
   function inBackground(task: () => Promise<void>) {
-    pending.current++;
-    const run = work.current.then(task);
-    work.current = run.catch(() => {});
+    const run = (work.current ?? Promise.resolve()).then(task, task);
+    work.current = run;
     void run
       .catch((failure: Error) => setError(failure.message))
       .finally(() => {
-        if (--pending.current === 0) refresh();
+        if (work.current !== run) return;
+        work.current = undefined;
+        setCanUndo(!!sessionStorage.getItem("last-review"));
+        refresh();
       });
     return run;
   }
@@ -245,7 +242,6 @@ export function useReviewSession({
     if (!current || !next) return false;
     const document = await preload.loadDocument(next).catch(() => undefined);
     if (!document) return false;
-    ++queueRevision.current;
     setRevealed(false);
     setExample(0);
     setQueue({
@@ -258,7 +254,7 @@ export function useReviewSession({
   }
   /**
    * Leaves the current card for the next one and saves the change behind it.
-   * Without a prepared next card, waits for the server and loads the queue.
+   * Without a prepared next card, waits for the save and reloads the queue.
    */
   async function leaveCard(
     task: (card: ReviewWordSummary) => Promise<void>,
@@ -269,17 +265,14 @@ export function useReviewSession({
     setBusy(true);
     setError("");
     stopAudio();
-    const left = Promise.withResolvers<void>();
-    leaving.current = left.promise;
+    const revision = ++queueRevision.current;
     const current = word;
     if (turn !== undefined) recordQueueTurn(current.card!, turn);
     try {
-      if (await advance()) {
-        void inBackground(() => task(current));
-        return;
-      }
-      await inBackground(() => task(current));
-      const revision = ++queueRevision.current;
+      const advanced = await advance();
+      const saved = inBackground(() => task(current));
+      if (advanced) return;
+      await saved;
       const value = await fetchQueue();
       if (revision === queueRevision.current) {
         setRevealed(false);
@@ -291,7 +284,6 @@ export function useReviewSession({
     } finally {
       busyRef.current = false;
       setBusy(false);
-      left.resolve();
     }
   }
   /** Shows a saved note edit at once instead of after the next queue load. */
@@ -385,7 +377,8 @@ export function useReviewSession({
           };
   }
   async function gradeWord(rating: number) {
-    if (!word || !revealed) return;
+    if (!word || !revealed || busyRef.current) return;
+    setCanUndo(true);
     const durationMs = duration();
     const time = Date.now();
     const before = previous.current;
@@ -403,7 +396,7 @@ export function useReviewSession({
       });
       if (result.autoBuried) notifyAutoBury(result.reviewId);
       beforeLastGrade.current = { id: result.reviewId, previous: before };
-      setLastReview(result.reviewId);
+      sessionStorage.setItem("last-review", result.reviewId);
       setAnswers((answers) => [
         ...answers,
         {
@@ -453,47 +446,41 @@ export function useReviewSession({
             else reveal();
           }
         : undefined,
-    onUndo: last && !busy ? () => void undo() : undefined,
+    onUndo: canUndo && !busy ? () => void undo() : undefined,
     onPauseTimer: timer.enabled && timer.phase ? timer.togglePause : undefined,
   });
   async function undo() {
-    if (undoing.current || (!lastRef.current && !pending.current)) return;
-    undoing.current = true;
+    if (busyRef.current || !canUndo) return;
+    busyRef.current = true;
+    const revision = ++queueRevision.current;
+    setBusy(true);
+    setError("");
     try {
-      // Undo the answer the user just gave: let the card change and the
-      // grade save finish before choosing what to undo.
-      await leaving.current;
+      // Grading advances before it saves. Read the ID only after the last
+      // queued write succeeds, even when Undo was pressed on the first card.
       await work.current;
-      const id = lastRef.current;
-      if (!id || busyRef.current) return;
-      busyRef.current = true;
-      const revision = ++queueRevision.current;
-      setBusy(true);
-      setError("");
-      try {
-        const { cardId } = await srsClient({ action: "undo", id });
-        const checkpoint = beforeLastGrade.current;
-        previous.current =
-          checkpoint?.id === id ? checkpoint.previous : undefined;
-        beforeLastGrade.current = undefined;
-        notifications.hide(id);
-        setAnswers((answers) => answers.filter((answer) => answer.id !== id));
-        setLastReview("");
-        // Show the undone card again before anything else that is due.
-        const value = await fetchQueue(cardId);
-        if (revision === queueRevision.current) {
-          setRevealed(false);
-          setExample(0);
-          setQueue(value);
-        }
-      } catch (error) {
-        setError((error as Error).message);
-      } finally {
-        busyRef.current = false;
-        setBusy(false);
+      const last = sessionStorage.getItem("last-review");
+      if (!last) return;
+      const { cardId } = await srsClient({ action: "undo", id: last });
+      const checkpoint = beforeLastGrade.current;
+      previous.current =
+        checkpoint?.id === last ? checkpoint.previous : undefined;
+      beforeLastGrade.current = undefined;
+      notifications.hide(last);
+      setAnswers((answers) => answers.filter((answer) => answer.id !== last));
+      setCanUndo(false);
+      sessionStorage.removeItem("last-review");
+      const value = await fetchQueue(cardId);
+      if (revision === queueRevision.current) {
+        setRevealed(false);
+        setExample(0);
+        setQueue(value);
       }
+    } catch (error) {
+      setError((error as Error).message);
     } finally {
-      undoing.current = false;
+      busyRef.current = false;
+      setBusy(false);
     }
   }
   async function studyMore() {
@@ -541,7 +528,7 @@ export function useReviewSession({
     error,
     setError,
     busy,
-    last,
+    canUndo,
     example,
     setExample,
     word,

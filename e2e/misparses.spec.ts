@@ -1,3 +1,4 @@
+import { matchGermanCompounds } from "../src/dictionaries/german-compounds";
 import { test, expect } from "@playwright/test";
 import { DOMParser } from "linkedom";
 import { displayedWords } from "../src/dictionaries/display";
@@ -33,6 +34,7 @@ import {
   ipaDefinitions,
   isProperNameMeaning,
   type Meaning,
+  type LookupResult,
 } from "../src/dictionaries/model";
 import {
   dictionaryPronunciations,
@@ -1056,4 +1058,47 @@ test("compound parts come from the structured Etymology section", () => {
   expect(
     germanCompoundEtymology(meanings, "Verhörraum")?.map(({ term }) => term),
   ).toEqual(["Verhör", "Raum"]);
+});
+
+test("German compounds use an attested -er plural before trying shorter parts", async () => {
+  const entries = new Map([
+    ["Kinder", "Kind"],
+    ["Kind", "Kind"],
+    ["Er", "Er"],
+    ["Zimmer", "Zimmer"],
+  ]);
+  const splits = await matchGermanCompounds(["Kinderzimmer"], async (parts) => {
+    const results = new Map<string, LookupResult>();
+    for (const part of parts) {
+      const lemma = entries.get(part);
+      if (!lemma) continue;
+      const word = {
+        id: lemma,
+        lemma,
+        reading: "",
+        language: "de",
+        forms:
+          part === "Kinder"
+            ? ["nominative/genitive/accusative plural definite"]
+            : [],
+        meanings: [
+          {
+            dictionaryId: "de",
+            title: "",
+            revision: "",
+            attribution: "",
+            sourceUrl: "",
+            tags: "noun",
+            definitions: [],
+          },
+        ],
+      };
+      results.set(part, { words: [word], unresolved: [] });
+    }
+    return results;
+  });
+  expect(splits.get("Kinderzimmer")).toEqual([
+    { term: "Kind", start: 0, end: 6 },
+    { term: "Zimmer", start: 6, end: 12 },
+  ]);
 });

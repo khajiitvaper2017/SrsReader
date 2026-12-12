@@ -1,14 +1,17 @@
 import type { Note, NoteType } from "@/cards/model";
-import { definitionsHtml } from "@/cards/snapshot";
+import { definitionsHtml, escapeHtml } from "@/cards/snapshot";
 import type { ReadingContext, Vocabulary } from "@/vocabulary/model";
 
-export function escapeHtml(value: string) {
-  return value.replace(
-    /[&<>"']/g,
-    (char) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        char
-      ]!,
+export function sentenceTranslation(
+  context?: ReadingContext,
+  nativeLanguage?: string,
+) {
+  return escapeHtml(
+    (nativeLanguage
+      ? context?.customTranslations?.[nativeLanguage]
+      : undefined) ??
+      context?.translation?.text ??
+      "",
   );
 }
 
@@ -97,13 +100,7 @@ export function readerNote(
       definitionsHtml(word.meanings),
       escapeHtml(context?.sentence ?? ""),
       "",
-      escapeHtml(
-        (nativeLanguage
-          ? context?.customTranslations?.[nativeLanguage]
-          : undefined) ??
-          context?.translation?.text ??
-          "",
-      ),
+      sentenceTranslation(context, nativeLanguage),
       "",
       "",
       "",

@@ -107,3 +107,16 @@ export function collapseContextWhitespace<
     surface: text.slice(start, end),
   };
 }
+
+const wordSegmenters = new Map<string, Intl.Segmenter>();
+
+export function wordSegments(text: string, language: string) {
+  let segmenter = wordSegmenters.get(language);
+  if (!segmenter) {
+    segmenter = new Intl.Segmenter(language, { granularity: "word" });
+    wordSegmenters.set(language, segmenter);
+  }
+  return segmenter.segment(
+    language === "de" ? separateGermanPeriods(text, " ") : text,
+  );
+}

@@ -1,4 +1,9 @@
-import type { Corpus, Example, ExamplesResult } from "@/examples/model";
+import {
+  exampleIndexLimit,
+  type Corpus,
+  type Example,
+  type ExamplesResult,
+} from "@/examples/model";
 import { exampleFormRank } from "@/examples/matching";
 import { languageCode } from "@/languages/codes";
 import { analyzeWords } from "@/languages/morphology";
@@ -76,23 +81,35 @@ export async function wordExamples(
     }
     return matched.sort((a, b) => a - b);
   };
-  const surfaceFirst = surfaceQuery[0] || folded(surface, language);
   const preferred: number[] = [];
-  for (let position = 0; position < corpus.sentences.length; position++) {
-    const sentence = corpus.sentences[position]![1];
-    if (!folded(sentence, language).includes(surfaceFirst)) continue;
-    const words = [...segmenter.segment(sentence)].filter(
-      (word) => word.isWordLike,
-    );
-    if (words.length < minimumWords) continue;
-    if (
-      findMatch(
-        words.map((word) => foldForm(word.segment)),
-        surfaceQuery,
+  const surfaceFirst = surfaceQuery[0];
+  if (surfaceFirst) {
+    const consider = (position: number) => {
+      const sentence = corpus.sentences[position]![1];
+      if (!folded(sentence, language).includes(surfaceFirst)) return;
+      const words = [...segmenter.segment(sentence)].filter(
+        (word) => word.isWordLike,
+      );
+      if (
+        words.length >= minimumWords &&
+        findMatch(
+          words.map((word) => foldForm(word.segment)),
+          surfaceQuery,
+        )
       )
-    )
-      preferred.push(position);
-    if (preferred.length === 8) break;
+        preferred.push(position);
+    };
+    // The index includes the first eight sentences for every surface token.
+    // Only a full list can hide later matches (e.g. capitalization or phrases).
+    const indexed = corpus.index[surfaceFirst] ?? [];
+    for (const position of indexed) consider(position);
+    if (indexed.length === exampleIndexLimit)
+      for (
+        let i = indexed.at(-1)! + 1;
+        i < corpus.sentences.length && preferred.length < 8;
+        i++
+      )
+        consider(i);
   }
   const reflexiveAnalyses =
     reflexive && preferred.length < 8

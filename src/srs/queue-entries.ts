@@ -1,5 +1,6 @@
 import Dexie from "dexie";
 import { browser } from "wxt/browser";
+import type { Card } from "@/cards/model";
 import { noteHeadword } from "@/cards/storage";
 import { db } from "@/platform/database/db";
 import type { Vocabulary } from "@/vocabulary/model";
@@ -121,6 +122,22 @@ export function queueMetadata(language: string) {
   });
   return result;
 }
+export function queueEntry(card: Card, word: QueueWord & { wordId?: string }) {
+  return {
+    ...word,
+    id: card.id,
+    noteId: card.noteId,
+    deckId: card.deckId,
+    language: card.language,
+    created: card.created,
+    card: card.schedule,
+    suspended: card.suspended,
+    buriedUntil: card.buriedUntil,
+    minedAt: card.minedAt,
+  };
+}
+export type QueueEntry = ReturnType<typeof queueEntry>;
+
 export async function queueEntries(language: string, deckIds?: string[]) {
   const [{ notes }, cards] = await Promise.all([
     queueMetadata(language),
@@ -130,22 +147,6 @@ export async function queueEntries(language: string, deckIds?: string[]) {
   ]);
   return cards.flatMap((card) => {
     const note = notes.get(card.noteId);
-    return note
-      ? [
-          {
-            ...note,
-            id: card.id,
-            noteId: card.noteId,
-            deckId: card.deckId,
-            language,
-            created: card.created,
-            card: card.schedule,
-            suspended: card.suspended,
-            buriedUntil: card.buriedUntil,
-            minedAt: card.minedAt,
-          },
-        ]
-      : [];
+    return note ? [queueEntry(card, note)] : [];
   });
 }
-export type QueueEntry = Awaited<ReturnType<typeof queueEntries>>[number];

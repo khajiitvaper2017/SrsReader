@@ -33,7 +33,7 @@ export function createScanCache(limit = 256, pinnedLimit = 4096) {
       if (results.size - pinned.size <= limit) return;
       for (const old of results.keys())
         if (!pinned.has(old)) {
-          results.delete(old);
+          remove(old);
           return;
         }
     },

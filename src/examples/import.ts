@@ -1,6 +1,6 @@
-import type { Corpus } from "@/examples/model";
+import { exampleIndexLimit, type Corpus } from "@/examples/model";
 import { languageCode, languageIso3, languageName } from "@/languages/codes";
-import { analyzeWords } from "@/languages/morphology";
+import { wordAnalyzer } from "@/languages/morphology";
 import { folded } from "@/languages/text";
 import { db } from "@/platform/database/db";
 import type { ImportProgress } from "@/shared/download";
@@ -36,6 +36,8 @@ export async function installExampleCorpus(
   progress({ phase: t("reading_examples"), done: 0, total: 0 });
   const corpus: Corpus = { sentences: [], index: Object.create(null) };
   const seen = new Set<string>();
+  let previousCode: string | undefined;
+  let matchesLanguage = false;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pending = "";
   function accept(text: string) {
@@ -56,8 +58,12 @@ export async function installExampleCorpus(
         throw new Error(
           t("import_tatoeba_s_detailed_tsv_export_with_sentence"),
         );
+      if (code !== previousCode) {
+        previousCode = code;
+        matchesLanguage = languageCode(code) === language;
+      }
       if (
-        languageCode(code) !== language ||
+        !matchesLanguage ||
         author === "\\N" ||
         seen.has(sentence) ||
         sentence.length < 4 ||
@@ -68,8 +74,8 @@ export async function installExampleCorpus(
       corpus.sentences.push([Number(id), sentence.normalize("NFC"), author]);
     }
   }
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  if (bytes[0] === 66 && bytes[1] === 90 && bytes[2] === 104) {
+  if ((await blob.slice(0, 3).text()) === "BZh") {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
     const bits = bzip2.array(bytes);
     const size = bzip2.header(bits);
     for (;;) {
@@ -81,11 +87,21 @@ export async function installExampleCorpus(
         done: corpus.sentences.length,
         total: 0,
       });
-      await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    accept(decoder.decode());
-  } else accept(decoder.decode(bytes));
-  accept("\n");
+  } else {
+    const reader = blob.stream().getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        accept(decoder.decode(value, { stream: true }));
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  accept(decoder.decode() + "\n");
+  seen.clear();
   if (!corpus.sentences.length)
     throw new Error(
       t("no_attributed_sentences_were_found_in_this_file", {
@@ -96,31 +112,7 @@ export async function installExampleCorpus(
     (a, b) =>
       Math.abs(a[1].length - 65) - Math.abs(b[1].length - 65) || a[0] - b[0],
   );
-  const segmenter = new Intl.Segmenter(language, { granularity: "word" });
-  for (let position = 0; position < corpus.sentences.length; position++) {
-    const words = [...segmenter.segment(corpus.sentences[position]![1])]
-      .filter((word) => word.isWordLike)
-      .map((word) => word.segment);
-    const analyses = await analyzeWords(words, language);
-    const keys = new Set(
-      words.flatMap((word) => [
-        folded(word, language),
-        folded(analyses.get(word) || word, language),
-      ]),
-    );
-    for (const key of keys) {
-      const matches = (corpus.index[key] ??= []);
-      if (matches.length < 8) matches.push(position);
-    }
-    if (position % 1000 === 0) {
-      progress({
-        phase: t("indexing_examples"),
-        done: position,
-        total: corpus.sentences.length,
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  }
+  await indexSentences(corpus, language, progress);
   progress({
     phase: t("saving_examples"),
     done: corpus.sentences.length,
@@ -138,4 +130,29 @@ export async function installExampleCorpus(
     updated: Date.now(),
   });
   return corpus.sentences.length;
+}
+
+async function indexSentences(
+  corpus: Corpus,
+  language: string,
+  progress: (value: ImportProgress) => void,
+) {
+  const analyze = await wordAnalyzer(language);
+  const segmenter = new Intl.Segmenter(language, { granularity: "word" });
+  const phase = t("indexing_examples");
+  for (const [position, [, sentence]] of corpus.sentences.entries()) {
+    const remember = (key: string) => {
+      const matches = (corpus.index[key] ??= []);
+      if (matches.length < exampleIndexLimit && matches.at(-1) !== position)
+        matches.push(position);
+    };
+    for (const { isWordLike, segment } of segmenter.segment(sentence)) {
+      if (!isWordLike) continue;
+      remember(folded(segment, language));
+      const lemma = analyze?.(segment);
+      if (lemma) remember(folded(lemma, language));
+    }
+    if (position % 1000 === 0)
+      progress({ phase, done: position, total: corpus.sentences.length });
+  }
 }

@@ -438,6 +438,7 @@ export async function exportPackage(
       reviewIds = allocator();
     const models: RawObject = {},
       decks: RawObject = {};
+    const modelNames = new Set<string>();
     const modelByContent = new Map<string, bigint>(),
       modelByNamespace = new Map<string, bigint>(),
       modelByNote = new Map<string, bigint>();
@@ -471,14 +472,15 @@ export async function exportPackage(
         id = modelByContent.get(key);
         if (!id) {
           id = modelIds(type.sourceId);
-          const sameName = Object.values(models).filter(
-            (model) => object(model).name === type.name,
-          ).length;
+          let name = type.name;
+          for (let suffix = 2; modelNames.has(name); suffix++)
+            name = `${type.name} (${suffix})`;
+          modelNames.add(name);
           models[String(id)] = {
             ...model,
             id: String(id),
             mod: seconds,
-            name: sameName ? `${type.name} (${sameName + 1})` : type.name,
+            name,
           };
           modelByContent.set(key, id);
         }

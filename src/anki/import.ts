@@ -2,7 +2,7 @@ import { fieldMediaNames, mediaType } from "@/anki/media";
 import { deckTree } from "@/srs/deck-tree";
 import { matchesNoteType, mergeNoteType, retainedFields } from "@/anki/merge";
 import { recalculateLapses } from "@/srs/lapses";
-import Dexie from "dexie";
+import Dexie, { type Table } from "dexie";
 import { PackageReader, incompatibleNoteTypeIds } from "@/anki/read";
 import {
   importOptionsSchema,
@@ -20,7 +20,7 @@ import {
   type Note,
   type NoteType,
 } from "@/cards/model";
-import { readerNote } from "@/cards/defaults";
+import { mergeConverted } from "@/anki/merge-converted";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { discardStagedAnkiMedia, stagedAnkiMediaId } from "@/sync/tracking";
@@ -35,13 +35,30 @@ import { emptySchedule } from "@/srs/model";
 import { downloadModel, loadModel } from "@/srs/engines/rwkv/assets";
 import type { Vocabulary } from "@/vocabulary/model";
 import {
-  ankiDictionarySnapshot,
   ankiPartOfSpeech,
   ankiReviewAnswer,
   ankiWord,
   convertedAnkiNote,
 } from "@/anki/conversion";
 import { cardStyles, withCardStyles } from "@/cards/styles";
+
+const batchSize = 100;
+
+// Read fresh values under the write lock. Keep the previous rows only for
+// this batch, since notes can include large dictionary snapshots.
+async function existingRows<T extends { id: string }>(
+  table: Table<T, string>,
+  incoming: T[],
+  visit: (saved: T, next: T) => void,
+) {
+  for (let start = 0; start < incoming.length; start += batchSize) {
+    const keys = incoming.slice(start, start + batchSize).map((row) => row.id);
+    const saved = await table.bulkGet(keys);
+    saved.forEach((row, i) => {
+      if (row) visit(row, incoming[start + i]!);
+    });
+  }
+}
 
 async function typeId(model: AnkiModel) {
   const bytes = new TextEncoder().encode(
@@ -91,161 +108,6 @@ function normalizedHistory(
     data: { ...review },
   }));
   return { events, raw };
-}
-
-async function mergeConverted(
-  notes: Note[],
-  cards: Card[],
-  types: Map<string, NoteType>,
-  words: Map<string, Vocabulary>,
-  events: HistoricalAnswer[],
-  reviews: AnkiReview[],
-  options: AnkiImportOptions,
-  snapshotAssets: CardAsset[],
-) {
-  const groups = new Map<string, Note[]>();
-  for (const note of notes) {
-    const group = groups.get(note.wordId!) ?? [];
-    group.push(note);
-    groups.set(note.wordId!, group);
-  }
-  const mergedNotes: Note[] = [],
-    mergedCards: Card[] = [];
-  const cardTargets = new Map<string, string>();
-  let skipped = 0;
-  for (const [id, group] of groups) {
-    const previous = await db.notes.get(id);
-    if (previous && options.duplicates === "keep") {
-      skipped += group.length;
-      continue;
-    }
-    const extras = new Map<string, string[]>();
-    for (const note of group) {
-      const type = types.get(note.noteTypeId)!;
-      for (let index = 10; index < type.fields.length; index++) {
-        const field = type.fields[index]!;
-        const name = field.label ?? field.name;
-        const values = extras.get(name) ?? [];
-        if (!values.includes(note.fields[index]!))
-          values.push(note.fields[index]!);
-        extras.set(name, values);
-      }
-    }
-    const extra = [...extras].map(([name, values]) => ({
-      name,
-      value: values.filter(Boolean).join("<hr>"),
-    }));
-    const prepared = readerNote(words.get(id)!, undefined, extra);
-    prepared.note.fields = [
-      ...group[0]!.fields.slice(0, 10),
-      ...extra.map((field) => field.value),
-    ];
-    const contexts = [
-      ...new Set(
-        group.map((note) =>
-          [note.fields[3], note.fields[5], note.fields[7], note.fields[8]]
-            .filter(Boolean)
-            .join("<br>"),
-        ),
-      ),
-    ].filter(Boolean);
-    if (contexts.length > 1)
-      prepared.note.fields[9] = contexts
-        .map((context) => `<section>${context}</section>`)
-        .join("<hr>");
-    const originalNotes = group.map((note) => note.source!);
-    const sourceGuids = [
-      ...new Set(originalNotes.map((note) => String(note.guid ?? note.id))),
-    ];
-    const previousGuids = Array.isArray(previous?.source?.importedNotes)
-      ? previous.source.importedNotes.filter(
-          (value): value is string => typeof value === "string",
-        )
-      : [];
-    const note = {
-      ...group[0]!,
-      id,
-      noteTypeId: prepared.noteType.id,
-      fields: prepared.note.fields,
-      hint:
-        [...new Set(group.flatMap((note) => note.hint || []))].join("\n") ||
-        previous?.hint,
-      reviewAnswer:
-        previous?.reviewAnswer ??
-        group.find((note) => note.reviewAnswer)?.reviewAnswer,
-      importedGenders: [
-        ...new Set(group.flatMap((note) => note.importedGenders ?? [])),
-      ],
-      importedPartsOfSpeech: [
-        ...new Set(group.flatMap((note) => note.importedPartsOfSpeech ?? [])),
-      ],
-      tags: [...new Set(group.flatMap((note) => note.tags))],
-      sourceId: undefined,
-      created: previous?.created ?? group[0]!.created,
-      version: (previous?.version ?? -1) + 1,
-      source: {
-        importedNotes: [...new Set([...previousGuids, ...sourceGuids])],
-      },
-    };
-    const snapshot = await ankiDictionarySnapshot(
-      words.get(id)!,
-      note.mediaNamespace,
-      note.importedPartsOfSpeech,
-      note.importedGenders,
-    );
-    note.fields[prepared.noteType.bindings.definitions!] = snapshot.html;
-    snapshotAssets.push(...snapshot.assets);
-    const noteIds = new Set(group.map((note) => note.id));
-    const groupCards = cards.filter((card) => noteIds.has(card.noteId));
-    const first = groupCards[0]!;
-    const previousCard = await db.cards.get(id);
-    const card: Card = {
-      ...first,
-      id,
-      noteId: id,
-      templateOrdinal: 0,
-      schedule: previousCard?.schedule ?? first.schedule,
-      suspended: groupCards.every((card) => card.suspended),
-      leech: groupCards.some((card) => card.leech),
-      retentionOverride: previousCard?.retentionOverride ?? null,
-      srsVersion: previousCard?.srsVersion ?? 0,
-      created: previousCard?.created ?? first.created,
-      version: (previousCard?.version ?? -1) + 1,
-      sourceId: undefined,
-      // The original Anki rows are not kept: nothing reads them back.
-      source: undefined,
-    };
-    for (const source of groupCards) cardTargets.set(source.id, id);
-    // Dictionary styles go on the note type once, not into every note.
-    types.set(prepared.noteType.id, {
-      ...prepared.noteType,
-      css: withCardStyles(
-        prepared.noteType.css,
-        cardStyles(types.get(prepared.noteType.id)?.css ?? ""),
-        snapshot.styles,
-      ),
-    });
-    mergedNotes.push(note);
-    mergedCards.push(card);
-  }
-  const retainedEvents = events.filter((event) =>
-    cardTargets.has(event.cardId),
-  );
-  retainedEvents.forEach((event) => {
-    event.cardId = cardTargets.get(event.cardId)!;
-  });
-  const retainedReviews = reviews.filter((review) =>
-    cardTargets.has(review.cardId),
-  );
-  retainedReviews.forEach((review) => {
-    review.cardId = cardTargets.get(review.cardId)!;
-  });
-  notes.length = cards.length = events.length = reviews.length = 0;
-  for (const note of mergedNotes) notes.push(note);
-  for (const card of mergedCards) cards.push(card);
-  for (const event of retainedEvents) events.push(event);
-  for (const review of retainedReviews) reviews.push(review);
-  return skipped;
 }
 
 async function applyImportedDeckSettings(
@@ -333,9 +195,8 @@ export async function importPackage(
         }),
     );
     if (options.mode === "preserve" && !options.mergeNoteTypes) {
-      const used = new Set(sourceNotes.map((note) => note.mid));
       const incompatible = await incompatibleNoteTypeIds(
-        source.models.filter((model) => used.has(model.id)),
+        source.models.filter((model) => usedModels.has(model.id)),
       );
       if (incompatible.length)
         throw new Error(
@@ -348,12 +209,7 @@ export async function importPackage(
         );
     }
     const sourceDecks = new Map(source.decks.map((deck) => [deck.id, deck]));
-    const sourceHistories = new Map<string, AnkiRevlog[]>();
-    for (const review of source.reviews) {
-      const records = sourceHistories.get(review.cid) ?? [];
-      records.push(review);
-      sourceHistories.set(review.cid, records);
-    }
+    const sourceHistories = Map.groupBy(source.reviews, (review) => review.cid);
     const types = new Map<string, NoteType>();
     const notes: Note[] = [];
     const cards: Card[] = [];
@@ -364,12 +220,9 @@ export async function importPackage(
     const omittedMedia = new Set<string>();
     let skipped = 0;
     const now = Date.now();
-    const byNote = new Map<string, typeof sourceCards>();
-    for (const card of sourceCards) {
-      const values = byNote.get(card.nid) ?? [];
-      values.push(card);
-      byNote.set(card.nid, values);
-    }
+    const previousTypes = new Map(existingTypes.map((type) => [type.id, type]));
+    const notesPhase = t("anki_import_notes");
+    const byNote = Map.groupBy(sourceCards, (card) => card.nid);
     for (const [index, original] of sourceNotes.entries()) {
       const plan = models.get(original.mid)!;
       const model = plan.model;
@@ -402,9 +255,7 @@ export async function importPackage(
         skipped++;
         continue;
       }
-      const previousType =
-        previous &&
-        existingTypes.find((type) => type.id === previous.noteTypeId);
+      const previousType = previous && previousTypes.get(previous.noteTypeId);
       if (
         options.mode === "preserve" &&
         previousType &&
@@ -498,7 +349,7 @@ export async function importPackage(
       types.set(noteType.id, noteType);
       notes.push(note);
       for (const originalCard of byNote.get(original.id) ?? []) {
-        // Conversion retains each source card's independent history with the app template.
+        // Conversion merges these cards and their histories by word below.
         const ordinal =
           options.mode === "preserve" && model.type !== 1
             ? plan.templateMap[originalCard.ord]!
@@ -545,7 +396,7 @@ export async function importPackage(
         reviews.push(...history.raw);
       }
       report({
-        phase: t("anki_import_notes"),
+        phase: notesPhase,
         done: index + 1,
         total: sourceNotes.length,
       });
@@ -619,24 +470,15 @@ export async function importPackage(
         (await getSettings()).algorithm === "rwkv"
           ? (await downloadModel(), await loadModel())
           : undefined;
-      const batchSize = 100;
       const oldNamespaces = new Set<string>();
-      for (let offset = 0; offset < notes.length; offset += batchSize) {
-        const previous = await db.notes.bulkGet(
-          notes.slice(offset, offset + batchSize).map((note) => note.id),
-        );
-        for (const note of previous)
-          if (note && note.mediaNamespace !== namespace)
-            oldNamespaces.add(note.mediaNamespace);
-      }
-      for (let offset = 0; offset < cards.length; offset += batchSize) {
-        const previous = await db.cards.bulkGet(
-          cards.slice(offset, offset + batchSize).map((card) => card.id),
-        );
-        for (const card of previous)
-          if (card?.preferredAudio && "recording" in card.preferredAudio)
-            mediaReferences.add(card.preferredAudio.recording);
-      }
+      await existingRows(db.notes, notes, (note) => {
+        if (note.mediaNamespace !== namespace)
+          oldNamespaces.add(note.mediaNamespace);
+      });
+      await existingRows(db.cards, cards, (card) => {
+        if (card.preferredAudio && "recording" in card.preferredAudio)
+          mediaReferences.add(card.preferredAudio.recording);
+      });
       const stageMedia = async () => {
         await db.syncMeta.put({ id: stagedAnkiMediaId, namespace });
         let batch: CardAsset[] = [];
@@ -654,6 +496,7 @@ export async function importPackage(
           if (batchBytes >= 16 * 1024 * 1024 || batch.length >= batchSize)
             await flush();
         };
+        const phase = t("anki_import_media");
         for (const [index, media] of mediaToImport.entries()) {
           const bytes = await reader.bytes(media.entry, reader.compressed);
           if (media.size !== undefined && media.size !== bytes.byteLength)
@@ -667,7 +510,7 @@ export async function importPackage(
             blob: new Blob([bytes.slice().buffer], { type: mime }),
           });
           report({
-            phase: t("anki_import_media"),
+            phase,
             done: index + 1,
             total: mediaToImport.length,
           });
@@ -754,33 +597,29 @@ export async function importPackage(
               const vocabulary = [...words.values()].filter((word) =>
                 usedWords.has(word.id),
               );
-              for (const word of vocabulary) {
-                const current = await db.vocabulary.get(word.id);
-                if (current)
-                  Object.assign(word, current, { meanings: word.meanings });
-                if (options.mode === "convert" && !word.readingCardId)
-                  word.readingCardId = word.id;
-              }
+              await existingRows(db.vocabulary, vocabulary, (current, word) => {
+                Object.assign(word, current, { meanings: word.meanings });
+              });
+              if (options.mode === "convert")
+                for (const word of vocabulary)
+                  if (!word.readingCardId) word.readingCardId = word.id;
               if (vocabulary.length) await db.vocabulary.bulkPut(vocabulary);
               await db.notes.bulkPut(notes);
-              for (const card of cards) {
-                const current = await db.cards.get(card.id);
-                if (current) {
-                  card.version = current.version + 1;
-                  card.srsVersion = current.srsVersion;
-                  card.schedule = current.schedule;
-                  card.retentionOverride = current.retentionOverride;
-                  card.suspended = current.suspended;
-                  card.buriedUntil = current.buriedUntil;
-                  card.minedAt = current.minedAt;
-                  card.leech = current.leech;
-                  card.preferredAudio = current.preferredAudio;
-                  if (current.language === card.language)
-                    card.deckId = current.deckId;
-                  if (card.source && current.source?.flags !== undefined)
-                    card.source.flags = current.source.flags;
-                }
-              }
+              await existingRows(db.cards, cards, (current, card) => {
+                card.version = current.version + 1;
+                card.srsVersion = current.srsVersion;
+                card.schedule = current.schedule;
+                card.retentionOverride = current.retentionOverride;
+                card.suspended = current.suspended;
+                card.buriedUntil = current.buriedUntil;
+                card.minedAt = current.minedAt;
+                card.leech = current.leech;
+                card.preferredAudio = current.preferredAudio;
+                if (current.language === card.language)
+                  card.deckId = current.deckId;
+                if (card.source && current.source?.flags !== undefined)
+                  card.source.flags = current.source.flags;
+              });
               const language = options.language;
               const prefix = `anki:deck:${language}:`;
               const deckIds = new Set(
@@ -870,14 +709,14 @@ export async function importPackage(
                   ],
                 });
               reportHistory(0, events.length);
-              if (events.length)
-                await replayHistoricalAnswers(
-                  events,
-                  cards.map((card) => card.id),
-                  reportHistory,
-                  model,
-                );
-              await recalculateLapses(cards.map((card) => card.id));
+              const cardIds = cards.map((card) => card.id);
+              const history = await replayHistoricalAnswers(
+                events,
+                cardIds,
+                reportHistory,
+                model,
+              );
+              await recalculateLapses(cardIds, history);
               reportHistory(events.length, events.length);
               for (const oldNamespace of oldNamespaces) {
                 if (

@@ -4,10 +4,10 @@ import type {
   EntryMatch,
   LookupResult,
   LookupWord,
-  Phrase,
 } from "@/dictionaries/model";
-import { meaningTags } from "@/dictionaries/model";
-import { dictionaryIpa } from "@/dictionaries/ipa";
+import { matchGermanCompounds } from "@/dictionaries/german-compounds";
+import { indexPhrases, type PhraseIndex } from "@/dictionaries/phrase-index";
+import { lookupIpa } from "@/dictionaries/ipa";
 import { nechybujteCacheKey } from "@/dictionaries/nechybujte";
 import { isOnlineDictionary, mergeOnline } from "@/dictionaries/online";
 import { spanishDictCacheKey } from "@/dictionaries/spanishdict";
@@ -16,14 +16,7 @@ import {
   parsingCandidates,
   type ParsingCandidate,
 } from "@/languages/parsing-rules";
-import {
-  folded,
-  germanHyphenatedCompounds,
-  hasGermanSuspensionHyphen,
-  joinedGermanCompound,
-  normalize,
-  swissGermanSpelling,
-} from "@/languages/text";
+import { folded, joinedGermanCompound, normalize } from "@/languages/text";
 import { db } from "@/platform/database/db";
 import { wordId } from "@/vocabulary/model";
 import { germanArticleSpellings, germanNounField } from "@/cards/noun-article";
@@ -58,7 +51,7 @@ function isLookupReference(
 let lookupCache = new Map<string, LookupResult>();
 // Prefix probes should not evict ordinary word lookups.
 let compoundCache = new Map<string, LookupResult>();
-let phraseCache = { size: 0, rowsByKey: new Map<string, Phrase[]>() };
+let phraseCache = { size: 0, rowsByKey: new Map<string, PhraseIndex>() };
 const phraseCacheLimit = 50_000;
 
 export function clearLookupCache() {
@@ -77,7 +70,7 @@ export async function lookupPhrases(revisions: string[], firstWords: string[]) {
   const keys = revisions
     .flatMap((revision) => firstWords.map((word) => [revision, word]))
     .sort((a, b) => indexedDB.cmp(a, b));
-  const rows: Phrase[][] = [];
+  const rows: PhraseIndex[] = [];
   const misses = keys.flatMap((key, index) => {
     const id = JSON.stringify(key);
     const cached = current.rowsByKey.get(id);
@@ -96,22 +89,33 @@ export async function lookupPhrases(revisions: string[], firstWords: string[]) {
         ),
       ),
     );
-    for (const [index, { id, index: position }] of misses.entries()) {
-      const phrases = loaded[index]!;
-      rows[position] = phrases;
+    for (const [i, { id, index: position }] of misses.entries()) {
+      const phrases = loaded[i]!;
+      const index = indexPhrases(phrases);
+      rows[position] = index;
       databaseRows += phrases.length;
-      const size = phrases.length + 1;
+      const size = index.count + 1;
       if (size > phraseCacheLimit || current.rowsByKey.has(id)) continue;
       while (current.size + size > phraseCacheLimit) {
         const [oldest, evicted] = current.rowsByKey.entries().next().value!;
         current.rowsByKey.delete(oldest);
-        current.size -= evicted.length + 1;
+        current.size -= evicted.count + 1;
       }
-      current.rowsByKey.set(id, phrases);
+      current.rowsByKey.set(id, index);
       current.size += size;
     }
   }
-  return { phrases: rows.flat(), databaseRows };
+  const byFirst = new Map<string, PhraseIndex[]>();
+  let phraseRows = 0;
+  for (const [i, index] of rows.entries()) {
+    if (!index.prefixes.size) continue;
+    const first = keys[i]![1]!;
+    const indexes = byFirst.get(first) ?? [];
+    indexes.push(index);
+    byFirst.set(first, indexes);
+    phraseRows += index.count;
+  }
+  return { byFirst, phraseRows, databaseRows };
 }
 
 async function fetchTerms(
@@ -174,7 +178,7 @@ async function dictionaryLookup(
   cache: Map<string, LookupResult>,
 ): Promise<Map<string, LookupResult>> {
   const results = new Map<string, LookupResult>();
-  const missing = [...new Set(terms.map(normalize))].filter((term) => {
+  const missing = terms.filter((term) => {
     const hit = cache.get(
       JSON.stringify([language, term, localAnalysis, withDefinitions]),
     );
@@ -379,15 +383,16 @@ export async function lookupMany(
   timing?: DictionaryLookupTiming,
   cache = lookupCache,
 ): Promise<Map<string, LookupResult>> {
+  // Different readings can share a spelling. Merge saved definitions once per key.
+  terms = [...new Set(terms.map(normalize))];
   const joined = new Map<string, string>();
   if (language === "de")
     for (const term of terms) {
       const alternative = joinedGermanCompound(term);
-      if (alternative) joined.set(normalize(term), alternative);
+      if (alternative) joined.set(term, alternative);
     }
   const requested = terms;
-  if (joined.size)
-    terms = [...new Set([...terms.map(normalize), ...joined.values()])];
+  if (joined.size) terms = [...new Set([...terms, ...joined.values()])];
   const settings = await getSettings();
   const [ordered, results] = await Promise.all([
     listDictionaries(settings),
@@ -402,7 +407,7 @@ export async function lookupMany(
   ]);
   const lemmas = [
     ...new Set([
-      ...terms.flatMap((term) => [normalize(term), folded(term, language)]),
+      ...terms.flatMap((term) => [term, folded(term, language)]),
       ...[...results.values()].flatMap((result) =>
         result.words.map((word) => word.lemma),
       ),
@@ -442,7 +447,7 @@ export async function lookupMany(
       if (gender) remember(lemma);
     }
   }
-  for (const term of terms.map(normalize)) {
+  for (const term of terms) {
     const result = results.get(term) || { words: [], unresolved: [] };
     const words = result.words.map((word) => {
       const saved = byId.get(word.id);
@@ -516,28 +521,24 @@ export async function lookupMany(
     ).bulkGet(keys);
     for (const [index, record] of stored.entries())
       if (record) {
-        const term = normalize(terms[index]!);
+        const term = terms[index]!;
         results.set(term, mergeOnline(results.get(term)!, record.result, term));
       }
   }
-  if (withDefinitions) {
-    await Promise.all(
-      [...results.values()].map(async (result) => {
-        result.words = await Promise.all(
-          result.words.map(async (word) => {
-            const ipa = await dictionaryIpa(word, ordered);
-            return ipa.length
-              ? { ...word, meanings: [...word.meanings, ...ipa] }
-              : word;
-          }),
-        );
-      }),
-    );
-  }
+  const pronunciations = withDefinitions
+    ? await lookupIpa(
+        [...results.values()].flatMap((result) => result.words),
+        ordered,
+      )
+    : undefined;
   for (const result of results.values())
     result.words = result.words.flatMap((word) => {
+      const ipa = pronunciations?.get(word);
       const meanings = displayedMeanings(
-        applyDefinitionOverrides(word.meanings, byId.get(word.id)),
+        applyDefinitionOverrides(
+          ipa ? [...word.meanings, ...ipa] : word.meanings,
+          byId.get(word.id),
+        ),
         settings,
         ordered,
       );
@@ -557,454 +558,17 @@ export async function lookupMany(
     if (words.length) results.set(term, { words, unresolved: [] });
   }
   return joined.size
-    ? new Map(
-        requested.map((term) => [
-          normalize(term),
-          results.get(normalize(term))!,
-        ]),
-      )
+    ? new Map(requested.map((term) => [term, results.get(term)!]))
     : results;
-}
-
-type GermanCompoundPart = { term: string; start: number; end: number };
-type GermanCompoundMatch = {
-  lemma?: string;
-  inflectedHead?: string;
-  pluralStem?: string;
-  adjective?: string;
-  modifier?: string;
-  affix?: string;
-  stem?: string;
-  verb?: string;
-};
-
-function* splitGermanCompound(
-  term: string,
-  lemmas: Map<string, GermanCompoundMatch>,
-): Generator<string[], GermanCompoundPart[]> {
-  if (
-    !/^[\p{L}\p{M}]+$/u.test(term) &&
-    germanHyphenatedCompounds(term).next().value?.[0] !== term
-  )
-    return [];
-  const letters = [...term.matchAll(/[\p{L}\p{M}]/gu)];
-  if (letters.length < 4 || letters.length > 60) return [];
-  const word = letters.map(([letter]) => letter);
-  const suspended = hasGermanSuspensionHyphen(term);
-  const startsAt = letters.map(({ index }) =>
-    term[index - 1] === "[" ? index - 1 : index,
-  );
-  const endsAt = letters.map(({ 0: letter, index }) => {
-    const end = index + letter.length;
-    return term[end] === "]" ? end + 1 : end;
-  });
-  const hyphens = startsAt.flatMap((start, index) =>
-    /[-‐‑]/u.test(term[start - 1] ?? "") ? [index] : [],
-  );
-  // Short fragments can be syllable breaks, as in don-au.
-  const preferred = new Set(
-    hyphens.filter(
-      (index, i) =>
-        index - (hyphens[i - 1] ?? 0) >= 3 &&
-        (hyphens[i + 1] ?? word.length) - index >= 3,
-    ),
-  );
-  const boundaryCount = [0];
-  for (let index = 0; index < word.length; index++)
-    boundaryCount.push(boundaryCount[index]! + Number(preferred.has(index)));
-  const partCost = word.length + 1;
-  const crossingCost = partCost ** 2;
-
-  const noun = (letters: string[]) =>
-    letters[0]!.toLocaleUpperCase("de") + letters.slice(1).join("");
-  type Edge = {
-    part: string;
-    end: number;
-    linked?: boolean;
-    adjective?: boolean;
-    affix?: boolean;
-    caseFallback?: boolean;
-  };
-  const edges: Edge[][] = Array.from({ length: word.length }, () => []);
-  function addEdges(start: number, end: number, limit: number) {
-    const part = normalize(noun(word.slice(start, end)));
-    const caseFallback =
-      (start === 0 ||
-        preferred.has(start) ||
-        (!hyphens.length &&
-          end === word.length &&
-          /^\p{Ll}$/u.test(word[0]!))) &&
-      (end === word.length || preferred.has(end)) &&
-      /^\p{Ll}$/u.test(word[start]!);
-    const choices: Edge[] = [{ part, end, caseFallback }];
-    if (start > 0)
-      choices.push({
-        part: "-" + folded(word.slice(start, end).join(""), "de"),
-        end,
-        affix: true,
-      });
-    edges[start]!.push(...choices);
-    if (end < word.length)
-      edges[start]!.push({
-        part: folded(word.slice(start, end).join(""), "de"),
-        end,
-        adjective: true,
-        caseFallback: true,
-      });
-    for (const linker of ["s", "es", "n", "en"]) {
-      const next = end + linker.length;
-      if (next <= limit && word.slice(end, next).join("") === linker)
-        edges[start]!.push(
-          ...choices.map((choice) => ({ ...choice, end: next, linked: true })),
-        );
-    }
-  }
-  for (let split = 2; split <= word.length - 2; split++) {
-    addEdges(0, split, word.length - 2);
-    addEdges(split, word.length, word.length);
-    edges[0]!.push({
-      part: folded(word.slice(0, split).join(""), "de") + "-",
-      end: split,
-      affix: true,
-    });
-    if (suspended)
-      for (const linker of ["s", "es", "n", "en"]) {
-        const end = word.length - linker.length;
-        if (end > split && word.slice(end).join("") === linker)
-          addEdges(split, end, word.length);
-      }
-    if (
-      !hyphens.length &&
-      /^\p{Ll}$/u.test(word[0]!) &&
-      /^\p{Ll}$/u.test(word[split]!)
-    )
-      edges[split]!.push({
-        part: normalize(word.slice(split).join("")),
-        end: word.length,
-        adjective: true,
-      });
-  }
-
-  // Explicitly separated lowercase adjectives keep their spelling and may be inflected.
-  if (hyphens.length) {
-    let chunkStart = 0;
-    for (const end of [...hyphens, word.length]) {
-      if (end - chunkStart >= 3 && /^\p{Ll}$/u.test(word[chunkStart]!))
-        edges[chunkStart]!.push({
-          part: normalize(word.slice(chunkStart, end).join("")),
-          end,
-          adjective: true,
-        });
-      chunkStart = end;
-    }
-  }
-
-  // A suspended stem may be a single noun, with a linking ending before the dash.
-  if (suspended) {
-    for (let end = word.length - 2; end <= word.length; end++)
-      addEdges(0, end, word.length);
-  }
-
-  // Two-part compounds need only prefix and suffix lookups.
-  const starts = edges[0]!;
-  yield edges.flatMap((choices) => choices.map(({ part }) => part));
-
-  function bestSplit() {
-    const best: (
-      { score: number; paths: GermanCompoundPart[][] } | undefined
-    )[] = [{ score: 0, paths: [[]] }];
-    for (const [start, choices] of edges.entries()) {
-      const prefix = best[start];
-      if (!prefix) continue;
-      for (const {
-        part,
-        end,
-        linked,
-        adjective,
-        affix,
-        caseFallback,
-      } of choices) {
-        const match = lemmas.get(part);
-        const inflectedHead =
-          end === word.length ? match?.inflectedHead : undefined;
-        const lemma = affix
-          ? match?.affix
-          : adjective
-            ? end < word.length
-              ? match?.modifier
-              : match?.adjective
-            : ((end < word.length ? match?.pluralStem : undefined) ??
-              match?.lemma ??
-              (end < word.length ? match?.stem : match?.verb) ??
-              inflectedHead);
-        if (!lemma) continue;
-        const crossed = boundaryCount[end]! - boundaryCount[start + 1]!;
-        const score =
-          prefix.score +
-          crossed * crossingCost +
-          partCost +
-          Number(
-            linked ||
-              (!adjective &&
-                !affix &&
-                !match?.lemma &&
-                lemma !== match?.pluralStem),
-          ) +
-          Number(lemma === match?.stem) +
-          Number(affix === true && part.startsWith("-")) * 2 +
-          Number(!affix && !!lemmas.get(folded(part, "de") + "-")?.affix) +
-          Number(
-            caseFallback === true &&
-              (!adjective || !!lemmas.get(noun(word.slice(start, end)))?.lemma),
-          );
-        let target = best[end];
-        if (!target || score < target.score) {
-          target = { score, paths: [] };
-          best[end] = target;
-        }
-        if (score !== target.score) continue;
-        for (const path of prefix.paths) {
-          const next = [
-            ...path,
-            {
-              term: lemma,
-              start: startsAt[start]!,
-              end: endsAt[end - 1]!,
-            },
-          ];
-          const previous = target.paths[0];
-          if (previous) {
-            const boundary = next.findIndex(
-              (part, index) => part.end !== previous[index]?.end,
-            );
-            if (boundary >= 0) {
-              // shortcut: boundary ties favor longer left parts; use context to resolve semantic ambiguity.
-              if (next[boundary]!.end < previous[boundary]!.end) continue;
-              target.paths = [];
-            }
-          }
-          if (target.paths.length === 2) continue;
-          if (
-            !target.paths.some((other) =>
-              next.every(
-                (part, i) =>
-                  part.term === other[i]?.term && part.end === other[i]?.end,
-              ),
-            )
-          )
-            target.paths.push(next);
-          if (target.paths.length === 2) break;
-        }
-      }
-    }
-    return best[word.length];
-  }
-
-  const pairs = bestSplit();
-  if (pairs && pairs.score < crossingCost)
-    return pairs.paths.length === 1 ? pairs.paths[0]! : [];
-  const firstInterior = Math.min(
-    ...starts
-      .filter(({ part, adjective, affix }) =>
-        affix
-          ? lemmas.get(part)?.affix
-          : adjective
-            ? lemmas.get(part)?.modifier
-            : lemmas.get(part)?.lemma || lemmas.get(part)?.stem,
-      )
-      .map(({ end }) => end),
-  );
-  const lastInterior = edges.findLastIndex((choices) =>
-    choices.some(({ end, part, adjective }) => {
-      const match = lemmas.get(part);
-      return (
-        end === word.length &&
-        (adjective
-          ? match?.adjective
-          : match?.lemma || match?.verb || match?.inflectedHead)
-      );
-    }),
-  );
-  if (firstInterior + 2 > lastInterior)
-    return pairs?.paths.length === 1 ? pairs.paths[0]! : [];
-
-  for (let start = firstInterior; start + 2 <= lastInterior; start++) {
-    for (let end = start + 2; end <= lastInterior; end++)
-      addEdges(start, end, lastInterior);
-  }
-  yield edges.flatMap((choices) => choices.map(({ part }) => part));
-  const paths = bestSplit()?.paths ?? [];
-  return paths.length === 1 ? paths[0]! : [];
 }
 
 export async function lookupGermanCompounds(
   terms: string[],
   timing?: DictionaryLookupTiming,
 ) {
-  const lemmas = new Map<string, GermanCompoundMatch>();
-  async function readLemmas(parts: string[]) {
-    const missing = [...new Set(parts)].filter((part) => !lemmas.has(part));
-    if (!missing.length) return;
-    const stems = new Map(
-      missing.map((part) => [
-        part,
-        /^\p{Lu}[\p{L}\p{M}]+$/u.test(part)
-          ? [part + "e", folded(part, "de") + "en", folded(part, "de") + "n"]
-          : [],
-      ]),
-    );
-    const matches = await lookupMany(
-      [...new Set([...missing, ...[...stems.values()].flat()])],
-      "de",
-      false,
-      false,
-      timing,
-      compoundCache,
-    );
-    for (const part of missing) {
-      const words = matches.get(part)?.words ?? [];
-      const match =
-        words.find((word) => word.lemma === part && word.meanings.length) ??
-        words.find(
-          (word) =>
-            word.meanings.length &&
-            swissGermanSpelling(word.lemma) === swissGermanSpelling(part),
-        );
-      // Every redirect must describe an inflection, not a chain of name variants.
-      const inflectedHeads = new Set(
-        words
-          .filter(
-            (word) =>
-              word.meanings.length &&
-              word.forms.length &&
-              word.forms.every((form) =>
-                /^(?:(?:genitiv|genitive) singular|(?:(?:nominativ|genitiv|dativ|akkusativ|accusativ)e?[/ ])*plural(?: (?:in)?definite)?)$/iu.test(
-                  form,
-                ),
-              ),
-          )
-          .map((word) => word.lemma),
-      );
-      const adjectives = new Set(
-        /^\p{Ll}/u.test(part)
-          ? words
-              .filter(
-                (word) =>
-                  (word.lemma === part || word.forms.length > 0) &&
-                  (word.meanings.some((meaning) =>
-                    meaningTags(meaning).some((tag) =>
-                      /^(?:adj|adjective)$/iu.test(tag),
-                    ),
-                  ) ||
-                    (word.forms.some((form) =>
-                      /(?:^Partizip |^(?:present|past).*participle|Deklination|\b(?:strong|weak|mixed)\b)/iu.test(
-                        form,
-                      ),
-                    ) &&
-                      word.meanings.some((meaning) =>
-                        meaningTags(meaning).some((tag) =>
-                          /^(?:v|verb)$/iu.test(tag),
-                        ),
-                      ))),
-              )
-              .map((word) => word.lemma)
-          : [],
-      );
-      const modifiers = new Set([
-        ...adjectives,
-        ...words
-          .filter(
-            (word) =>
-              word.lemma === part &&
-              word.meanings.some((meaning) =>
-                meaningTags(meaning).some((tag) =>
-                  /^(?:adv|adverb)$/iu.test(tag),
-                ),
-              ),
-          )
-          .map((word) => word.lemma),
-      ]);
-      const stemLemmas = new Set(
-        (stems.get(part) || []).flatMap((stem) =>
-          (matches.get(stem)?.words || [])
-            .filter(
-              (word) =>
-                word.lemma === stem &&
-                word.meanings.some((meaning) =>
-                  meaningTags(meaning).some((tag) =>
-                    (stem === part + "e"
-                      ? /^(?:n|noun|s|substantiv)$/iu
-                      : /^(?:v|verb)$/iu
-                    ).test(tag),
-                  ),
-                ),
-            )
-            .map((word) => word.lemma),
-        ),
-      );
-      lemmas.set(part, {
-        lemma: match?.lemma,
-        stem: stemLemmas.has(part + "e")
-          ? part + "e"
-          : stemLemmas.size === 1
-            ? stemLemmas.values().next().value
-            : undefined,
-        verb: words.find(
-          (word) =>
-            folded(word.lemma, "de") === folded(part, "de") &&
-            word.meanings.some((meaning) =>
-              meaningTags(meaning).some((tag) => /^(?:v|verb)$/iu.test(tag)),
-            ),
-        )?.lemma,
-        affix: words.find(
-          (word) =>
-            folded(word.lemma, "de") === folded(part, "de") &&
-            word.meanings.some((meaning) =>
-              meaningTags(meaning).some((tag) =>
-                (part.startsWith("-")
-                  ? /^(?:suf|suff|suffix)$/iu
-                  : /^(?:pref|prefix|präf|präfix)$/iu
-                ).test(tag),
-              ),
-            ),
-        )?.lemma,
-        adjective:
-          adjectives.size === 1 ? adjectives.values().next().value : undefined,
-        modifier:
-          modifiers.size === 1 ? modifiers.values().next().value : undefined,
-        inflectedHead:
-          inflectedHeads.size > 1 ? part : inflectedHeads.values().next().value,
-        // An attested Blase → Blasen plural supplies the stem in Blasengröße.
-        pluralStem:
-          words.find(
-            (word) =>
-              word.meanings.length &&
-              word.lemma + "n" === part &&
-              word.forms.some((form) => /\bplural\b/iu.test(form)),
-          )?.lemma ?? (inflectedHeads.size > 1 ? part : undefined),
-      });
-    }
-  }
-
-  const splits = new Map<string, GermanCompoundPart[]>();
-  let pending = terms.map((term) => ({
-    term,
-    split: splitGermanCompound(term, lemmas),
-  }));
-  while (pending.length) {
-    const parts: string[] = [];
-    pending = pending.filter(({ term, split }) => {
-      const step = split.next();
-      if (!step.done) {
-        for (const part of step.value) parts.push(part);
-        return true;
-      }
-      if (step.value.length) splits.set(term, step.value);
-      return false;
-    });
-    await readLemmas(parts);
-  }
-  return splits;
+  return matchGermanCompounds(terms, (parts) =>
+    lookupMany(parts, "de", false, false, timing, compoundCache),
+  );
 }
 
 export async function lookupGermanCompoundParts(term: string) {

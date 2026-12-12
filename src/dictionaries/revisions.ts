@@ -14,9 +14,14 @@ const revisionTables = () => [...indexedTables(), db.entryMatches, db.archives];
 export async function removeRevision(id: string) {
   return db.transaction("rw", revisionTables(), async () => {
     let removed = 0;
-    for (const table of indexedTables())
-      removed += await table.where("revisionId").equals(id).delete();
-    removed += await db.entryMatches.where(":id").startsWith(`${id}:`).delete();
+    // Every imported row is keyed by revision UUID + ":" + suffix. A primary
+    // key range deletes the records in IndexedDB without cloning definitions
+    // or media into JS. ";" is the exclusive successor of the ":" delimiter.
+    for (const table of [...indexedTables(), db.entryMatches])
+      removed += await table
+        .where(":id")
+        .between(id + ":", id + ";")
+        .delete();
     removed += await db.archives.where(":id").equals(id).delete();
     return removed;
   });

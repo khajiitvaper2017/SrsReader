@@ -1,8 +1,4 @@
-import type { ScanSpan } from "@/reader/scan";
 import { dictionariesClient } from "@/dictionaries/client";
-import type { Occurrence } from "@/languages/analysis";
-import type { LookupPage } from "@/lookup/model";
-import { numeralAt, parseNumeral } from "@/languages/numerals";
 import { sentenceSegments } from "@/languages/sentences";
 import {
   detectLanguages,
@@ -12,70 +8,29 @@ import {
 } from "@/languages/detection";
 import type { ReadingCoverage, ScanResult } from "@/reader/contracts";
 import {
-  folded,
-  germanHyphenatedCompounds,
-  germanInitialAbbreviations,
-  hasGermanSuspensionHyphen,
-  separateGermanPeriods,
-  spacedGermanAbbreviation,
-} from "@/languages/text";
+  createLookupTargets,
+  resolveLookupTarget,
+  type LookupTarget,
+} from "@/reader/lookup-target";
+import { createScanRenderer } from "@/reader/scan-renderer";
 import {
   asbplayerSubtitleLanguages,
   asbplayerSubtitleTrack,
   isAsbplayerSource,
 } from "@/reader/asbplayer";
 import { createScanCache } from "@/reader/scan-cache";
-import {
-  blockSelector,
-  createBlockReader,
-  makeRange,
-  selectForLookup,
-} from "@/reader/blocks";
+import { blockSelector, createBlockReader } from "@/reader/blocks";
 import { readerClient } from "@/reader/client";
-import { trackReadingCoverage } from "@/reader/coverage";
 import type { ReaderHighlights } from "@/reader/highlights";
-import { createScanScheduler } from "@/reader/scan-scheduler";
+import {
+  createScanRetries,
+  createScanScheduler,
+} from "@/reader/scan-scheduler";
 import type {
   Block,
-  Pointer,
   ReaderOptions,
   ReaderConfiguration as Settings,
 } from "@/reader/types";
-import type { ReadingContext } from "@/vocabulary/model";
-import { stateForEncounter, type WordStateUpdate } from "@/vocabulary/state";
-
-function originalCompound(
-  context: ReadingContext,
-  part: ScanSpan["compoundPart"],
-) {
-  if (!part) return;
-  const start = context.start - part.before;
-  const end = context.end + part.after;
-  return {
-    context: {
-      ...context,
-      start,
-      end,
-      surface: context.sentence.slice(start, end),
-    },
-    occurrence: part.occurrence,
-    term: part.headword ?? context.sentence.slice(start, end),
-  };
-}
-
-type LookupTarget = {
-  term: string;
-  range: Range;
-  context: ReadingContext;
-  pointerIndex?: number;
-  controlLabel?: true;
-  requirePhrase?: boolean;
-  refineContext?: boolean;
-  compound?: LookupPage["compound"];
-  occurrence?: Occurrence;
-  focusRanges?: Range[];
-};
-
 export function createScanner(
   root: HTMLElement,
   excluded: string,
@@ -85,9 +40,6 @@ export function createScanner(
   highlights: ReaderHighlights,
   reportCoverage?: (coverage: ReadingCoverage) => void,
 ) {
-  const blocks = new Map<Element, Block>();
-  const coverage =
-    reportCoverage && trackReadingCoverage(blocks, reportCoverage);
   const queued = new Set<Element>();
   const website = !options.onLookup && options.scope !== "extensionPages";
   const visible = new Set<Element>();
@@ -101,7 +53,6 @@ export function createScanner(
   let starting = website;
   let firstVisibleBatch = true;
   let firstVisible = true;
-  const wordStates = new Map<string, WordStateUpdate>();
   const { matchesLanguage, readBlock } = createBlockReader(
     root,
     excluded,
@@ -112,7 +63,34 @@ export function createScanner(
   let session = crypto.randomUUID();
   // Live highlights can contain just one lookup. Cache only scan results.
   const parsed = createScanCache();
+  const renderer = createScanRenderer(
+    getSettings,
+    highlights,
+    parsed,
+    reportCoverage,
+  );
+  const { blocks, render } = renderer;
+  const targets = createLookupTargets(
+    root,
+    excluded,
+    options,
+    getSettings,
+    isActive,
+    lookupBlock,
+    readingLanguage,
+  );
   const scanScheduler = createScanScheduler(() => void drain());
+  const failedScans = createScanRetries((pending) => {
+    if (!isActive()) return;
+    for (const [element, text] of pending)
+      if (
+        element.isConnected &&
+        !queued.has(element) &&
+        readBlock(element).text === text
+      )
+        queued.add(element);
+    schedule();
+  });
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let observer: MutationObserver | undefined;
   let queuedAt: number | undefined;
@@ -136,6 +114,16 @@ export function createScanner(
   let profile: ReturnType<typeof newProfile> | undefined;
   let pageLanguage: string | null | undefined;
 
+  function declaredLanguage(node: Node) {
+    const marked = (
+      node instanceof Element ? node : node.parentElement
+    )?.closest("[lang],[data-reading-language]");
+    return marked &&
+      root.contains(marked) &&
+      (marked !== root || marked.hasAttribute("data-reading-language"))
+      ? languageTag(marked)
+      : null;
+  }
   function readingLanguage(language: string | null | undefined) {
     const studied = getSettings().studyLanguages;
     if (language === "no" && !studied.includes("no") && studied.includes("nb"))
@@ -153,15 +141,7 @@ export function createScanner(
     end = start,
   ): Block | undefined {
     if (!root.contains(element)) return;
-    const marked = (
-      start instanceof Element ? start : start.parentElement
-    )?.closest("[lang],[data-reading-language]");
-    const declared =
-      marked &&
-      root.contains(marked) &&
-      (marked !== root || marked.hasAttribute("data-reading-language"))
-        ? languageTag(marked)
-        : null;
+    const declared = declaredLanguage(start);
     const previous = blocks.get(element);
     if (
       previous &&
@@ -197,139 +177,11 @@ export function createScanner(
         getSettings().studyLanguages[0],
     );
     if (!language) return;
-    return { language, text, parts, spans: [], ranges: [], generation };
+    return { language, text, parts, spans: [], ranges: [] };
   }
   function deleteBlock(element: Element) {
-    const old = blocks.get(element);
-    if (!old) return;
-    for (const range of old.ranges)
-      for (const highlight of highlights.values()) highlight.delete(range);
-    blocks.delete(element);
-    coverage?.update(element);
-  }
-  function updateSpanState(span: ScanSpan) {
-    for (const candidate of span.candidates) {
-      const snapshot = wordStates.get(candidate.id);
-      if (snapshot)
-        Object.assign(
-          candidate,
-          stateForEncounter(
-            snapshot,
-            span.encounterKey,
-            getSettings().matureIntervalDays,
-            getSettings().rolloverHour,
-          ),
-        );
-    }
-    const candidate = span.candidates[0];
-    const state = candidate?.state ?? "unparsed";
-    span.state =
-      getSettings().ignoreProperNames &&
-      span.properName &&
-      (state === "unknown" || state === "unparsed")
-        ? "ignored"
-        : candidate?.tags.some((tag) => getSettings().ignoredTags.includes(tag))
-          ? "ignored"
-          : state;
-  }
-  function applyParsedTerm(
-    term: string,
-    candidates: ScanSpan["candidates"],
-    language: string,
-    encounterKey: string,
-  ) {
-    const lookupTerm = term.trim();
-    const spaces = lookupTerm.match(/\s+/gu) ?? [];
-    const escaped = lookupTerm
-      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      .replace(/\s+/gu, "\\s+");
-    const pattern = new RegExp(
-      `(?<![\\p{L}\\p{M}\\p{N}_])${escaped}(?![\\p{L}\\p{M}\\p{N}_])`,
-      "giu",
-    );
-    for (const [element, block] of blocks)
-      if (block.language === language)
-        for (const match of block.text.matchAll(pattern)) {
-          const start = match.index;
-          const end = start + match[0].length;
-          if (
-            block.spans.some(
-              (span) =>
-                span.start < end &&
-                span.end > start &&
-                (span.occurrence || span.start !== start || span.end !== end),
-            )
-          )
-            continue;
-          const index = block.spans.findIndex((span) => span.start >= start);
-          const next = block.spans[index];
-          const previous = next?.start === start ? next : undefined;
-          let gap = 0;
-          // Keep the page's capitalization and the dictionary's spacing.
-          const matchedTerm = match[0].replace(/\s+/gu, () => spaces[gap++]!);
-          if (
-            previous?.term === matchedTerm &&
-            previous.encounterKey === encounterKey &&
-            JSON.stringify(previous.candidates) === JSON.stringify(candidates)
-          )
-            continue;
-          const range = makeRange(block.parts, start, end);
-          if (!range) continue;
-          block.ranges = block.ranges.filter((old) => {
-            if (
-              old.compareBoundaryPoints(Range.START_TO_START, range) >= 0 &&
-              old.compareBoundaryPoints(Range.END_TO_END, range) <= 0
-            ) {
-              for (const highlight of highlights.values())
-                highlight.delete(old);
-              return false;
-            }
-            return true;
-          });
-          const span = {
-            ...previous,
-            start,
-            end,
-            term: matchedTerm,
-            encounterKey,
-            ids: candidates.map((candidate) => candidate.id),
-            candidates,
-            state: candidates[0]!.state,
-            range,
-          };
-          updateSpanState(span);
-          if (index < 0) block.spans.push(span);
-          else block.spans.splice(index, previous ? 1 : 0, span);
-          block.ranges.push(range);
-          highlights.get(span.state)!.add(range);
-          coverage?.update(element);
-        }
-  }
-  function applyParsedOccurrence(
-    occurrence: Occurrence,
-    candidates: ScanSpan["candidates"],
-    encounterKey: string,
-  ) {
-    const matches = (span: ScanSpan) =>
-      span.occurrence?.key === occurrence.key &&
-      span.occurrence.start === occurrence.start &&
-      span.occurrence.end === occurrence.end;
-    const update = (span: ScanSpan) => {
-      span.encounterKey = encounterKey;
-      span.candidates = candidates;
-      span.ids = candidates.map((candidate) => candidate.id);
-      updateSpanState(span);
-    };
-    for (const result of parsed.values())
-      for (const span of result.spans) if (matches(span)) update(span);
-    for (const [element, block] of blocks)
-      for (const span of block.spans) {
-        if (!matches(span)) continue;
-        highlights.get(span.state).delete(span.range);
-        update(span);
-        highlights.get(span.state).add(span.range);
-        coverage?.update(element);
-      }
+    failedScans.forget(element);
+    renderer.deleteBlock(element);
   }
   function queueBlock(element: Element, rebuildRanges = false) {
     if (element.closest(excluded)) return false;
@@ -349,7 +201,7 @@ export function createScanner(
             );
           })
         )
-          render(element, text, parts, previous, generation);
+          render(element, text, parts, previous);
         return false;
       }
       let prefix = 0;
@@ -393,14 +245,9 @@ export function createScanner(
               },
             ];
       });
-      render(
-        element,
-        text,
-        parts,
-        { language: previous.language, spans },
-        generation,
-      );
+      render(element, text, parts, { language: previous.language, spans });
     }
+    failedScans.forget(element);
     queued.add(element);
     if (viewport && !observed.has(element) && !isAsbplayerSource(element)) {
       observed.add(element);
@@ -460,90 +307,6 @@ export function createScanner(
     queuedAt ??= performance.now();
     scanScheduler.schedule(background);
   }
-  function render(
-    element: Element,
-    text: string,
-    parts: Block["parts"],
-    result: ScanResult,
-    version: number,
-  ) {
-    const previous = blocks.get(element);
-    const partsByNode = new Map(parts.map((part) => [part.node, part]));
-    const states = new Map(
-      previous?.spans.map((span) => [span.range, span.state]),
-    );
-    const reusable = new Map<string, Range>();
-    for (const range of previous?.ranges || []) {
-      const first = partsByNode.get(range.startContainer as Text);
-      const last = partsByNode.get(range.endContainer as Text);
-      if (first && last)
-        reusable.set(
-          JSON.stringify([
-            first.start + range.startOffset,
-            last.start + range.endOffset,
-            states.get(range) || "unparsed",
-          ]),
-          range,
-        );
-    }
-    const rangeFor = (start: number, end: number, state: ScanSpan["state"]) =>
-      reusable.get(JSON.stringify([start, end, state])) ||
-      makeRange(parts, start, end);
-    const block: Block = {
-      language: result.language,
-      text,
-      parts,
-      spans: [],
-      ranges: [],
-      generation: version,
-    };
-    blocks.set(element, block);
-    for (const value of result.spans) {
-      const span = { ...value };
-      updateSpanState(span);
-      const range = rangeFor(span.start, span.end, span.state);
-      if (!range) continue;
-      block.spans.push({ ...span, range });
-      block.ranges.push(range);
-      const highlight = highlights.get(span.state);
-      if (!highlight.has(range)) highlight.add(range);
-    }
-    if (getSettings().wordLoading[block.language] !== "onLookup") {
-      let matched = 0;
-      for (const segment of new Intl.Segmenter(block.language, {
-        granularity: "word",
-      }).segment(
-        block.language === "de" ? separateGermanPeriods(text, " ") : text,
-      )) {
-        if (!segment.isWordLike) continue;
-        while (
-          block.spans[matched] &&
-          block.spans[matched]!.end <= segment.index
-        )
-          matched++;
-        if (
-          block.spans[matched] &&
-          block.spans[matched]!.start <= segment.index
-        )
-          continue;
-        const range = rangeFor(
-          segment.index,
-          segment.index + segment.segment.length,
-          "unparsed",
-        );
-        if (range) {
-          block.ranges.push(range);
-          const highlight = highlights.get("unparsed");
-          if (!highlight.has(range)) highlight.add(range);
-        }
-      }
-    }
-    const retained = new Set(block.ranges);
-    for (const range of previous?.ranges || [])
-      if (!retained.has(range))
-        for (const highlight of highlights.values()) highlight.delete(range);
-    coverage?.update(element);
-  }
   function applyScanResult(
     id: string,
     text: string,
@@ -567,7 +330,7 @@ export function createScanner(
       const current = readBlock(element);
       if (!element.isConnected || current.text !== block.text) continue;
       if (block.text === text) {
-        render(element, text, current.parts, result, generation);
+        render(element, text, current.parts, result);
         continue;
       }
       const sentences = [
@@ -595,13 +358,10 @@ export function createScanner(
           })),
         );
       spans.sort((a, b) => a.start - b.start);
-      render(
-        element,
-        block.text,
-        current.parts,
-        { language: block.language, spans },
-        generation,
-      );
+      render(element, block.text, current.parts, {
+        language: block.language,
+        spans,
+      });
     }
   }
   function scanKey(language: string, text: string) {
@@ -641,13 +401,18 @@ export function createScanner(
     stats.queueMs += queuedAt === undefined ? 0 : started - queuedAt;
     queuedAt = undefined;
     const current = () => generation === version && isActive();
+    const snapshots: {
+      element: Element;
+      text: string;
+      declared: string | null;
+      subtitleTrack: string | null | undefined;
+    }[] = [];
     try {
       const inView = [...queued].filter((element) => visible.has(element));
       const prioritize = inView.length > 0;
       const candidates = prioritize ? inView : queued;
       const blockLimit = website && prioritize && firstVisibleBatch ? 1 : 8;
       const byteLimit = 8 * 1024;
-      const snapshots = [];
       let bytes = 0;
       for (const element of candidates) {
         if (!element.isConnected) {
@@ -665,13 +430,7 @@ export function createScanner(
         if (snapshots.length && bytes + size > byteLimit) break;
         queued.delete(element);
         bytes += size;
-        const marked = element.closest("[lang],[data-reading-language]");
-        const declared =
-          marked &&
-          root.contains(marked) &&
-          (marked !== root || marked.hasAttribute("data-reading-language"))
-            ? languageTag(marked)
-            : null;
+        const declared = declaredLanguage(element);
         const subtitleTrack = website
           ? asbplayerSubtitleTrack(
               parts.find(({ node }) => node.data.trim())?.node.parentElement,
@@ -725,7 +484,7 @@ export function createScanner(
           return;
         }
         const paintStarted = performance.now();
-        render(element, text, snapshot.parts, result, version);
+        render(element, text, snapshot.parts, result);
         stats.highlightMs += performance.now() - paintStarted;
         if (
           firstVisible &&
@@ -807,6 +566,9 @@ export function createScanner(
                 paint(element, text, result);
             }
           } catch (error) {
+            if (!current()) return;
+            for (const [text, elements] of texts)
+              for (const element of elements) failedScans.retry(element, text);
             stats.failedGroups++;
             console.warn("SrsReader: scan request failed", { language, error });
           }
@@ -819,6 +581,9 @@ export function createScanner(
           (stats.highlightMs - highlightsBeforeDispatch);
       if (current()) scheduleRetry();
     } catch (error) {
+      if (current())
+        for (const { element, text } of snapshots)
+          failedScans.retry(element, text);
       stats.failedGroups++;
       console.warn("SrsReader: scan failed", error);
     } finally {
@@ -842,354 +607,6 @@ export function createScanner(
       scanning = false;
       schedule();
     }
-  }
-  function contextFor(
-    block: Block,
-    span: Pick<ScanSpan, "start" | "end">,
-  ): ReadingContext {
-    const source = block.parts[0]?.node.parentElement?.closest<HTMLElement>(
-      "[data-reading-source-url]",
-    );
-    const containing = sentenceSegments(block.text, block.language).containing(
-      span.start,
-    );
-    const segment =
-      containing && span.end <= containing.index + containing.segment.length
-        ? containing
-        : undefined;
-    const start = segment?.index || 0;
-    const sentence = segment?.segment || block.text;
-    return {
-      language: block.language,
-      sentence,
-      surface: block.text.slice(span.start, span.end),
-      start: span.start - start,
-      end: span.end - start,
-      url:
-        source?.dataset.readingSourceUrl ||
-        options.source?.url ||
-        location.href,
-      title:
-        source?.dataset.readingSourceTitle ||
-        options.source?.title ||
-        document.title,
-      mined: Date.now(),
-    };
-  }
-  function wordAtPointer(
-    pointer: Pointer | undefined,
-  ): LookupTarget | undefined {
-    if (!isActive() || !pointer || !(pointer.target instanceof Element)) return;
-    const target = pointer.target;
-    if (!root.contains(target)) return;
-    const select = selectForLookup(target, excluded);
-    if (select) {
-      const pointedOption = target.closest("option");
-      const option =
-        pointedOption ??
-        (select.multiple || select.size > 1
-          ? undefined
-          : select.selectedOptions[0]);
-      const term = option?.label.trim();
-      if (term && /\p{L}/u.test(term)) {
-        const range = new Range();
-        range.selectNode(pointedOption ?? select);
-        return {
-          term,
-          range,
-          controlLabel: true,
-          context: {
-            language:
-              readingLanguage(
-                languageTag(option ?? select) ||
-                  options.language ||
-                  knownLanguage(term) ||
-                  getSettings().studyLanguages[0],
-              ) ?? undefined,
-            sentence: term,
-            surface: term,
-            start: 0,
-            end: term.length,
-            url: options.source?.url || location.href,
-            title: options.source?.title || document.title,
-            mined: Date.now(),
-          },
-        };
-      }
-      return;
-    }
-    if (target.closest(excluded)) return;
-    const caret = document.caretPositionFromPoint(
-      pointer.clientX,
-      pointer.clientY,
-    );
-    const node = caret?.offsetNode;
-    const textNode = node?.nodeType === Node.TEXT_NODE ? node : undefined;
-    if (textNode?.parentElement?.closest(excluded)) return;
-    const element = (textNode?.parentElement || target).closest(blockSelector);
-    const block =
-      element &&
-      lookupBlock(root.contains(element) ? element : root, textNode ?? target);
-    if (!block) return;
-    const part = block.parts.find((part) => part.node === textNode);
-    const containsPointer = (range: Range | undefined) =>
-      range &&
-      [...range.getClientRects()].some(
-        (rect) =>
-          // Mouse coordinates can be rounded down while text rectangles are fractional.
-          pointer.clientX >= Math.floor(rect.left) &&
-          pointer.clientX <= rect.right &&
-          pointer.clientY >= Math.floor(rect.top) &&
-          pointer.clientY <= rect.bottom,
-      );
-    let offset = part && caret ? part.start + caret.offset : undefined;
-    // A caret can snap past the character the pointer is still over.
-    if (
-      offset !== undefined &&
-      offset > 0 &&
-      containsPointer(makeRange(block.parts, offset - 1, offset))
-    )
-      offset--;
-    let span:
-      | Pick<
-          ScanSpan,
-          "start" | "end" | "term" | "occurrence" | "related" | "compoundPart"
-        >
-      | undefined;
-    let hitRange: Range | undefined;
-    if (offset !== undefined) {
-      const position = offset;
-      span = block.spans.find(
-        (span) => position >= span.start && position < span.end,
-      );
-      if (span) {
-        const range = makeRange(block.parts, span.start, span.end);
-        if (containsPointer(range)) hitRange = range;
-        else span = undefined;
-      }
-      const numeric = numeralAt(block.text, position, block.language);
-      if (
-        numeric &&
-        !(
-          span &&
-          span.start <= numeric.start &&
-          span.end >= numeric.end &&
-          (span.start < numeric.start || span.end > numeric.end)
-        )
-      ) {
-        const range = makeRange(block.parts, numeric.start, numeric.end);
-        if (containsPointer(range)) {
-          const term = block.text.slice(numeric.start, numeric.end);
-          const exact =
-            span?.start === numeric.start &&
-            span.end === numeric.end &&
-            span.term === term;
-          span = {
-            ...numeric,
-            term,
-            occurrence: exact ? span?.occurrence : undefined,
-          };
-          hitRange = range;
-        }
-      }
-    }
-    // The caret can land outside a phrase or marked compound at its edge.
-    span ??= block.spans.find(
-      (span) =>
-        (/\s/u.test(span.term) ||
-          (block.language === "de" && /[-‐‑]/u.test(span.term))) &&
-        containsPointer(makeRange(block.parts, span.start, span.end)),
-    );
-    if (!span && block.language === "de") {
-      for (const { 0: written, index: start } of germanInitialAbbreviations(
-        block.text,
-      )) {
-        const end = start + written.length;
-        if (containsPointer(makeRange(block.parts, start, end))) {
-          span = { start, end, term: spacedGermanAbbreviation(written) };
-          break;
-        }
-      }
-    }
-    if (!span && block.language === "de" && /[-‐‑]/u.test(block.text)) {
-      for (const { 0: term, index: start } of germanHyphenatedCompounds(
-        block.text,
-      )) {
-        if (
-          hasGermanSuspensionHyphen(term) &&
-          !getSettings().splitGermanCompounds
-        )
-          continue;
-        const end = start + term.length;
-        if (containsPointer(makeRange(block.parts, start, end))) {
-          span = { start, end, term };
-          break;
-        }
-      }
-    }
-    let requirePhrase = false;
-    if (!span) {
-      const segments = new Intl.Segmenter(block.language, {
-        granularity: "word",
-      }).segment(
-        block.language === "de"
-          ? separateGermanPeriods(block.text, " ")
-          : block.text,
-      );
-      const segment =
-        offset === undefined ? undefined : segments.containing(offset);
-      if (
-        segment?.isWordLike &&
-        containsPointer(
-          makeRange(
-            block.parts,
-            segment.index,
-            segment.index + segment.segment.length,
-          ),
-        )
-      )
-        span = {
-          start: segment.index,
-          end: segment.index + segment.segment.length,
-          term: segment.segment,
-        };
-      if (!span && getSettings().wordLoading[block.language] === "onLookup") {
-        for (const gap of block.text.matchAll(/[^\S\r\n]+/gu)) {
-          const start = gap.index;
-          const end = start + gap[0].length;
-          if (!containsPointer(makeRange(block.parts, start, end))) continue;
-          if (
-            segments.containing(start - 1)?.isWordLike &&
-            segments.containing(end)?.isWordLike
-          ) {
-            span = { start, end, term: "" };
-            requirePhrase = true;
-          }
-          break;
-        }
-      }
-    }
-    if (!span) return;
-    if (block.language === "cs" && !span.occurrence && !requirePhrase) {
-      const segments = [
-        ...new Intl.Segmenter(block.language, {
-          granularity: "word",
-        }).segment(block.text),
-      ].filter((segment) => segment.isWordLike);
-      const current = segments.find(
-        (segment) =>
-          segment.index === span!.start &&
-          segment.index + segment.segment.length === span!.end,
-      );
-      const index = current ? segments.indexOf(current) : -1;
-      const next = index >= 0 ? segments[index + 1] : undefined;
-      const adjacent =
-        current &&
-        folded(current.segment, "cs") !== "se" &&
-        next &&
-        folded(next.segment, "cs") === "se" &&
-        !block.text
-          .slice(current.index + current.segment.length, next.index)
-          .trim()
-          ? next
-          : undefined;
-      if (current && adjacent) {
-        const start = Math.min(current.index, adjacent.index);
-        const end = Math.max(
-          current.index + current.segment.length,
-          adjacent.index + adjacent.segment.length,
-        );
-        span = { start, end, term: block.text.slice(start, end) };
-        hitRange = undefined;
-      }
-    }
-    const range = hitRange ?? makeRange(block.parts, span.start, span.end);
-    if (!range || (!hitRange && !containsPointer(range))) return;
-    const context = contextFor(block, span);
-    return {
-      term: span.term,
-      range,
-      context,
-      pointerIndex: offset === undefined ? undefined : offset - span.start,
-      requirePhrase,
-      compound: originalCompound(context, span.compoundPart),
-      occurrence: span.occurrence,
-      focusRanges: span.related?.flatMap(({ start, end }) => {
-        const range = makeRange(block.parts, start, end);
-        return range ? [range] : [];
-      }),
-    };
-  }
-  function selectedWord(): LookupTarget | undefined {
-    const selection = getSelection();
-    if (
-      !selection?.rangeCount ||
-      selection.isCollapsed ||
-      !selection.toString().trim() ||
-      selection.toString().length > 1000
-    )
-      return;
-    const range = selection.getRangeAt(0).cloneRange();
-    if (
-      !root.contains(range.startContainer) ||
-      !root.contains(range.endContainer) ||
-      range.startContainer.parentElement?.closest(excluded) ||
-      range.endContainer.parentElement?.closest(excluded)
-    )
-      return;
-    const term = selection.toString().trim();
-    const element = range.startContainer.parentElement?.closest(blockSelector);
-    const block =
-      element &&
-      lookupBlock(
-        root.contains(element) ? element : root,
-        range.startContainer,
-        range.endContainer,
-      );
-    const first = block?.parts.find(
-      (part) => part.node === range.startContainer,
-    );
-    const last = block?.parts.find((part) => part.node === range.endContainer);
-    const context =
-      block && first && last
-        ? contextFor(block, {
-            start: first.start + range.startOffset,
-            end: last.start + range.endOffset,
-          })
-        : {
-            language:
-              block?.language ||
-              options.language ||
-              knownLanguage(term) ||
-              languageTag(range.startContainer.parentElement!) ||
-              getSettings().studyLanguages[0],
-            sentence: term,
-            surface: term,
-            start: 0,
-            end: term.length,
-            url: options.source?.url || location.href,
-            title: options.source?.title || document.title,
-            mined: Date.now(),
-          };
-    const span =
-      block && first && last
-        ? block.spans.find(
-            (span) =>
-              span.start === first.start + range.startOffset &&
-              span.end === last.start + range.endOffset,
-          )
-        : undefined;
-    return {
-      term: span?.term ?? term,
-      range,
-      context,
-      compound: originalCompound(context, span?.compoundPart),
-      occurrence: span?.occurrence,
-      focusRanges: span?.related?.flatMap(({ start, end }) => {
-        const range = makeRange(block!.parts, start, end);
-        return range ? [range] : [];
-      }),
-    };
   }
   async function prepareLookup(
     word: LookupTarget,
@@ -1276,7 +693,7 @@ export function createScanner(
         };
     }
     if (blocks.get(element) !== block)
-      render(element, block.text, block.parts, block, generation);
+      render(element, block.text, block.parts, block);
     const id = session;
     if (ready?.retryAt && ready.retryAt <= Date.now()) {
       parsed.delete(key);
@@ -1298,61 +715,7 @@ export function createScanner(
       ready = parsed.get(key) ?? result!;
       applyScanResult(id, context.sentence, ready);
     }
-    const pointerIndex = word.pointerIndex;
-    if (parseNumeral(word.term, context.language)) {
-      const exact = ready.spans.find(
-        (span) =>
-          span.start === context.start &&
-          span.end === context.end &&
-          span.term === word.term &&
-          context.surface === word.term,
-      );
-      return fallback && { ...fallback, occurrence: exact?.occurrence };
-    }
-    const span =
-      (pointerIndex === undefined
-        ? undefined
-        : ready.spans.find(
-            (span) =>
-              span.compoundPart &&
-              span.start >= context.start &&
-              span.end <= context.end &&
-              span.start <= context.start + pointerIndex &&
-              span.end > context.start + pointerIndex,
-          )) ||
-      ready.spans.find(
-        (span) =>
-          span.start <= context.start &&
-          span.end >= context.end &&
-          (!word.requirePhrase ||
-            (span.ids.length > 0 &&
-              span.start < context.start &&
-              span.end > context.end)),
-      ) ||
-      ready.spans.find(
-        (span) =>
-          span.start === context.start &&
-          span.related?.some(({ end }) => end === context.end),
-      );
-    if (!span) return fallback;
-    const nextContext = {
-      ...context,
-      surface: context.sentence.slice(span.start, span.end),
-      start: span.start,
-      end: span.end,
-    };
-    return {
-      term: span.term,
-      range:
-        makeRange(block.parts, offset + span.start, offset + span.end) || range,
-      context: nextContext,
-      compound: originalCompound(nextContext, span.compoundPart),
-      occurrence: span.occurrence,
-      focusRanges: span.related?.flatMap(({ start, end }) => {
-        const range = makeRange(block.parts, offset + start, offset + end);
-        return range ? [range] : [];
-      }),
-    };
+    return resolveLookupTarget(word, block, offset, ready.spans);
   }
   function clear() {
     generation++;
@@ -1360,6 +723,7 @@ export function createScanner(
     session = crypto.randomUUID();
     observer?.disconnect();
     scanScheduler.cancel();
+    failedScans.clear();
     clearTimeout(retryTimer);
     queuedAt = undefined;
     profile = undefined;
@@ -1373,9 +737,7 @@ export function createScanner(
     firstVisibleBatch = true;
     firstVisible = true;
     queued.clear();
-    wordStates.clear();
-    for (const element of blocks.keys()) deleteBlock(element);
-    coverage?.clear();
+    renderer.clear();
   }
   function reset() {
     clear();
@@ -1519,42 +881,16 @@ export function createScanner(
     collect(root);
     if (!queued.size) starting = false;
   }
-  function refreshTags() {
-    for (const [element, block] of blocks)
-      for (const span of block.spans) {
-        highlights.get(span.state).delete(span.range);
-        updateSpanState(span);
-        highlights.get(span.state).add(span.range);
-        coverage?.update(element);
-      }
-  }
-  function updateWord(id: string, snapshot: WordStateUpdate) {
-    wordStates.set(id, snapshot);
-    for (const result of parsed.values())
-      for (const span of result.spans)
-        if (span.ids.includes(id)) updateSpanState(span);
-    for (const [element, block] of blocks)
-      for (const span of block.spans) {
-        if (!span.ids.includes(id)) continue;
-        const previous = span.state;
-        updateSpanState(span);
-        coverage?.update(element);
-        if (span.state === previous) continue;
-        highlights.get(previous).delete(span.range);
-        highlights.get(span.state).add(span.range);
-      }
-  }
   return {
     collect,
-    wordAtPointer,
-    selectedWord,
+    ...targets,
     prepareLookup,
     reset,
-    refreshTags,
-    restoreCoverage: () => coverage?.restore(),
-    updateWord,
-    applyParsedTerm,
-    applyParsedOccurrence,
+    refreshTags: renderer.refreshTags,
+    restoreCoverage: renderer.restoreCoverage,
+    updateWord: renderer.updateWord,
+    applyParsedTerm: renderer.applyParsedTerm,
+    applyParsedOccurrence: renderer.applyParsedOccurrence,
     applyScanResult,
     dispose: clear,
   };

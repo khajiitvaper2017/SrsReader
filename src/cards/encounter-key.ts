@@ -1,5 +1,5 @@
 import { normalize } from "@/languages/text";
-import type { OccurrenceGrammar } from "@/languages/analysis";
+import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
 import type { Note, NounGender } from "@/cards/model";
 import { germanNounField } from "@/cards/noun-article";
 
@@ -89,10 +89,15 @@ export function cardsForEncounter<T extends ReadingCardIdentity>(
   );
 }
 
-export function grammarFeatures(grammar: OccurrenceGrammar) {
+export function grammarFeatures(
+  grammar: OccurrenceGrammar,
+  components?: AnalysisToken[],
+) {
   const { sentence, tokenIds, group } = grammar;
   if (group) return { pos: "VERB", feats: { ...group.feats } };
-  const tokens = sentence.tokens.filter((token) => tokenIds.includes(token.id));
+  const tokens =
+    components ??
+    sentence.tokens.filter((token) => tokenIds.includes(token.id));
   const feats: Record<string, string> = {};
   for (const token of tokens)
     for (const [feature, value] of Object.entries(token.feats))

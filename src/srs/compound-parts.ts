@@ -11,7 +11,7 @@ import { lookup } from "@/dictionaries/resolve";
 import { srsWrite } from "@/platform/locks";
 import { db } from "@/platform/database/db";
 import type { Settings } from "@/settings/model";
-import { queueEntries, type QueueEntry } from "@/srs/queue-entries";
+import { queueEntry, type QueueEntry } from "@/srs/queue-entries";
 import { dayStart, studyDay } from "@/srs/study-day";
 import { snapshot } from "@/vocabulary/snapshot";
 import { mine } from "@/vocabulary/storage";
@@ -19,6 +19,19 @@ import { mine } from "@/vocabulary/storage";
 /** A part this many times rarer than its compound is not taught first. */
 const rarerLimit = 3;
 const partsCache = new Map<string, Promise<LookupWord[]>>();
+
+// Dictionary imports and preference changes can alter both the etymology
+// and which parts pass the frequency cutoff.
+Dexie.on("storagemutated", (changes) => {
+  if (
+    Object.keys(changes).some(
+      (key) =>
+        key.startsWith(`idb://${db.name}/dictionaries/`) ||
+        key.startsWith(`idb://${db.name}/settings/`),
+    )
+  )
+    partsCache.clear();
+});
 
 async function findTeachableParts(lemma: string, settings: Settings) {
   settings = { ...settings, studyLanguage: "de" };
@@ -58,12 +71,14 @@ async function findTeachableParts(lemma: string, settings: Settings) {
  * learning before it: not prefixes or suffixes, and not parts much rarer
  * than the word itself.
  */
-export function teachableParts(lemma: string, settings: Settings) {
+function teachableParts(lemma: string, settings: Settings) {
   let found = partsCache.get(lemma);
   if (!found) {
     found = findTeachableParts(lemma, settings);
     partsCache.set(lemma, found);
-    void found.catch(() => partsCache.delete(lemma));
+    void found.catch(() => {
+      if (partsCache.get(lemma) === found) partsCache.delete(lemma);
+    });
     if (partsCache.size > 2000)
       partsCache.delete(partsCache.keys().next().value!);
   }
@@ -75,13 +90,16 @@ export function teachableParts(lemma: string, settings: Settings) {
  * A word marked known needs no card and never holds a compound back.
  */
 async function partCard(part: LookupWord, buriedUntil?: number) {
-  const existing = await getWordCards(part.id);
+  const [existing, word] = await Promise.all([
+    getWordCards(part.id),
+    db.vocabulary.get(part.id),
+  ]);
+  if (word?.known) return;
   if (existing.length)
     return (
       existing.find((card) => card.schedule && card.schedule.state !== 0) ??
       existing[0]!
     );
-  if ((await db.vocabulary.get(part.id))?.known) return;
   const card = await srsWrite(async () => {
     const saved = await mine(await snapshot(part), undefined, "review");
     const card = await db.cards.get(saved.linkedCards[0]?.id ?? "");
@@ -142,31 +160,32 @@ export async function teachCompoundPartsFirst(
     if (!compound) return;
     checked.add(compound.id);
     const parts = await teachableParts(compound.lemma, settings);
-    const waiting: Card[] = [];
+    let waiting = false;
+    const ready = new Map<string, QueueEntry>();
     for (const part of parts) {
       const card = await partCard(part);
-      if (card && !(await introducedBefore(card, start))) waiting.push(card);
+      if (!card || (await introducedBefore(card, start))) continue;
+      waiting = true;
+      if (card.schedule?.state === 0 && (card.buriedUntil ?? 0) <= now)
+        ready.set(
+          card.id,
+          queueEntry(card, {
+            wordId: part.id,
+            lemma: part.lemma,
+            reading: part.reading,
+            known: false,
+          }),
+        );
     }
-    if (!waiting.length) continue;
-    const ready = waiting.filter(
-      (card) => card.schedule?.state === 0 && (card.buriedUntil ?? 0) <= now,
-    );
-    const isReady = (word: QueueEntry) =>
-      ready.some((card) => card.id === word.id);
-    const queued = queue.words.filter(isReady);
-    // Parts can sit in another deck than the one being studied.
-    const added =
-      ready.length > queued.length
-        ? (await queueEntries("de")).filter(
-            (entry) =>
-              isReady(entry) && !queued.some(({ id }) => id === entry.id),
-          )
-        : [];
-    // The parts take the compound's place, including ones queued later.
-    const words = queue.words.filter((word) => !isReady(word));
-    words.splice(words.indexOf(compound), 1, ...queued, ...added);
+    if (!waiting) continue;
+    // Keep queued parts in order. For parts from another deck we already
+    // have the card and word, so there is no need to reload the collection.
+    const queued = queue.words.filter((word) => ready.has(word.id));
+    const words = queue.words.filter((word) => !ready.has(word.id));
+    for (const word of queued) ready.delete(word.id);
+    words.splice(words.indexOf(compound), 1, ...queued, ...ready.values());
     queue.words = words;
-    queue.fresh += added.length - 1;
+    queue.fresh += ready.size - 1;
   }
 }
 

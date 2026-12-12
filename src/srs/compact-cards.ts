@@ -1,6 +1,6 @@
 import { db } from "@/platform/database/db";
-import { srsWrite } from "@/platform/locks";
-import { scheduleModelKey } from "@/srs/fsrs-config";
+import { compactInBatches } from "@/platform/database/compact";
+import { fsrsModelKeySchema } from "@/srs/fsrs-config";
 
 const doneId = "cards-compacted";
 const batchSize = 500;
@@ -11,26 +11,21 @@ type Row = Record<string, unknown>;
 function keyedSchedule(schedule: unknown) {
   if (!schedule || typeof schedule !== "object") return schedule;
   const { fsrs } = schedule as { fsrs?: unknown };
-  return fsrs && typeof fsrs === "object"
-    ? { ...(schedule as Row), fsrs: scheduleModelKey(fsrs) }
-    : schedule;
+  if (!fsrs || typeof fsrs !== "object" || !("weights" in fsrs))
+    return schedule;
+  const key = fsrsModelKeySchema.safeParse(fsrs);
+  return key.success ? { ...schedule, fsrs: key.data } : schedule;
 }
 
 async function compactTable(
   table: "cards" | "reviews" | "notes",
   compact: (row: Row) => Row | undefined,
 ) {
-  const keys = await db.table(table).toCollection().primaryKeys();
-  for (let start = 0; start < keys.length; start += batchSize)
-    await srsWrite(() =>
-      db.transaction("rw", db.table(table), async () => {
-        const rows = (
-          await db.table(table).bulkGet(keys.slice(start, start + batchSize))
-        ).filter((row): row is Row => !!row);
-        const changed = rows.flatMap((row) => compact(row) ?? []);
-        if (changed.length) await db.table(table).bulkPut(changed);
-      }),
-    );
+  const store = db.table<Row & { id: string }, string>(table);
+  await compactInBatches(store, batchSize, async (rows) => {
+    const changed = rows.flatMap((row) => compact(row) ?? []);
+    if (changed.length) await db.table(table).bulkPut(changed);
+  });
 }
 
 /**
@@ -43,10 +38,15 @@ export async function compactCards() {
   await compactTable("cards", (card) => {
     const schedule = keyedSchedule(card.schedule);
     const source = card.source as Row | undefined;
-    const unread = !!source && "importedCards" in source;
-    if (schedule === card.schedule && !unread) return;
+    if (!source || !("importedCards" in source))
+      return schedule === card.schedule ? undefined : { ...card, schedule };
+    const { importedCards: _unread, ...kept } = source;
     const { source: _source, ...rest } = card;
-    return { ...(unread ? rest : card), schedule };
+    return {
+      ...rest,
+      schedule,
+      ...(Object.keys(kept).length && { source: kept }),
+    };
   });
   await compactTable("reviews", (review) => {
     const before = review.before as Row | undefined;

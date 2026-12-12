@@ -1,6 +1,14 @@
 import type { AnalysisSentence, AnalysisToken } from "@/languages/analysis";
 import { separateGermanPeriods } from "@/languages/text";
 
+// A CoNLL-U range header (such as 3-4 for "im") precedes its components.
+// Decimal IDs denote empty nodes, never components of a contraction.
+export function multiwordRange(id: string) {
+  const [first, last] = id.split("-").map(Number);
+  return (part: string) =>
+    !part.includes(".") && +part >= first! && +part <= last!;
+}
+
 function attributes(value: string) {
   return Object.fromEntries(
     value === "_"
@@ -54,6 +62,7 @@ export function parseConllu(
     .map((sentence) => {
       const metadata: Record<string, string> = {};
       const tokens: AnalysisToken[] = [];
+      let inMultiword: ReturnType<typeof multiwordRange> | undefined;
       for (const line of sentence.split(/\r?\n/u)) {
         if (line.startsWith("#")) {
           const match = /^#\s*([^=]+?)(?:\s*=\s*(.*))?$/u.exec(line);
@@ -104,15 +113,9 @@ export function parseConllu(
           token.start = start;
           token.end = end;
           token.form = text.slice(start, end);
-        } else if (
-          !id.includes(".") &&
-          !tokens.some((parent) => {
-            if (!parent.id.includes("-")) return false;
-            const [first, last] = parent.id.split("-").map(Number);
-            return +id >= first! && +id <= last!;
-          })
-        )
+        } else if (!id.includes(".") && !inMultiword?.(id))
           throw new Error("Missing UDPipe token range");
+        if (id.includes("-")) inMultiword = multiwordRange(id);
         tokens.push(token);
       }
       return { metadata, tokens };

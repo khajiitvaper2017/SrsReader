@@ -158,10 +158,7 @@ export function installCardGestures(
       // A grading swipe follows the finger past the commit threshold.
       preview?.(
         direction,
-        Math.min(
-          side === "front" ? 1 : 8,
-          Math.max(0, (side === "front" ? -y : Math.abs(x)) / 56),
-        ),
+        Math.max(0, (side === "front" ? -y : Math.abs(x)) / 56),
       );
     },
     { ...capture, passive: false },

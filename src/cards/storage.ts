@@ -6,12 +6,7 @@ import { emptySchedule } from "@/srs/model";
 import { getSettings } from "@/settings/store";
 import type { Vocabulary } from "@/vocabulary/model";
 import { applyDefinitionOverrides } from "@/vocabulary/definitions";
-import {
-  readerNote,
-  readerNoteType,
-  escapeHtml,
-  type CustomField,
-} from "@/cards/defaults";
+import { readerNote, readerNoteType, type CustomField } from "@/cards/defaults";
 import {
   noteSchema,
   type Card,
@@ -26,9 +21,9 @@ import {
   readingCardIdentity,
   type ReadingCardIdentity,
 } from "@/cards/encounter-key";
-import { prepareDictionarySnapshot } from "@/cards/snapshot";
+import { escapeHtml, prepareDictionarySnapshot } from "@/cards/snapshot";
 import { invalidateRwkv } from "@/srs/engines/rwkv/storage";
-import { saveCardStyles } from "@/cards/styles";
+import { cardStyles, saveCardStyles } from "@/cards/styles";
 
 export function noteHeadword(
   note: CardDocument["note"],
@@ -260,21 +255,21 @@ export async function saveCustomFields(
   const type = note && (await db.noteTypes.get(note.noteTypeId));
   if (!note || !type || note.wordId !== id)
     throw new Error(t("card_not_found"));
-  const document = { note, noteType: type };
-  if (!document.noteType.id.startsWith("reader:"))
+  if (!type.id.startsWith("reader:"))
     throw new Error(t("card_field_schema_fixed"));
   const noteType = readerNoteType(fields);
   await db.transaction("rw", [db.noteTypes, db.notes], async () => {
-    await db.noteTypes.put(noteType);
-    await db.notes.update(document.note.id, {
+    if (type.id !== noteType.id)
+      await saveCardStyles(noteType, cardStyles(type.css));
+    await db.notes.update(note.id, {
       noteTypeId: noteType.id,
       fields: [
-        ...document.note.fields.slice(0, 10),
+        ...note.fields.slice(0, 10),
         ...fields.map((field) =>
           escapeHtml(field.value).replace(/\n/g, "<br>"),
         ),
       ],
-      version: document.note.version + 1,
+      version: note.version + 1,
       updated: Date.now(),
     });
   });

@@ -13,6 +13,7 @@ import {
   preferAttestedLemmas,
   preferPluralHeadword,
 } from "@/dictionaries/grammar";
+import { phraseMatcher } from "@/dictionaries/phrase-index";
 import { phraseMatchesPartOfSpeech } from "@/reader/phrase-matching";
 import { displayedWords } from "@/dictionaries/display";
 import type { Settings } from "@/settings/model";
@@ -30,7 +31,7 @@ import {
   hasGermanSuspensionHyphen,
   joinedGermanCompound,
   normalize,
-  separateGermanPeriods,
+  wordSegments,
   swissGermanSpelling,
 } from "@/languages/text";
 import type { Occurrence, SurfaceAnalysis } from "@/languages/analysis";
@@ -72,8 +73,6 @@ export type ScanSpan = {
   properName?: boolean;
   compoundPart?: CompoundPart;
 };
-const escapeRegex = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export type DictionaryScanTiming = DictionaryLookupTiming & {
   dictionaryListMs: number;
   segmentMs: number;
@@ -153,55 +152,28 @@ export async function scanTexts(
   const suspendedLists = texts.map((text) =>
     splitGerman && /[-‐‑]/u.test(text) ? [...germanSuspendedLists(text)] : [],
   );
-  const segmenter = new Intl.Segmenter(language, { granularity: "word" });
   const graphemes = new Intl.Segmenter(language, { granularity: "grapheme" });
-  const segments = texts.map((text) =>
-    [
-      ...segmenter.segment(
-        language === "de" ? separateGermanPeriods(text, " ") : text,
-      ),
-    ].filter((s) => s.isWordLike),
-  );
-  const firsts = [
-    ...new Set(
-      segments.flatMap((block) =>
-        block.map((s) => folded(s.segment, language)),
-      ),
-    ),
-  ];
+  const firsts = new Set<string>();
+  const segments = texts.map((text) => {
+    const words = [];
+    for (const { segment, index, isWordLike } of wordSegments(text, language)) {
+      if (!isWordLike) continue;
+      const first = folded(segment, language);
+      firsts.add(first);
+      words.push({ segment, index, first });
+    }
+    return words;
+  });
   const phrasesStarted = performance.now();
   timing.segmentMs = phrasesStarted - segmentStarted;
-  const { phrases, databaseRows } = await lookupPhrases(
+  const { byFirst, phraseRows, databaseRows } = await lookupPhrases(
     dictionaries.map((dictionary) => dictionary.revisionId),
-    firsts,
+    [...firsts],
   );
   const matchStarted = performance.now();
   timing.phraseQueryMs = matchStarted - phrasesStarted;
-  timing.phraseRows = phrases.length;
+  timing.phraseRows = phraseRows;
   timing.phraseDatabaseRows = databaseRows;
-  const byFirst = new Map<
-    string,
-    Map<
-      string,
-      { phrase: string; literal: string; pattern?: RegExp; order: number }[]
-    >
-  >();
-  const seen = new Set<string>();
-  for (const phrase of phrases) {
-    if (seen.has(phrase.text)) continue;
-    seen.add(phrase.text);
-    const prefixes = byFirst.get(phrase.first) || new Map();
-    const prefix =
-      /^\S+\s+\S/u.exec(phrase.text)?.[0].replace(/\s+/u, " ") || "";
-    const list = prefixes.get(prefix) || [];
-    list.push({
-      phrase: phrase.text,
-      literal: phrase.text.replace(/\s+/gu, " "),
-      order: seen.size,
-    });
-    prefixes.set(prefix, list);
-    byFirst.set(phrase.first, prefixes);
-  }
   const dottedTerms = new Map<Candidate, string>();
   const blocks = texts.map((text, index) => {
     // Slash-separated words use word segments and indexed dictionary phrases.
@@ -225,6 +197,9 @@ export async function scanTexts(
         occurrence: { ...surface.occurrence },
       },
     }));
+    const matchPhrases = byFirst.size
+      ? phraseMatcher(text, language, graphemes)
+      : undefined;
     let contextual = 0;
     for (const segment of segments[index]!) {
       while (analysis[contextual] && analysis[contextual]!.end <= segment.index)
@@ -241,50 +216,19 @@ export async function scanTexts(
           end: segment.index + segment.segment.length,
           term: segment.segment,
         });
-      const prefixes = byFirst.get(folded(segment.segment, language));
-      if (!prefixes) continue;
-      const written = text.slice(segment.index);
-      const normalized = normalize(written);
-      const remaining = normalized.toLocaleLowerCase(language);
-      const prefix =
-        /^\S+\s+\S/u.exec(remaining)?.[0].replace(/\s+/u, " ") || "";
-      const phrases = [
-        ...(prefixes.get("") || []),
-        ...(prefix ? prefixes.get(prefix) || [] : []),
-      ].sort((a, b) => a.order - b.order);
-      if (!phrases.length) continue;
-      const compact = remaining.replace(/\s+/gu, " ");
-      for (const candidate of phrases) {
-        if (!compact.startsWith(candidate.literal)) continue;
-        const { phrase } = candidate;
-        if (
-          language === "de" &&
-          germanInitialAbbreviations(phrase).next().value?.[0] === phrase
-        )
-          continue;
-        candidate.pattern ??= new RegExp(
-          `^${escapeRegex(phrase).replace(/\s+/g, "\\s+")}(?=$|[^\\p{L}\\p{M}\\p{N}])`,
-          "u",
-        );
-        const match = candidate.pattern.exec(remaining);
-        if (!match || match[0].includes("\u2029")) continue;
-        let length = match[0].length;
-        if (normalized !== written || remaining.length !== written.length) {
-          let matched = 0;
-          length = 0;
-          for (const { segment: part } of graphemes.segment(written)) {
-            const size = folded(part, language).length;
-            if (matched + size > match[0].length) break;
-            matched += size;
-            length += part.length;
+      const indexes = byFirst.get(segment.first);
+      if (!indexes || !matchPhrases) continue;
+      for (const [phrase, end] of matchPhrases(segment.index, indexes)) {
+        const phraseSurfaces: SurfaceAnalysis[] | undefined = analyzed
+          ? []
+          : undefined;
+        if (phraseSurfaces) {
+          for (let i = contextual; i < analysis.length; i++) {
+            const surface = analysis[i]!;
+            if (surface.start >= end) break;
+            if (surface.end <= end) phraseSurfaces.push(surface);
           }
         }
-        const end = segment.index + length;
-        const phraseSurfaces = analyzed
-          ? analysis.filter(
-              (surface) => surface.start >= segment.index && surface.end <= end,
-            )
-          : undefined;
         const last = phraseSurfaces?.at(-1);
         const nominalAttachment =
           language === "de" && last?.end === end && last.nominalAttachment;
@@ -600,9 +544,18 @@ export async function scanTexts(
   const saved = onMatch
     ? new Set(await db.vocabulary.where("id").anyOf(ids).primaryKeys())
     : vocabulary;
-  const displayedMatches = onMatch
-    ? new Map<string, LookupWord[]>()
-    : undefined;
+  // Only the dictionary display is shared. Grammar, gender and card state
+  // still depend on the individual occurrence.
+  const displayedMatches = new Map<string, LookupWord[]>();
+  const tags = new WeakMap<LookupWord, string[]>();
+  function wordTags(word: LookupWord) {
+    let values = tags.get(word);
+    if (!values) {
+      values = word.meanings.flatMap(meaningTags);
+      tags.set(word, values);
+    }
+    return values;
+  }
   const buildStarted = performance.now();
   timing.wordStateMs = buildStarted - wordStateStarted;
   function present(index: number) {
@@ -615,12 +568,11 @@ export async function scanTexts(
     )) {
       if (candidate.start < end) continue;
       const terms = candidate.analysis?.terms ?? [candidate.term];
-      const matchKey =
-        displayedMatches && !candidate.phrasePartsOfSpeech
-          ? JSON.stringify(terms)
-          : undefined;
+      const matchKey = !candidate.phrasePartsOfSpeech
+        ? JSON.stringify(terms)
+        : undefined;
       let words =
-        matchKey === undefined ? undefined : displayedMatches!.get(matchKey);
+        matchKey === undefined ? undefined : displayedMatches.get(matchKey);
       if (!words) {
         const found: LookupWord[] = [];
         for (const term of terms) {
@@ -640,7 +592,7 @@ export async function scanTexts(
           }
         }
         words = displayedWords(found, settings, ordered, terms, saved);
-        if (matchKey !== undefined) displayedMatches!.set(matchKey, words);
+        if (matchKey !== undefined) displayedMatches.set(matchKey, words);
       }
       if (!words.length && !candidate.analysis) continue;
       const encounterKey =
@@ -690,7 +642,7 @@ export async function scanTexts(
       }
       const wordCandidates = words.map((word) => ({
         id: word.id,
-        tags: word.meanings.flatMap(meaningTags),
+        tags: wordTags(word),
         ...readingWordState(
           vocabulary.get(word.id),
           settings.matureIntervalDays,
@@ -747,6 +699,7 @@ export async function scanTexts(
         matches.set(normalize(term), result);
         for (const word of await getWords(result.words.map((word) => word.id)))
           if (word) vocabulary.set(word.id, word);
+        displayedMatches.clear();
         for (const index of indices) {
           const spans = present(index);
           const value = JSON.stringify(spans);

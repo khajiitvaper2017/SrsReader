@@ -1,3 +1,4 @@
+import { multiwordRange } from "@/languages/conllu";
 import { z } from "zod";
 import { cardEncounterKey, grammarFeatures } from "@/cards/encounter-key";
 
@@ -75,33 +76,25 @@ function separableParticle(token: AnalysisToken) {
   );
 }
 
-function componentsOf(token: AnalysisToken, tokens: AnalysisToken[]) {
-  if (!token.id.includes("-")) return [token];
-  const [first, last] = token.id.split("-").map(Number);
-  return tokens.filter(
-    (part) => /^\d+$/u.test(part.id) && +part.id >= first! && +part.id <= last!,
-  );
-}
-
-function predicateOf(token: AnalysisToken, tokens: AnalysisToken[]) {
+function predicateOf(
+  token: AnalysisToken,
+  byId: Map<string, AnalysisToken>,
+  copulas: Map<string, AnalysisToken>,
+) {
   if (separableParticle(token)) {
-    const verb = tokens.find(
-      (part) => part.id === token.head && part.upos === "VERB",
-    );
-    if (verb) token = verb;
+    const verb = byId.get(token.head);
+    if (verb?.upos === "VERB") token = verb;
   }
-  const seen = new Set<string>();
+  let seen: Set<string> | undefined;
   while (/^aux(?::pass)?$/u.test(token.deprel) || reflexive(token)) {
     // German modals (STTS VM*) keep their own meaning, unlike haben/sein/werden.
-    if (seen.has(token.id) || /^VM/u.test(token.xpos)) break;
-    seen.add(token.id);
-    const parent = tokens.find((part) => part.id === token.head);
+    if (seen?.has(token.id) || /^VM/u.test(token.xpos)) break;
+    (seen ??= new Set()).add(token.id);
+    const parent = byId.get(token.head);
     if (!parent) break;
     if (!/^(VERB|AUX)$/u.test(parent.upos)) {
       // In a past copular clause, auxiliaries attach to the nominal predicate.
-      const copula = tokens.find(
-        (part) => part.head === parent.id && part.deprel === "cop",
-      );
+      const copula = copulas.get(parent.id);
       if (copula) return copula;
       if (parent.feats.VerbForm !== "Part") break;
     }
@@ -136,45 +129,68 @@ function predicateTerms(predicate: AnalysisToken, group: AnalysisToken[]) {
   ];
 }
 
-function constructionHead(token: AnalysisToken, tokens: AnalysisToken[]) {
-  return token.deprel === "expl:pass"
-    ? tokens.find((part) => part.id === token.head) || token
-    : predicateOf(token, tokens);
-}
-
-function constructionGroups(tokens: AnalysisToken[]) {
+// CoNLL-U lists each contraction before its component tokens. Resolve their
+// surface and the dependency groups once for the entire sentence.
+function indexSentence(tokens: AnalysisToken[]) {
+  const byId = new Map<string, AnalysisToken>();
+  const copulas = new Map<string, AnalysisToken>();
+  const components = new Map<AnalysisToken, AnalysisToken[]>();
+  const surfaces = new Map<AnalysisToken, AnalysisToken>();
+  let contraction: AnalysisToken | undefined;
+  let inMultiword: ReturnType<typeof multiwordRange> | undefined;
+  for (const token of tokens) {
+    byId.set(token.id, token);
+    if (token.deprel === "cop" && !copulas.has(token.head))
+      copulas.set(token.head, token);
+    if (token.id.includes("-")) {
+      contraction = token;
+      inMultiword = multiwordRange(token.id);
+      components.set(token, []);
+    } else if (contraction && inMultiword?.(token.id)) {
+      components.get(contraction)!.push(token);
+      surfaces.set(token, contraction);
+    }
+  }
   const groups = new Map<string, AnalysisToken[]>();
+  const links = new Map<
+    AnalysisToken,
+    { predicate: AnalysisToken; head: AnalysisToken }
+  >();
   for (const token of tokens) {
     if (!/^\d+$/u.test(token.id)) continue;
-    const head = constructionHead(token, tokens);
+    const predicate = predicateOf(token, byId, copulas);
+    const head =
+      token.deprel === "expl:pass"
+        ? (byId.get(token.head) ?? token)
+        : predicate;
+    links.set(token, { predicate, head });
     const group = groups.get(head.id) || [];
     group.push(token);
     groups.set(head.id, group);
   }
-  return groups;
+  return { groups, links, components, surfaces };
 }
 
 export function occurrenceGrammar(
   sentence: AnalysisSentence,
   token: AnalysisToken,
-  groups = constructionGroups(sentence.tokens),
+  index = indexSentence(sentence.tokens),
 ): OccurrenceGrammar {
-  const { tokens } = sentence;
-  const components = componentsOf(token, tokens);
+  const components = index.components.get(token) ?? [token];
   const grammar: OccurrenceGrammar = {
     sentence,
     tokenIds: components.map((part) => part.id),
   };
   // A contraction retains separate component analyses, not one invented lemma.
   if (components.length !== 1) return grammar;
-  const predicate = constructionHead(token, tokens);
+  const predicate = index.links.get(token)?.head ?? token;
   if (
     !/^(VERB|AUX)$/u.test(predicate.upos) &&
     predicate.feats.VerbForm !== "Part"
   )
     return grammar;
-  const group = groups.get(predicate.id)!;
-  if (group.length < 2) return grammar;
+  const group = index.groups.get(predicate.id);
+  if (!group || group.length < 2) return grammar;
   const feats = { ...predicate.feats };
   const auxiliaries = group.filter((part) =>
     /^aux(?::pass)?$/u.test(part.deprel),
@@ -401,26 +417,18 @@ export function analysisTerms(
   return sentences.flatMap((sentence) => {
     const normalized = normalizeTokens(sentence, language);
     const { tokens } = normalized;
-    const multiwords = tokens.filter((token) => token.id.includes("-"));
-    const groups = constructionGroups(tokens);
+    const index = indexSentence(tokens);
+    const { groups, links, surfaces } = index;
     return tokens.flatMap((token) => {
       if (token.start === undefined || token.end === undefined) return [];
-      if (token.id.includes(".")) return [];
-      const components = componentsOf(token, tokens);
-      if (
-        !token.id.includes("-") &&
-        multiwords.some((multiword) => {
-          const [first, last] = multiword.id.split("-").map(Number);
-          return +token.id >= first! && +token.id <= last!;
-        })
-      )
-        return [];
+      if (token.id.includes(".") || surfaces.has(token)) return [];
+      const components = index.components.get(token) ?? [token];
       if (!/[\p{L}\p{M}\p{N}]/u.test(token.form)) return [];
       const terms: string[] = [];
       const detached =
-        separableParticle(token) && predicateOf(token, tokens) !== token;
+        separableParticle(token) && links.get(token)?.predicate !== token;
       for (const part of components) {
-        const predicate = predicateOf(part, tokens);
+        const predicate = links.get(part)!.predicate;
         const lemmas = predicateTerms(
           predicate,
           groups.get(predicate.id) ?? [],
@@ -432,7 +440,7 @@ export function analysisTerms(
       if (!detached) terms.push(surface);
       const predicate =
         components.length === 1
-          ? predicateOf(components[0]!, tokens)
+          ? links.get(components[0]!)?.predicate
           : undefined;
       const joined =
         predicate && separableLemma(predicate, groups.get(predicate.id) ?? []);
@@ -451,15 +459,9 @@ export function analysisTerms(
         : undefined;
       const related = new Set(
         components
-          .flatMap(
-            (part) => groups.get(constructionHead(part, tokens).id) || [],
-          )
+          .flatMap((part) => groups.get(links.get(part)!.head.id) || [])
           .map((part) =>
-            part.start === undefined
-              ? multiwords.find((multiword) =>
-                  componentsOf(multiword, tokens).includes(part),
-                )
-              : part,
+            part.start === undefined ? surfaces.get(part) : part,
           ),
       );
       const ranges = [...related].flatMap((part) =>
@@ -473,12 +475,15 @@ export function analysisTerms(
           end: token.end,
           terms: [...new Set(terms)],
           partsOfSpeech: components.flatMap((part) => [
-            predicateOf(part, tokens).upos,
+            links.get(part)!.predicate.upos,
             ...(part.feats.VerbForm === "Part" ? ["VERB", "AUX"] : []),
           ]),
           encounterKey: cardEncounterKey({
             context: { surface, language },
-            ...grammarFeatures(occurrenceGrammar(normalized, token, groups)),
+            ...grammarFeatures(
+              occurrenceGrammar(normalized, token, index),
+              components,
+            ),
           }),
           properName: components.some(
             (part) =>
