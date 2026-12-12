@@ -89,10 +89,17 @@ async function dictionaryLookup(
   const missing = headwordsOnly
     ? terms
     : terms.filter((term) => {
-        const hit = cache.get(
-          JSON.stringify([language, term, localAnalysis, withDefinitions]),
-        );
+        const key = JSON.stringify([
+          language,
+          term,
+          localAnalysis,
+          withDefinitions,
+        ]);
+        const hit = cache.get(key);
         if (hit) {
+          // Keep frequently repeated words resident across book batches.
+          cache.delete(key);
+          cache.set(key, hit);
           results.set(term, hit);
           return false;
         }
@@ -377,6 +384,10 @@ export async function lookupMany(
   }
   for (const term of terms) {
     const result = results.get(term) || { words: [], unresolved: [] };
+    if (!savedEntries.length) {
+      results.set(term, { ...result });
+      continue;
+    }
     const words = result.words.map((word) => {
       const saved = byId.get(word.id);
       return saved

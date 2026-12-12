@@ -1,5 +1,6 @@
 import {
   isProperNameMeaning,
+  meaningTags,
   type Meaning,
   type LookupWord,
 } from "@/dictionaries/model";
@@ -51,26 +52,56 @@ export function rankGermanWords(
   surfaceWords: LookupWord[],
   {
     parserLemma,
-    verb,
+    partsOfSpeech,
     local,
-  }: { parserLemma?: string; verb?: boolean; local?: Occurrence["local"] },
+  }: {
+    parserLemma?: string;
+    partsOfSpeech?: string[];
+    local?: Occurrence["local"];
+  },
 ) {
+  if (words.length < 2) return words;
   const localLemma = local?.senseGender ? undefined : local?.lemma;
-  const isVerb = (word: LookupWord) =>
-    dictionaryTagValues(word.meanings, "UPOS").includes("VERB");
-  // Let the dictionary correct an invented verb, but don't override
-  // a known verb if the capitalized spelling only yields nouns.
-  const preferVerb =
-    verb &&
-    parserLemma &&
-    /^\p{Lu}/u.test(surface) &&
-    !surfaceWords.some((word) => word.lemma !== parserLemma && isVerb(word));
-  if (localLemma || preferVerb) {
-    const index = words.findIndex((word) =>
-      localLemma
-        ? word.lemma === localLemma
-        : word.lemma === parserLemma && isVerb(word),
+  // Exact-case dictionary hits can be unrelated nouns or abbreviations
+  // ("Die", "In"). Keep a verified parser lemma when only it fits the POS.
+  let preferred = localLemma;
+  if (!preferred && parserLemma && partsOfSpeech && /^\p{Lu}/u.test(surface)) {
+    const pos = partsOfSpeech.find((tag) =>
+      ["VERB", "ADP", "DET", "PRON", "CCONJ", "SCONJ"].includes(tag),
     );
+    if (pos) {
+      const fits = (word: LookupWord) =>
+        dictionaryTagValues(word.meanings, "UPOS").includes(pos);
+      if (
+        !surfaceWords.some(
+          (word) => word.lemma !== parserLemma && fits(word),
+        ) &&
+        words.some((word) => word.lemma === parserLemma && fits(word))
+      )
+        preferred = parserLemma;
+    }
+    // "Jahre" links to Jahr as a plural, but "Leute" is plural-only.
+    if (
+      partsOfSpeech.includes("NOUN") &&
+      parserLemma !== surface &&
+      surfaceWords.some(
+        (word) =>
+          word.lemma === parserLemma &&
+          word.forms.some((form) => /\bplural\b/iu.test(form)) &&
+          dictionaryTagValues(word.meanings, "UPOS").includes("NOUN"),
+      ) &&
+      !surfaceWords.some(
+        (word) =>
+          word.lemma === surface &&
+          word.meanings.some((meaning) =>
+            meaningTags(meaning).includes("pl-only"),
+          ),
+      )
+    )
+      preferred = parserLemma;
+  }
+  if (preferred) {
+    const index = words.findIndex((word) => word.lemma === preferred);
     if (index > 0) words.unshift(...words.splice(index, 1));
     if (index >= 0) return words;
   }

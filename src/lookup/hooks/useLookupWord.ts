@@ -32,6 +32,7 @@ import {
   type WordWithCards,
   type Vocabulary,
 } from "@/vocabulary/model";
+import { followsGermanTitle } from "@/dictionaries/german-compounds";
 import { germanCompoundEtymology } from "@/dictionaries/etymology";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ContentScriptContext } from "wxt/utils/content-script-context";
@@ -179,15 +180,32 @@ export function useLookupWord({
     [settings.studyLanguage, word, compoundTerm],
   );
   const [splitParts, setCompoundParts] = useState<string[]>([]);
-  const compoundParts = etymologyParts ?? splitParts;
+  const grammar = result?.grammar;
+  const name =
+    unparsed &&
+    (grammar?.sentence.tokens.some(
+      (token) => grammar.tokenIds.includes(token.id) && token.upos === "PROPN",
+    ) ||
+      (context &&
+        followsGermanTitle(
+          context.sentence.slice(
+            Math.max(0, context.start - 48),
+            context.start,
+          ),
+        )));
+  // A missing noun may already have been decomposed to recover its lemma.
+  const knownParts =
+    etymologyParts ??
+    (name
+      ? []
+      : result?.compound?.lemma === compoundTerm
+        ? result.compound.parts
+        : undefined);
+  const compoundParts = knownParts ?? splitParts;
   useEffect(() => {
     let alive = true;
     setCompoundParts([]);
-    if (
-      !etymologyParts &&
-      showCompoundParts &&
-      settings.studyLanguage === "de"
-    ) {
+    if (!knownParts && showCompoundParts && settings.studyLanguage === "de") {
       void dictionariesClient({
         action: "germanCompoundParts",
         term: compoundTerm,
@@ -200,12 +218,7 @@ export function useLookupWord({
     return () => {
       alive = false;
     };
-  }, [
-    compoundTerm,
-    showCompoundParts,
-    settings.studyLanguage,
-    !!etymologyParts,
-  ]);
+  }, [compoundTerm, showCompoundParts, settings.studyLanguage, !!knownParts]);
   function openLookup(next: LookupPage) {
     onLookup(next, {
       selected,

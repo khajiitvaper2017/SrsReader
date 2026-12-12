@@ -11,6 +11,7 @@ import { lookup } from "@/dictionaries/resolve";
 import { isOnlineDictionary } from "@/dictionaries/online";
 import { listDictionaries } from "@/dictionaries/storage";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
+import { followsGermanTitle } from "@/dictionaries/german-compounds";
 import { rankGermanWords } from "@/dictionaries/german-ranking";
 import {
   germanContext,
@@ -224,7 +225,7 @@ export async function scanTexts(
       if (!indexes || !matchPhrases) continue;
       for (const [phrase, end] of matchPhrases(segment.index, indexes)) {
         if (
-          localWords &&
+          language === "de" &&
           germanFalsePhrase(
             text.slice(segment.index, end),
             text.slice(end),
@@ -326,11 +327,22 @@ export async function scanTexts(
   );
   if (splitGerman) {
     const splitTerms = new Map<Candidate, string>();
-    for (const candidates of blocks) {
+    for (const [index, candidates] of blocks.entries()) {
       for (const candidate of candidates) {
         if (candidate.hint) continue;
         const suspended = hasGermanSuspensionHyphen(candidate.term);
-        if (candidate.analysis?.properName && !suspended && !candidate.joined)
+        if (
+          !suspended &&
+          !candidate.joined &&
+          (candidate.analysis?.properName ||
+            (/^\p{Lu}/u.test(candidate.term) &&
+              followsGermanTitle(
+                texts[index]!.slice(
+                  Math.max(0, candidate.start - 48),
+                  candidate.start,
+                ),
+              )))
+        )
           continue;
         const term = normalize(
           suspended
@@ -375,6 +387,8 @@ export async function scanTexts(
       const markedSplits: Candidate[] = [];
       const replacements = new Map<Candidate, Candidate[]>();
       for (const candidate of candidates) {
+        // The same spelling can also occur as a protected name in this batch.
+        if (!splitTerms.has(candidate)) continue;
         const written = normalize(candidate.term);
         const term = splits.has(written) ? written : splitTerms.get(candidate);
         const parts = term && splits.get(term);
@@ -600,7 +614,7 @@ export async function scanTexts(
           matches.get(normalize(surface))?.words ?? [],
           {
             parserLemma: candidate.analysis?.parserLemma,
-            verb: partsOfSpeech?.includes("VERB"),
+            partsOfSpeech,
             local: candidate.hint?.occurrence.local,
           },
         );

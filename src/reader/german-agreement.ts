@@ -1,6 +1,7 @@
 import type { LookupResult, LookupWord } from "@/dictionaries/model";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import { nounSenseGenders } from "@/dictionaries/german-ranking";
+import { article as isArticle, verb } from "@/reader/german-inflection";
 import type { NounGender } from "@/cards/model";
 import type { ScanToken } from "@/reader/german-context";
 
@@ -30,14 +31,21 @@ function agreement(
     /^(?:k?ein|mein|dein|sein|ihr|unser|eur)en$/u.test(article)
   )
     return ["Masc"];
-  if (/^(?:k?ein|mein|dein|sein|ihr|unser|eur)e$/u.test(article))
+  if (
+    /^(?:k?ein|mein|dein|sein|ihr|unser|eur)er?$/u.test(article) ||
+    article === "zur"
+  )
     return ["Fem"];
   if (/^(?:k?ein|mein|dein|sein|ihr|unser|euer)$/u.test(article)) {
     if (adjective.endsWith("er")) return ["Masc"];
     if (adjective.endsWith("es")) return ["Neut"];
   }
   if (/^(?:ins|ans|aufs)$/u.test(article)) return ["Neut"];
-  if (/^(?:dem|des|im|am|beim|vom|zum)$/u.test(article))
+  if (
+    /^(?:dem|des|im|am|beim|vom|zum|(?:k?ein|mein|dein|sein|ihr|unser|eur)e[ms])$/u.test(
+      article,
+    )
+  )
     return ["Masc", "Neut"];
   return [];
 }
@@ -65,9 +73,8 @@ export function germanSenseGender(
   if (
     j > 0 &&
     /^\p{Ll}+(?:e|en|es|er)$/u.test(determiner.term) &&
-    /^(?:der|die|das|den|dem|des|ein|mein|dein|sein|ihr|unser|kein|eine)$/iu.test(
-      words[j - 1]!.term,
-    ) &&
+    (isArticle.test(words[j - 1]!.term) ||
+      /^(?:im|am|zur|zum|beim|vom|ins|ans|aufs)$/iu.test(words[j - 1]!.term)) &&
     matches
       .get(determiner.term)
       ?.words.some((w) =>
@@ -78,20 +85,6 @@ export function germanSenseGender(
     determiner = words[--j]!;
   }
   const article = determiner.term.toLowerCase();
-  // "die Leiter" can be a ladder or several directors. A following
-  // plural verb rules out singular agreement with the article.
-  const next = words[i + 1];
-  if (
-    article === "die" &&
-    !adjective &&
-    next &&
-    !text.slice(word.end, next.start).trim() &&
-    (/^(?:sind|waren|haben|hatten|werden|wurden)$/u.test(next.term) ||
-      matches
-        .get(next.term)
-        ?.words[0]?.forms.some((label) => label.includes("person plural")))
-  )
-    return;
   const before = words[j - 1];
   if (/[^\p{L}\p{M}\s]|\u2029/u.test(text.slice(determiner.end, word.start)))
     return;
@@ -102,6 +95,34 @@ export function germanSenseGender(
       ? before.term
       : "",
   );
+  // A bare "der" is ambiguous. Require a clause-initial subject
+  // and a singular predicate ("Der Band steht", "Der See ist").
+  if ((article === "die" || article === "der") && !adjective) {
+    const next = words[i + 1];
+    if (next && !text.slice(word.end, next.start).trim()) {
+      const predicate = matches.get(next.term)?.words.find(verb);
+      if (
+        article === "die" &&
+        (/^(?:sind|waren|haben|hatten|werden|wurden)$/u.test(next.term) ||
+          predicate?.forms.some((label) => label.includes("person plural")) ||
+          (predicate?.lemma === next.term && /en$/u.test(next.term)))
+      )
+        return;
+      if (
+        article === "der" &&
+        !allowed.length &&
+        (!before ||
+          /[.!?;:\u2029]/u.test(text.slice(before.end, determiner.start))) &&
+        (/^(?:ist|war|hat|hatte|wird|wurde)$/u.test(next.term) ||
+          predicate?.forms.some(
+            (label) =>
+              label.includes("third-person singular") ||
+              (label === "present" && next.term.endsWith("t")),
+          ))
+      )
+        allowed.push("Masc");
+    }
+  }
   if (!allowed.length) return;
   const genders = new Set(noun.meanings.flatMap(nounSenseGenders));
   if (genders.size < 2) return;

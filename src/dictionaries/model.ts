@@ -250,4 +250,5 @@ export type LookupResult = {
   onlinePending?: boolean;
   grammar?: OccurrenceGrammar;
   numeral?: NumeralLookup;
+  compound?: { lemma: string; parts: string[] };
 };

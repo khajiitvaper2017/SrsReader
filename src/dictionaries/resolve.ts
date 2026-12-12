@@ -1,4 +1,5 @@
 import { isOnlineDictionary, mergeOnline } from "@/dictionaries/online";
+import { germanCompoundLemma } from "@/dictionaries/german-compounds";
 import { lookupSpanishDict } from "@/dictionaries/spanishdict";
 import { lookupGermanCompounds, lookupMany } from "@/dictionaries/lookup";
 import type { LookupResult, LookupWord } from "@/dictionaries/model";
@@ -201,7 +202,7 @@ export async function lookup(
       matches.get(normalize(lookupTerm))?.words ?? [],
       {
         parserLemma: contextual?.parserLemma,
-        verb: baseTokens.some((token) => token.upos === "VERB"),
+        partsOfSpeech: baseTokens.map((token) => token.upos),
         local,
       },
     );
@@ -214,7 +215,7 @@ export async function lookup(
       if (word.lemma === local.lemma)
         word.meanings = preferGermanSense(word.meanings, local.senseGender);
   }
-  const germanNoun =
+  let germanNoun =
     settings.studyLanguage === "de" &&
     baseTokens.some((token) => token.upos === "NOUN" || token.upos === "PROPN");
   const hasNoun = result.words.some(
@@ -236,18 +237,33 @@ export async function lookup(
   let nounLemma = normalize(lookupTerm).replace(/^\p{Ll}/u, (letter) =>
     letter.toLocaleUpperCase("de"),
   );
-  if (germanNoun && !hasNoun && !hasGermanSuspensionHyphen(nounLemma)) {
-    const last = (await lookupGermanCompounds([nounLemma]))
-      .get(nounLemma)
-      ?.at(-1);
-    if (last) {
-      const head = last.term.replace(/^-/, "");
-      nounLemma =
-        nounLemma.slice(0, last.start) +
-        (last.start === 0 || /[-‐‑(]/u.test(nounLemma[last.start - 1]!)
-          ? head[0]!.toLocaleUpperCase("de")
-          : head[0]!.toLocaleLowerCase("de")) +
-        head.slice(1);
+  // With automatic splitting off, keep the compound as one lookup.
+  // Require a supported decomposition before inferring an offline lemma.
+  const unknownNoun =
+    settings.studyLanguage === "de" &&
+    !contextual &&
+    !result.words.length &&
+    /^\p{Lu}\p{Ll}{8,}$/u.test(lookupTerm);
+  if (
+    (unknownNoun ||
+      (germanNoun &&
+        !hasNoun &&
+        !baseTokens.some((token) => token.upos === "PROPN"))) &&
+    !hasGermanSuspensionHyphen(nounLemma)
+  ) {
+    const parts = (
+      await lookupGermanCompounds([nounLemma], undefined, unknownNoun)
+    ).get(nounLemma);
+    if (parts?.length) {
+      nounLemma = germanCompoundLemma(nounLemma, parts);
+      result.compound = {
+        lemma: nounLemma,
+        parts: parts.map((part) => part.term),
+      };
+      if (unknownNoun) {
+        bases.push(nounLemma);
+        germanNoun = true;
+      }
     }
   }
   for (const lemma of result.numeral ? [] : bases) {

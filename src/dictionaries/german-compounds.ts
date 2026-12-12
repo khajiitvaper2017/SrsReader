@@ -13,6 +13,28 @@ import {
 } from "@/languages/text";
 
 type GermanCompoundPart = { term: string; start: number; end: number };
+
+// Inflection belongs to the head. Keep the linking letters and the
+// spelling of the modifier intact (Preisveränderungen → Preisveränderung).
+export function germanCompoundLemma(
+  surface: string,
+  parts: GermanCompoundPart[],
+) {
+  const last = parts.at(-1)!;
+  const head = last.term.replace(/^-/, "");
+  const initial =
+    !last.start || /[-‐‑(]/u.test(surface[last.start - 1]!)
+      ? head[0]!.toLocaleUpperCase("de")
+      : head[0]!.toLocaleLowerCase("de");
+  return surface.slice(0, last.start) + initial + head.slice(1);
+}
+
+export function followsGermanTitle(before: string) {
+  return /(?:^|\s)(?:Herrn?|Frau|Dr\.|Prof\.)(?:[ \t]+\p{Lu}\p{Ll}+)?[ \t]+$/u.test(
+    before,
+  );
+}
+
 type GermanCompoundMatch = {
   lemma?: string;
   inflectedHead?: string;

@@ -1,5 +1,6 @@
 import {
   adjective,
+  article,
   determiner,
   finiteVerb,
   inflectedNoun,
@@ -25,13 +26,20 @@ export type ScanToken = Range & {
 const particle =
   /^(?:ab|an|auf|aus|bei|dar|durch|ein|entgegen|fest|fort|her|heraus|hervor|hin|los|mit|nach|nieder|statt|teil|um|unter|vor|voraus|weg|weiter|wider|wieder|zu|zurück|zusammen)$/u;
 const pronoun = /^(?:ich|du|er|sie|es|wir|ihr|man)$/iu;
-const article =
-  /^(?:der|die|das|den|dem|des|(?:k?ein|mein|dein|sein|ihr|unser|euer)(?:e|er|es|en|em)?)$/iu;
 const boundary = /[.!?;:,–—\u2029]/u;
 const functionWord =
   /^(?:aber|alle|als|also|am|an|ans|auch|auf|aufs|aus|beim|bei|bis|da|damit|dann|darauf|darum|dass|denn|deshalb|dies|diese[rmns]?|doch|durch|einmal|für|gegen|hier|im|in|ins|je|manche|mit|nach|nicht|nun|ob|oder|ohne|seit|so|sondern|über|um|und|unter|vom|von|vor|wann|warum|was|wenn|wer|wie|wo|während|weil|zu|zum|zur|zwischen)$/u;
 
 export function germanFalsePhrase(surface: string, tail: string, before = "") {
+  // "redet mit und ohne Mikrofon" does not contain mitreden.
+  if (/^\S+\s+mit$/u.test(surface) && /^\s+und\s+ohne\b/u.test(tail))
+    return true;
+  // A location in "vom Bett aus" cannot be the verb ausbetten.
+  if (
+    /^\p{Lu}\p{Ll}+\s+aus$/u.test(surface) &&
+    /\b(?:vom|von dem|von der)\s+$/iu.test(before)
+  )
+    return true;
   // After a dative preposition, "der Weise" cannot be the wise man.
   if (
     /^der\s+Weise$/u.test(surface) &&
@@ -88,15 +96,47 @@ const auxiliaryForm =
   /^(?:habe|hast|hat|haben|habt|h[aä]tte(?:st|n|t)?|werde|wirst|wird|werden|werdet|wurde(?:st|n|t)?)$/iu;
 const copula = /^(?:bin|bist|ist|sind|seid|war(?:st|en|t)?)$/iu;
 
-function participle(entries: LookupWord[], auxiliary: string) {
+function participle(form: string, entries: LookupWord[], auxiliary: string) {
   if (entries[0]!.forms.some((f) => f.includes("comparative"))) return;
+  // Some dictionaries label participles "extended infinitive". Only
+  // use direct links, never a chain via a variant (getroffen → triefen).
   const base = entries.find(
     (w) => w.forms.includes("past participle") && verb(w),
   );
   if (
     !base &&
+    /^ge.+(?:t|en)$/u.test(form) &&
+    (!copula.test(auxiliary) || verb(entries[0]!))
+  ) {
+    const stem = form.slice(2, -1).replace(/([dt])e$/u, "$1");
+    const linked = entries.find(
+      (w) =>
+        w.forms.length === 1 &&
+        /^(?:Partizip Perfekt|active infinitive (?:regular )?extended)$/u.test(
+          w.forms[0]!,
+        ) &&
+        verb(w) &&
+        !w.meanings.some((m) => /\b(?:veraltet|obsolete|arch)\b/iu.test(m.tags)),
+    );
+    // "geleitet" competes with geleiten, "gewährt" with gewähren.
+    // Only prefer the shorter stem over a competing verb for -det/-tet.
+    if (linked) {
+      if (/[dt]et$/u.test(form) && linked.lemma === stem + "en") return linked;
+      const competing = entries.some(
+        (w) =>
+          w !== linked &&
+          verb(w) &&
+          !w.forms.includes("variant") &&
+          !w.meanings.some((m) => meaningTags(m).includes("formal")),
+      );
+      if (!competing) return linked;
+    }
+  }
+  if (
+    !base &&
     !copula.test(auxiliary) &&
-    /^ha(?:t|b)|^hätt|^wurd/iu.test(auxiliary)
+    (/^ha(?:t|b)|^hätt|^wurd/iu.test(auxiliary) ||
+      (/[dt]et$/u.test(form) && /^werd|^wird/iu.test(auxiliary)))
   ) {
     // Some regular past participles are indexed as present forms only.
     const adj = entries[0]!;
@@ -105,7 +145,9 @@ function participle(entries: LookupWord[], auxiliary: string) {
       dictionaryTagValues(adj.meanings, "UPOS").includes("ADJ")
     )
       return entries.find(
-        (w) => w.lemma === adj.lemma.slice(0, -1) + "en" && verb(w),
+        (w) =>
+          w.lemma === adj.lemma.replace(/([dt])et$|t$/u, "$1") + "en" &&
+          verb(w),
       );
   }
   if (!base) return;
@@ -140,6 +182,13 @@ function initialForm(text: string, words: ScanToken[], i: number) {
     /^(?:Die|Das|Der)$/u.test(word.term) &&
     /^(?:\p{Lu}|\p{Ll}+e[nmrs]?$)/u.test(next.term) &&
     !article.test(previous?.term ?? "")
+  )
+    return lower;
+  // Verse lines can capitalize determiners and prepositions mid-sentence.
+  if (
+    before.includes("\n") &&
+    (article.test(lower) || functionWord.test(lower)) &&
+    (/^\p{Lu}/u.test(next.term) || article.test(next.term))
   )
     return lower;
   const footnote =
@@ -184,7 +233,7 @@ function contextualEntry(
   next: string,
   form: string,
   entries: LookupWord[],
-  context: { before: string; copular: boolean },
+  context: { before: string; copular: boolean; precedingPhrase: string },
 ) {
   if (
     (form === "weißt" && (/^du$/iu.test(previous) || next === "du")) ||
@@ -207,11 +256,15 @@ function contextualEntry(
   if (entries.length > 1 && /^\p{Ll}/u.test(form)) {
     const base =
       determiner(form, next, entries) ??
-      adjective(form, previous, next, entries) ??
-      (context.copular ? undefined : finiteVerb(form, previous, next, entries));
+      (context.copular
+        ? undefined
+        : finiteVerb(form, previous, next, entries, context.precedingPhrase)) ??
+      adjective(form, previous, next, entries);
     if (base) return base;
   }
   if (initial) {
+    if (entries.length === 1 && article.test(form))
+      return determiner(form, next, entries) ?? entries[0];
     if (pronoun.test(form) || article.test(form) || functionWord.test(form))
       return entries.find((w) => w.lemma === form);
     if (/^\p{Lu}/u.test(next) && !pronoun.test(next))
@@ -272,6 +325,26 @@ function contextualEntry(
     return entries.find((w) => w.lemma === form.slice(0, -1) + "en" && verb(w));
 }
 
+// Skip a comma-delimited relative or temporal clause only when its
+// opening word is recognizable. Other clause boundaries stop the search.
+function beforeInset(text: string, words: ScanToken[], end: number) {
+  for (let i = end; i > 0 && i > end - 24; i--) {
+    const start = words[i]!;
+    const gap = text.slice(words[i - 1]!.end, start.start);
+    if (!boundary.test(gap)) continue;
+    if (
+      gap.trim() === "," &&
+      i + 1 < end &&
+      words[i + 1]?.term !== "zu" &&
+      /^(?:der|die|das|den|dem|dessen|deren|welche[rsnm]?|als|während|nachdem|bevor)$/u.test(
+        start.term,
+      )
+    )
+      return i;
+    break;
+  }
+}
+
 // Batch spelling probes with the normal lookup. Only a clause-final
 // particle can require a second lookup, shared across all text blocks.
 export function germanContext(text: string, words: ScanToken[]) {
@@ -287,6 +360,10 @@ export function germanContext(text: string, words: ScanToken[]) {
       (!next ||
         boundary.test(text.slice(word.end, next.start)) ||
         (word.term === "heraus" && /^(?:und|oder|aber)$/u.test(next.term)) ||
+        (word.term === "ab" && /^(?:von|vom)$/u.test(next.term)) ||
+        (word.term === "mit" &&
+          next.term === "und" &&
+          !/^(?:ohne|mit)$/u.test(words[i + 2]?.term ?? "")) ||
         (word.term === "auf" && next.term === "gegen"))
     )
       endings.push(i);
@@ -331,7 +408,10 @@ export function germanContext(text: string, words: ScanToken[]) {
       const aux =
         auxiliaryForm.test(following) || copula.test(following)
           ? following
-          : !next || boundary.test(text.slice(word.end, next.start))
+          : !next ||
+              boundary.test(text.slice(word.end, next.start)) ||
+              (/^ge.+(?:t|en)$/u.test(form) &&
+                /^(?:und|oder|nach|von|für|mit)$/u.test(following))
             ? auxiliary
             : "";
       const preceding =
@@ -339,13 +419,14 @@ export function germanContext(text: string, words: ScanToken[]) {
           ? previous.term
           : "";
       const entry =
-        (aux && entries.length > 1 && participle(entries, aux)) ||
+        (aux && entries.length > 1 && participle(form, entries, aux)) ||
         contextualEntry(word, preceding, following, form, entries, {
           before: text.slice(
             words[i - 2]?.start ?? previous?.start ?? word.start,
             word.start,
           ),
           copular: copula.test(aux),
+          precedingPhrase: text.slice(words[i - 3]?.start ?? 0, word.start),
         });
       if (entry) hint(word, entry.lemma, form);
       else {
@@ -357,10 +438,21 @@ export function germanContext(text: string, words: ScanToken[]) {
     const joins = [];
     for (const i of endings) {
       const end = words[i]!;
-      for (let j = i - 1; j >= 0; j--) {
-        const word = words[j]!;
+      let fromPhrase = false;
+      for (let j = i - 1; j >= 0 && j >= i - 64; j--) {
         const next = words[j + 1]!;
-        if (boundary.test(text.slice(word.end, next.start))) break;
+        const gap = text.slice(words[j]!.end, next.start);
+        if (boundary.test(gap)) {
+          // "vom Standpunkt aus" can follow an entire relative clause.
+          if (fromPhrase) break;
+          const inset = gap.trim() === "," && beforeInset(text, words, j);
+          if (!inset) break;
+          j = inset - 1;
+        }
+        const word = words[j]!;
+        if (/^(?:sondern|denn|weil|dass|wenn|obwohl)$/u.test(word.term)) break;
+        if (end.term === "aus" && /^(?:von|vom)$/u.test(word.term))
+          fromPhrase = true;
         if (
           pronoun.test(word.term) ||
           article.test(word.term) ||
@@ -384,12 +476,22 @@ export function germanContext(text: string, words: ScanToken[]) {
         if (!tags.includes("VERB") || tags.includes("NUM")) continue;
         // "nach der langen Sitzung": langen is also a verb.
         if (
-          /^\p{Lu}/u.test(next.term) &&
+          (/^\p{Lu}/u.test(next.term) ||
+            (/^(?:und|oder)$/u.test(next.term) &&
+              /^\p{Ll}+e[nmrs]?$/u.test(words[j + 2]?.term ?? "") &&
+              /^\p{Lu}/u.test(words[j + 3]?.term ?? ""))) &&
           entries?.some((w) =>
             dictionaryTagValues(w.meanings, "UPOS").includes("ADJ"),
           )
         )
           continue;
+        // "sah vom Bett aus, dass ..." describes a vantage point.
+        if (
+          fromPhrase &&
+          entry.lemma === "sehen" &&
+          /^(?:vom|von)$/u.test(next.term)
+        )
+          break;
         const lemma = end.term + entry.lemma;
         joins.push({
           lemma,

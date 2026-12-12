@@ -5,6 +5,9 @@ import {
 } from "@/dictionaries/model";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 
+export const article =
+  /^(?:der|die|das|den|dem|des|(?:k?ein|mein|dein|sein|ihr|unser|euer)(?:e|er|es|en|em)?)$/iu;
+
 export const verb = (word: LookupWord) =>
   dictionaryTagValues(word.meanings, "UPOS").includes("VERB");
 
@@ -61,16 +64,41 @@ export function finiteVerb(
   previous: string,
   next: string,
   entries: LookupWord[],
+  precedingPhrase: string,
 ) {
   const first = entries[0]!;
-  // "besuchte er" and "er besuchte die" are verbs. In "die besuchte Stadt"
-  // the very same spelling belongs to the adjective.
+  // Wiktionary can reach a weak past via the adjective and its present
+  // tense homograph (verkauften → verkauft → verkaufen).
+  // "ich verwirrt" cannot be finite, but "ich vermutete" can.
+  const subject = /^(?:er|sie|es|man|wer)$/iu;
+  const agrees = (word: string) =>
+    subject.test(word) ||
+    (form.endsWith("te") && /^ich$/iu.test(word)) ||
+    (form.endsWith("ten") && /^wir$/iu.test(word));
+  // "Die von Max verkauften Bücher" still has a modifier.
+  const modifier =
+    /^\p{Lu}/u.test(next) &&
+    /(?:^|\s)(?:von|durch|mit|für|bei|in|aus|nach)\s+(?:\p{L}+\s+)?\p{L}+\s+$/iu.test(
+      precedingPhrase,
+    );
+  const afterSubject =
+    agrees(previous) ||
+    (/^\p{Lu}/u.test(previous) &&
+      !/^(?:Ich|Wir|Du)$/u.test(previous) &&
+      !article.test(previous) &&
+      !/^Diese[rmns]?$/u.test(previous) &&
+      !modifier);
+  const past = /ten?$/u.test(form);
   const finiteContext =
-    /^(?:er|sie|es|wir|man|sich)$/iu.test(next) ||
-    ((/^(?:er|sie|es|wir|man)$/iu.test(previous) ||
-      /^\p{Lu}/u.test(previous)) &&
-      ((!next && !form.endsWith("te")) ||
-        /^(?:dass|wie|warum|wer|ob|der|die|das|den|dem|des)$/iu.test(next)));
+    agrees(next) ||
+    next === "sich" ||
+    (afterSubject &&
+      (past ||
+        !next ||
+        /^(?:dass|wie|warum|wer|ob|der|die|das|den|dem|des)$/iu.test(next))) ||
+    (past &&
+      /^(?:und|aber|oder|sondern)$/u.test(previous) &&
+      (!next || article.test(next)));
   if (
     finiteContext &&
     /t(?:e|en)?$/u.test(form) &&
@@ -82,9 +110,27 @@ export function finiteVerb(
       (w) =>
         w.lemma === stem + "en" &&
         verb(w) &&
-        w.forms.some((f) => f.includes("third-person singular present")),
+        w.forms.some((f) =>
+          /(?:second|third)-person singular present/u.test(f),
+        ),
     );
     if (base) return base;
+  }
+  // "sah" and "wurde" also point to an abbreviation or a variant.
+  if (
+    (afterSubject || /^ich$/iu.test(previous)) &&
+    (first.forms.includes("abbreviation") ||
+      (first.forms.includes("variant") && !verb(first)))
+  ) {
+    const finite = entries.find(
+      (w) =>
+        w.forms.some((f) =>
+          /^ich$/iu.test(previous)
+            ? /first(?:\/third)?-person singular past/u.test(f)
+            : /third-person singular (?:past|present)/u.test(f),
+        ) && verb(w),
+    );
+    if (finite) return finite;
   }
   const imperative = first.forms.some((f) => f.includes("imperative"));
   if (/[äöü]/u.test(form) && /[aou]e/u.test(first.lemma)) {
@@ -165,26 +211,44 @@ export function inflectedNoun(
     );
     if (base) return base;
   }
+  // A non-lemma redirect may list a genitive variant and a standard
+  // plural together ("Herren"). Require the regular spelling as well.
+  if (tags.includes("non-lemma")) {
+    const base = entries.find(
+      (w) =>
+        (form === w.lemma + "en" || form === w.lemma + "n") &&
+        w.forms.some((f) => /\bplural\b/iu.test(f)) &&
+        dictionaryTagValues(w.meanings, "UPOS").includes("NOUN"),
+    );
+    if (base) return base;
+  }
   const marked =
     first.forms.includes("obsolete") ||
     tags.some((tag) => /^(?:dated|poet|arch)$/u.test(tag));
   const plural =
     tags.includes("pl") ||
-    /^(?:viele|alle|beide|beiden|mehrere|wenige|einige|andere)$/iu.test(
+    /^(?:viele|alle|beide|beiden|mehrere|wenige|einige|andere|hundert|tausend|\d+)$/iu.test(
       previous,
     );
   const gerund = entries.some((w) => w.forms.includes("gerund"));
+  // "unter Weinen" has its own neuter noun, unlike "unter Tränen".
+  if (
+    gerund &&
+    first.lemma === form &&
+    /^(?:mit|unter|in)$/iu.test(previous) &&
+    dictionaryTagValues(first.meanings, "Gender").includes("Neut")
+  )
+    return;
   // Singular neuter "das bewusste Streben" is not a plural of "Strebe".
   if (gerund && /^(?:das|ein|sein|ihr)\s+\p{Ll}+es?\s+$/iu.test(before)) return;
   const governed =
-    /^(?:die|den|von|zu|mit|bei|ohne|für|durch|aus|und|oder)$/iu.test(
+    /^(?:die|den|von|zu|mit|bei|ohne|für|durch|aus|in|unter|und|oder)$/iu.test(
       previous,
     ) ||
     /^\p{Ll}+en?$/u.test(previous) ||
     (tags.includes("no-pl") && /[’‘']\s+$/u.test(before));
   const name =
-    /^(?:die|den)$/iu.test(previous) &&
-    first.meanings.every(isProperNameMeaning);
+    article.test(previous) && first.meanings.every(isProperNameMeaning);
   if (!marked && !plural && !name && !(governed && gerund)) return;
   return entries.find(
     (w) =>
