@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (2026-12-12)
+
+### Changes
+
+- The German reader now uses nearby words and your installed dictionaries to recognize inflections, separable verbs and noun senses offline. For example, it distinguishes _sie verkauften Bücher_ from _die verkauften Bücher_. UDPipe remains optional, and previously analyzed sentences are available offline.
+- German lookups and cards show compound parts when the dictionary identifies them. Study introduces unfamiliar parts before the compound and keeps them on separate days. [#35](https://github.com/khajiitvaper2017/SrsReader/issues/35)
+- **Mine from Book** analyzes books and saves decks faster. Dictionary imports and page scanning are also faster.
+- Reviews can play a noun’s plural after the word when the dictionary provides it. This is on by default for German and Arabic. Sentence audio now sits beside word audio. [#35](https://github.com/khajiitvaper2017/SrsReader/issues/35)
+
+### Fixes
+
+- Using **Undo** immediately after grading brings back the card you just answered. Selecting a short answer no longer picks up dictionary labels. [#35](https://github.com/khajiitvaper2017/SrsReader/issues/35)
+- German lookups keep the preposition _in_ at the start of a sentence and recognize _Jahre_ as a form of _Jahr_. Phrases such as _die Suche nach_ no longer trigger unrelated verbs.
+- Cards keep their dictionary formatting when definitions refresh. Book mining checks for words saved in another tab before adding cards.
+- Fixed a sync failure when downloading large numbers of small media files.
+
 ## 0.3.19 (2026-12-11)
 
 ### Changes
