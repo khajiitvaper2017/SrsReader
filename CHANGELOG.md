@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 (2026-12-12)
+
+### Fixes
+
+- The German reader now recognizes a saved verb across separated and infinitive forms. A card saved from _passen … auf_ keeps its review status when you read _aufpassen_.
+- German headings in all caps now use dictionary entries such as _Verwandlung_ instead of guessed compounds like _VERWANDLung_.
+
 ## 0.4.0 (2026-12-12)
 
 ### Changes

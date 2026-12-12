@@ -1,5 +1,6 @@
 import {
   cardsForEncounter,
+  compatibleVerbKey,
   type ReadingCardIdentity,
 } from "@/cards/encounter-key";
 import { scheduledDueAt } from "@/srs/study-day";
@@ -119,6 +120,12 @@ export function stateForEncounter(
   return encounterKey === undefined || update.state === "known"
     ? { state: update.state, unlearned: update.unlearned }
     : (update.encounterStates[encounterKey] ??
+        update.encounterStates[
+          compatibleVerbKey(
+            Object.keys(update.encounterStates),
+            encounterKey,
+          ) ?? ""
+        ] ??
         readingWordState(
           { known: false, linkedCards: update.nonEncounterCards },
           matureIntervalDays,

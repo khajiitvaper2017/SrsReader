@@ -15,7 +15,7 @@ import {
 } from "@/dictionaries/model";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import type { Occurrence } from "@/languages/analysis";
-import { folded, normalize } from "@/languages/text";
+import { folded, germanCapitals, normalize } from "@/languages/text";
 
 type Range = { start: number; end: number };
 export type ScanToken = Range & {
@@ -116,7 +116,9 @@ function participle(form: string, entries: LookupWord[], auxiliary: string) {
           w.forms[0]!,
         ) &&
         verb(w) &&
-        !w.meanings.some((m) => /\b(?:veraltet|obsolete|arch)\b/iu.test(m.tags)),
+        !w.meanings.some((m) =>
+          /\b(?:veraltet|obsolete|arch)\b/iu.test(m.tags),
+        ),
     );
     // "geleitet" competes with geleiten, "gewährt" with gewähren.
     // Only prefer the shorter stem over a competing verb for -det/-tet.
@@ -167,6 +169,20 @@ function participle(form: string, entries: LookupWord[], auxiliary: string) {
 function initialForm(text: string, words: ScanToken[], i: number) {
   const word = words[i]!;
   const next = words[i + 1];
+  if (
+    germanCapitals.test(word.term) &&
+    next &&
+    germanCapitals.test(next.term) &&
+    !text.slice(word.end, next.start).trim()
+  ) {
+    const lower = folded(word.term, "de");
+    if (
+      functionWord.test(lower) ||
+      article.test(lower) ||
+      /e[nmrs]?$/u.test(lower)
+    )
+      return lower;
+  }
   if (
     !next ||
     !/^\p{Lu}\p{Ll}/u.test(word.term) ||
@@ -242,6 +258,15 @@ function contextualEntry(
         /^(?:ich|er|sie|es|man)$/u.test(next)))
   )
     return entries.find((w) => w.lemma === "wissen");
+  if (germanCapitals.test(form) && article.test(previous)) {
+    const noun = entries.find(
+      (w) =>
+        folded(w.lemma, "de") === folded(form, "de") &&
+        dictionaryTagValues(w.meanings, "UPOS").includes("NOUN"),
+    );
+    if (noun && !noun.meanings.some((m) => meaningTags(m).includes("pl")))
+      return noun;
+  }
   const initial = form !== normalize(word.term);
   if (
     initial &&

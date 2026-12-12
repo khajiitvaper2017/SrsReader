@@ -22,6 +22,10 @@ export function cardEncounterKey(encounter: EncounterIdentity): string {
         feature,
         [...new Set(value.split(","))].sort().join(","),
       ]),
+    ...(encounter.context.language === "de" &&
+    (!encounter.pos || encounter.pos === "VERB")
+      ? ["de"]
+      : []),
   ]);
 }
 
@@ -58,12 +62,40 @@ export function importedGendersMatch(
   );
 }
 
+// Keys are compared within one dictionary word. A separated German verb
+// may have been mined on the particle alone. Offline scans have no POS.
+export function compatibleVerbKey(keys: string[], key: string) {
+  if (!key.endsWith(',"de"]')) return;
+  const [, pos] = JSON.parse(key) as [string, string];
+  const compatible = keys.filter(
+    (candidate) =>
+      candidate.endsWith(',"de"]') &&
+      (pos === "VERB" || JSON.parse(candidate)[1] === "VERB"),
+  );
+  // Never pick arbitrarily between separately mined forms.
+  if (compatible.length === 1) return compatible[0];
+}
+
 export function cardsForEncounter<T extends ReadingCardIdentity>(
   cards: readonly T[],
   key: string,
 ): readonly T[] {
   const exact = cards.filter((card) => card.encounterKey === key);
   if (exact.length) return exact;
+  if (cards.length && key.endsWith(',"de"]')) {
+    const compatible = compatibleVerbKey(
+      [
+        ...new Set(
+          cards.flatMap((card) =>
+            card.encounterKey ? [card.encounterKey] : [],
+          ),
+        ),
+      ],
+      key,
+    );
+    if (compatible)
+      return cards.filter((card) => card.encounterKey === compatible);
+  }
   if (
     !cards.some(
       (card) => card.importedGenders !== undefined || card.frequencyGender,

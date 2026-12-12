@@ -936,11 +936,17 @@ test("German verse capitals and plural nouns keep their sentence roles", () => {
     unresolved: [],
   });
   matches.set("Tränen", {
-    words: [plural("Träne"), { ...germanWord("tränen", "v"), forms: ["gerund"] }],
+    words: [
+      plural("Träne"),
+      { ...germanWord("tränen", "v"), forms: ["gerund"] },
+    ],
     unresolved: [],
   });
   matches.set("meine", { words: [germanWord("mein", "det")], unresolved: [] });
-  matches.set("unter", { words: [germanWord("unter", "prep")], unresolved: [] });
+  matches.set("unter", {
+    words: [germanWord("unter", "prep")],
+    unresolved: [],
+  });
   const hints = (text: string) =>
     offlineGerman(text, matches).flatMap((w) =>
       w.hint ? [w.hint.occurrence.local?.lemma] : [],
@@ -1111,7 +1117,10 @@ test("German separable verbs span inserted clauses but not independent clauses",
     ).toEqual([form, particle]);
   }
   matches.set("hatte", { words: [germanWord("haben", "v")], unresolved: [] });
-  matches.set("zuhaben", { words: [germanWord("zuhaben", "v")], unresolved: [] });
+  matches.set("zuhaben", {
+    words: [germanWord("zuhaben", "v")],
+    unresolved: [],
+  });
   for (const text of [
     "Sie schlug, wie man sie gebeten hatte, das zu vermeiden, die Tür zu.",
     "Sie schrieb mit und ohne Stift.",
@@ -1720,4 +1729,72 @@ test("missing German compounds keep the whole lemma and titles protect surnames"
   expect(followsGermanTitle("mit Frau ")).toBe(true);
   expect(followsGermanTitle("Herr Hans ")).toBe(true);
   expect(followsGermanTitle("Im ")).toBe(false);
+});
+
+test("German aufpassen keeps the Young card mined on the separated auf", () => {
+  const key = (surface: string, pos: string, feats: Record<string, string>) =>
+    cardEncounterKey({ context: { surface, language: "de" }, pos, feats });
+  const saved = key("auf", "VERB", {
+    VerbForm: "Fin",
+    Person: "3",
+    Number: "Plur",
+    Tense: "Pres",
+    Mood: "Ind",
+  });
+  const young = { state: "learning", unlearned: true } as const;
+  const word = {
+    known: false,
+    linkedCards: [
+      {
+        encounterKey: saved,
+        suspended: false,
+        schedule: {
+          state: 2,
+          scheduledDays: 16,
+          dueAt: Number.MAX_SAFE_INTEGER,
+        },
+      },
+    ],
+  };
+  for (const current of [
+    key("aufpassen", "VERB", { VerbForm: "Inf" }),
+    key("aufpassen", "", {}),
+  ]) {
+    expect(stateOf(word, 28, current)).toBe("learning");
+    expect(
+      stateForEncounter(
+        { ...young, encounterStates: { [saved]: young } },
+        current,
+      ),
+    ).toEqual(young);
+  }
+  expect(stateOf(word, 28, key("Aufpassen", "NOUN", {}))).toBe("unknown");
+});
+
+test("German DIE VERWANDLUNG and IN DER NACHT keep dictionary spellings", () => {
+  for (const [form, upos, expected] of [
+    ["DIE", "DET", "die"],
+    ["IN", "ADP", "in"],
+    ["VERWANDLUNG", "NOUN", "VERWANDLUNG"],
+  ] as const) {
+    const parsed = normalizeTokens(
+      { metadata: {}, tokens: [{ ...band, form, lemma: form, upos }] },
+      "de",
+    );
+    expect(parsed.tokens[0]!.lemma).toBe(expected);
+  }
+  const noun = germanWord("Verwandlung", "n fem");
+  const words = [germanWord("verwandeln", "v"), noun];
+  expect(
+    rankGermanWords(words, "VERWANDLUNG", words, {
+      parserLemma: "VERWANDLUNG",
+      partsOfSpeech: ["NOUN"],
+    })[0],
+  ).toBe(noun);
+  const matches = new Map([
+    ["in", { words: [germanWord("in", "prep")], unresolved: [] }],
+  ]);
+  expect(
+    offlineGerman("IN DER NACHT", matches)[0]?.hint?.occurrence.local?.lemma,
+  ).toBe("in");
 });

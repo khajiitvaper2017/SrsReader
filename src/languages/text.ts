@@ -4,6 +4,8 @@ export const normalize = (text: string) =>
 export const folded = (text: string, language: string) =>
   normalize(text).toLocaleLowerCase(language);
 
+export const germanCapitals = /^\p{Lu}{2,}$/u;
+
 export const swissGermanSpelling = (text: string) => text.replaceAll("ß", "ss");
 
 export function germanReflexiveBase(language: string, lemma: string) {

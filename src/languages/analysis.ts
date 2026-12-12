@@ -1,3 +1,4 @@
+import { germanCapitals } from "@/languages/text";
 import { multiwordRange } from "@/languages/conllu";
 import { z } from "zod";
 import { cardEncounterKey, grammarFeatures } from "@/cards/encounter-key";
@@ -333,6 +334,12 @@ export function normalizeTokens(
           form = form.slice(0, -1);
           lemma = form;
         }
+        if (
+          germanCapitals.test(lemma) &&
+          token.feats.Abbr !== "Yes" &&
+          /^(DET|ADP|ADJ|ADV|VERB|AUX|PRON|CCONJ|SCONJ)$/u.test(token.upos)
+        )
+          lemma = lemma.toLocaleLowerCase("de");
         if (token.upos === "AUX" && lemma === "isein") lemma = "sein";
         // UDPipe reads "weiß"/"weißt" as rare "weißen" (to whitewash) instead of "wissen".
         if (

@@ -10,6 +10,7 @@ import {
 } from "@/dictionaries/nechybujte";
 import {
   folded,
+  germanCapitals,
   hasGermanSuspensionHyphen,
   joinedGermanCompound,
   normalize,
@@ -218,10 +219,15 @@ export async function lookup(
   let germanNoun =
     settings.studyLanguage === "de" &&
     baseTokens.some((token) => token.upos === "NOUN" || token.upos === "PROPN");
+  const capitals = germanNoun && germanCapitals.test(lookupTerm);
   const hasNoun = result.words.some(
     (word) =>
       // A plural-only headword such as "Perseiden" is the noun itself.
       ((normalize(word.lemma) === normalize(lookupTerm) ||
+        (capitals &&
+          matches
+            .get(normalize(lookupTerm))
+            ?.words.some((entry) => entry.id === word.id)) ||
         // The dictionary's spelling of a hyphenated compound (K.-o.-Tropfen).
         folded(word.lemma, word.language) ===
           folded(joinedGermanCompound(lookupTerm) ?? "", word.language)) &&
@@ -247,6 +253,7 @@ export async function lookup(
   if (
     (unknownNoun ||
       (germanNoun &&
+        !capitals &&
         !hasNoun &&
         !baseTokens.some((token) => token.upos === "PROPN"))) &&
     !hasGermanSuspensionHyphen(nounLemma)

@@ -6,7 +6,7 @@ import {
 } from "@/dictionaries/model";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import type { Occurrence } from "@/languages/analysis";
-import { folded, normalize } from "@/languages/text";
+import { folded, germanCapitals, normalize } from "@/languages/text";
 
 // A plural-only headword such as "Leute" ranks above its parsed singular.
 function preferPluralHeadword(words: LookupWord[], surface: string) {
@@ -65,6 +65,25 @@ export function rankGermanWords(
   // Exact-case dictionary hits can be unrelated nouns or abbreviations
   // ("Die", "In"). Keep a verified parser lemma when only it fits the POS.
   let preferred = localLemma;
+  if (!preferred && germanCapitals.test(surface) && partsOfSpeech?.length) {
+    const noun = partsOfSpeech.some((pos) => pos === "NOUN" || pos === "PROPN");
+    const fits = words.filter((word) =>
+      dictionaryTagValues(word.meanings, "UPOS").some(
+        (pos) => partsOfSpeech.includes(pos) || (noun && pos === "NOUN"),
+      ),
+    );
+    const direct = fits.find(
+      (word) => folded(word.lemma, "de") === folded(surface, "de"),
+    );
+    const singular =
+      noun &&
+      direct?.meanings.some(
+        (m) =>
+          meaningTags(m).includes("pl") && !meaningTags(m).includes("pl-only"),
+      ) &&
+      fits.find((word) => word.forms.some((form) => /\bplural\b/iu.test(form)));
+    preferred = (singular || direct || fits[0])?.lemma;
+  }
   if (!preferred && parserLemma && partsOfSpeech && /^\p{Lu}/u.test(surface)) {
     const pos = partsOfSpeech.find((tag) =>
       ["VERB", "ADP", "DET", "PRON", "CCONJ", "SCONJ"].includes(tag),
