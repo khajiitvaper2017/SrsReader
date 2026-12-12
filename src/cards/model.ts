@@ -116,6 +116,8 @@ export type CardStudyDetails = {
   grammar?: string[];
   partsOfSpeech: string[];
   forms: { label: string; value: string }[];
+  /** The noun's nominative plural, for pronunciation after the word. */
+  plural?: string;
   ipa: string[];
   definitions?: string;
   dictionaryAssets?: string[];

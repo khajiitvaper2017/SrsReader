@@ -132,7 +132,7 @@ export type Responses = {
   saveDeckReviewSettings: void;
   sentenceExamples: SentenceExample[];
   grade: { word: ReviewWord; reviewId: string; autoBuried: boolean };
-  undo: void;
+  undo: { cardId: string };
   bury: void;
   queue: Awaited<ReturnType<typeof reviewQueue>>;
   preview: number[];

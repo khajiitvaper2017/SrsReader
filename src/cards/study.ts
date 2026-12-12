@@ -1,3 +1,4 @@
+import { germanCompoundEtymology } from "@/dictionaries/etymology";
 import type {
   CardDocument,
   CardEncounter,
@@ -108,23 +109,35 @@ function cardStudyDetails(
     study.article = nounArticle(language, encounter?.feats.Gender, genders);
     if (genders.length > 1) return study;
   }
-  if (language !== "de" || !kind) return study;
+  // Other languages get the plural only, for plural audio.
+  if (!kind || (language !== "de" && kind !== "noun")) return study;
   const categories =
     kind === "noun"
       ? [
           {
             key: "study_form_plural",
+            // "Nominativ Plural", "nominative plural", or "plural" where
+            // nouns have no cases; not a gendered or definite form.
             matches: (label: string) =>
-              /\b(?:nominativ|nominative)\b/iu.test(label) &&
               /\bplural\b/iu.test(label) &&
-              !/person|partizip|participle/iu.test(label),
+              (/\bnominativ(?:e)?\b/iu.test(label) ||
+                !/\b(?:genitiv|genitive|dativ|dative|akkusativ|accusative|instrumental|locative|lokativ|vocative|vokativ|ablative|partitive|prepositional|oblique)\b/iu.test(
+                  label,
+                )) &&
+              !/person|partizip|participle|feminine|masculine|neuter|diminutive|(?<!in)definite/iu.test(
+                label,
+              ),
           },
-          {
-            key: "study_form_genitive",
-            matches: (label: string) =>
-              /\b(?:genitiv|genitive)\b/iu.test(label) &&
-              /\bsingular\b/iu.test(label),
-          },
+          ...(language === "de"
+            ? [
+                {
+                  key: "study_form_genitive",
+                  matches: (label: string) =>
+                    /\b(?:genitiv|genitive)\b/iu.test(label) &&
+                    /\bsingular\b/iu.test(label),
+                },
+              ]
+            : []),
         ]
       : [
           {
@@ -165,8 +178,9 @@ function cardStudyDetails(
           .map((entry) => entry.form),
       ),
     ];
-    if (forms.length)
-      study.forms.push({ label: t(category.key), value: forms.join(" / ") });
+    if (!forms.length) continue;
+    study.forms.push({ label: t(category.key), value: forms.join(" / ") });
+    if (category.key === "study_form_plural") study.plural = forms[0];
   }
   return study;
 }
@@ -247,11 +261,11 @@ export async function prepareStudyDocument(
       "Gender",
     ).length > 1;
   if (encounter) meanings = meaningsForEncounter(meanings, encounter);
+  const kind = lexicalClass(meanings, imported);
   const inflections =
     reader &&
-    word.language === "de" &&
     !ambiguousGender &&
-    lexicalClass(meanings, imported)
+    (word.language === "de" ? kind : kind === "noun")
       ? await dictionaryInflections(
           germanReflexiveBase(word.language, word.lemma) ?? word.lemma,
           meanings,
@@ -264,6 +278,15 @@ export async function prepareStudyDocument(
     encounter,
     imported,
   );
+  const compound =
+    reader && word.language === "de"
+      ? germanCompoundEtymology(meanings, word.lemma)
+      : undefined;
+  if (compound)
+    study.forms.push({
+      label: t("compound_parts"),
+      value: compound.map(({ term }) => term).join(" + "),
+    });
   if (imported.some((part) => /^phrase$/i.test(part)))
     study.article = undefined;
   else if (importedGenders?.length)

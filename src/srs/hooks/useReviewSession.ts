@@ -1,4 +1,5 @@
 import { usePronunciation } from "@/audio/hooks/usePronunciation";
+import { playsPlural } from "@/audio/preferences";
 import { stopAudio } from "@/audio/playback";
 import type { CardDocument } from "@/cards/model";
 import type { Settings } from "@/settings/model";
@@ -56,6 +57,15 @@ export function useReviewSession({
     previous?: QueueProgress;
   }>(undefined);
   const [last, setLast] = useState(sessionStorage.getItem("last-review") || "");
+  // Grades save after the next card shows, so undo reads the latest saved
+  // review here once that work has finished, not from an earlier render.
+  const lastRef = useRef(last);
+  function setLastReview(id: string) {
+    lastRef.current = id;
+    setLast(id);
+    if (id) sessionStorage.setItem("last-review", id);
+    else sessionStorage.removeItem("last-review");
+  }
   const [example, setExample] = useState(0);
   const readingRef = useRef<HTMLDivElement>(null);
   const word = queue?.words[0];
@@ -101,6 +111,10 @@ export function useReviewSession({
     noteId: word?.noteId,
     cardId: word?.id,
     word: word?.wordId ? { ...word, id: word.wordId } : undefined,
+    followingForm:
+      revealed && word && playsPlural(settings, word.language)
+        ? queue?.document?.study?.plural
+        : undefined,
     settings,
     onError: setError,
     prepareRecording: preload.loadAudio,
@@ -190,6 +204,8 @@ export function useReviewSession({
   // next card shows at once and queue refreshes wait until it is saved.
   const pending = useRef(0);
   const work = useRef<Promise<unknown>>(Promise.resolve());
+  const leaving = useRef<Promise<void>>(Promise.resolve());
+  const undoing = useRef(false);
   const loadQueue = useCallback(
     (preserveCurrent: boolean) => {
       if (busyRef.current || pending.current) return;
@@ -253,6 +269,8 @@ export function useReviewSession({
     setBusy(true);
     setError("");
     stopAudio();
+    const left = Promise.withResolvers<void>();
+    leaving.current = left.promise;
     const current = word;
     if (turn !== undefined) recordQueueTurn(current.card!, turn);
     try {
@@ -273,6 +291,7 @@ export function useReviewSession({
     } finally {
       busyRef.current = false;
       setBusy(false);
+      left.resolve();
     }
   }
   /** Shows a saved note edit at once instead of after the next queue load. */
@@ -384,8 +403,7 @@ export function useReviewSession({
       });
       if (result.autoBuried) notifyAutoBury(result.reviewId);
       beforeLastGrade.current = { id: result.reviewId, previous: before };
-      setLast(result.reviewId);
-      sessionStorage.setItem("last-review", result.reviewId);
+      setLastReview(result.reviewId);
       setAnswers((answers) => [
         ...answers,
         {
@@ -439,33 +457,43 @@ export function useReviewSession({
     onPauseTimer: timer.enabled && timer.phase ? timer.togglePause : undefined,
   });
   async function undo() {
-    if (busyRef.current || !last) return;
-    busyRef.current = true;
-    await work.current;
-    const revision = ++queueRevision.current;
-    setBusy(true);
-    setError("");
+    if (undoing.current || (!lastRef.current && !pending.current)) return;
+    undoing.current = true;
     try {
-      await srsClient({ action: "undo", id: last });
-      const checkpoint = beforeLastGrade.current;
-      previous.current =
-        checkpoint?.id === last ? checkpoint.previous : undefined;
-      beforeLastGrade.current = undefined;
-      notifications.hide(last);
-      setAnswers((answers) => answers.filter((answer) => answer.id !== last));
-      setLast("");
-      sessionStorage.removeItem("last-review");
-      const value = await fetchQueue();
-      if (revision === queueRevision.current) {
-        setRevealed(false);
-        setExample(0);
-        setQueue(value);
+      // Undo the answer the user just gave: let the card change and the
+      // grade save finish before choosing what to undo.
+      await leaving.current;
+      await work.current;
+      const id = lastRef.current;
+      if (!id || busyRef.current) return;
+      busyRef.current = true;
+      const revision = ++queueRevision.current;
+      setBusy(true);
+      setError("");
+      try {
+        const { cardId } = await srsClient({ action: "undo", id });
+        const checkpoint = beforeLastGrade.current;
+        previous.current =
+          checkpoint?.id === id ? checkpoint.previous : undefined;
+        beforeLastGrade.current = undefined;
+        notifications.hide(id);
+        setAnswers((answers) => answers.filter((answer) => answer.id !== id));
+        setLastReview("");
+        // Show the undone card again before anything else that is due.
+        const value = await fetchQueue(cardId);
+        if (revision === queueRevision.current) {
+          setRevealed(false);
+          setExample(0);
+          setQueue(value);
+        }
+      } catch (error) {
+        setError((error as Error).message);
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
       }
-    } catch (error) {
-      setError((error as Error).message);
     } finally {
-      busyRef.current = false;
-      setBusy(false);
+      undoing.current = false;
     }
   }
   async function studyMore() {

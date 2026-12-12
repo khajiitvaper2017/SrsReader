@@ -11,11 +11,30 @@ import type { LookupWord } from "@/dictionaries/model";
 import { normalize } from "@/languages/text";
 import type { Settings } from "@/settings/model";
 import { t } from "@/shared/i18n/i18n";
+import { wordId } from "@/vocabulary/model";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+// Shared by the session player and the header button for the same card.
+const followingRecordings = new Map<
+  string,
+  ReturnType<typeof preparePronunciation>
+>();
+/** A recording of a following form such as the plural, fetched once. */
+function followingRecording(id: string) {
+  let record = followingRecordings.get(id);
+  if (!record) {
+    record = preparePronunciation(id).catch(() => undefined);
+    followingRecordings.set(id, record);
+    if (followingRecordings.size > 50)
+      followingRecordings.delete(followingRecordings.keys().next().value!);
+  }
+  return record;
+}
 
 export function usePronunciation({
   word,
   form,
+  followingForm,
   sentence,
   noteId,
   cardId,
@@ -27,6 +46,8 @@ export function usePronunciation({
   word?: Pick<LookupWord, "id" | "lemma" | "language">;
   /** Additional recording-search form and word TTS text, not a replacement word identity. */
   form?: string;
+  /** A form such as the plural, played after the word's own recording when one is found for it. */
+  followingForm?: string;
   sentence?: string;
   noteId?: string;
   cardId?: string;
@@ -37,6 +58,15 @@ export function usePronunciation({
   recording?: Blob;
 }) {
   const pronunciationForm = form ? normalize(form).trim() : undefined;
+  const following = followingForm && normalize(followingForm).trim();
+  const followingId =
+    word && !sentence && following && following !== word.lemma
+      ? wordId(word.language, following, "")
+      : undefined;
+  useEffect(() => {
+    // Fetch ahead so the form follows the word without a pause.
+    if (followingId) void followingRecording(followingId);
+  }, [followingId]);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -162,6 +192,18 @@ export function usePronunciation({
     if (!automatic) onError("");
     const playRecording = (blob: Blob) =>
       playBlob(blob, settings.normalizeAudio, automatic);
+    /** Plays the following form's recording, never a synthetic voice. */
+    const playWordRecording = async (blob: Blob) => {
+      const next = followingId ? followingRecording(followingId) : undefined;
+      const playing = await playRecording(blob);
+      if (!next || !playing) return;
+      void Promise.all([next, playing.ended])
+        .then(([record]) => {
+          if (record && attempt === playback.current)
+            return playBlob(record.blob, settings.normalizeAudio, true);
+        })
+        .catch(() => {});
+    };
     try {
       if (!source && recording) {
         await playRecording(recording);
@@ -190,7 +232,7 @@ export function usePronunciation({
           if (attempt !== playback.current) return;
           if (preferred) {
             if ("voice" in preferred) await playVoice(preferred.voice);
-            else await playRecording(preferred.blob);
+            else await playWordRecording(preferred.blob);
             return;
           }
         }
@@ -203,7 +245,8 @@ export function usePronunciation({
         if (attempt !== playback.current) return;
         if (media) {
           setActive(media.id);
-          await playRecording(media.blob);
+          if (sentence || source === "card") await playRecording(media.blob);
+          else await playWordRecording(media.blob);
           if (source === "card") await remember();
           return;
         }
@@ -229,7 +272,7 @@ export function usePronunciation({
       if (record) {
         try {
           setActive(record.url);
-          await playRecording(record.blob);
+          await playWordRecording(record.blob);
           return;
         } catch {
           /* Try the installed voice if this browser cannot decode the recording. */

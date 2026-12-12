@@ -340,6 +340,8 @@
   "play_audio_on_card_front": "Озвучувати лицьовий бік картки",
   "play_audio_on_card_back": "Озвучувати зворотний бік картки",
   "play_audio_on_lookup": "Озвучувати слово, коли відкривається словник",
+  "say_plural_after_word": "Озвучувати множину після слова",
+  "say_plural_after_word_help": "На картках з іменниками, після показу відповіді, якщо словник має форму множини.",
   "play_word_pronunciation": "Прослухати вимову",
   "pronunciation": "Вимова",
   "pronunciation_lookup_failed": "Не вдалося знайти вимову.",

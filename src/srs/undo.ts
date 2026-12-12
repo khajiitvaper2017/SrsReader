@@ -81,7 +81,7 @@ export async function undoReview(id: string) {
         });
       } else await invalidateRwkv();
       if (meta) await db.srsMeta.put({ ...meta, undo: undefined });
-      return review.wordId;
+      return { wordId: review.wordId, cardId: review.cardId };
     },
   );
 }

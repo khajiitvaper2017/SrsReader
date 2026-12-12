@@ -12,6 +12,7 @@ import { localVoices } from "@/audio/playback";
 import {
   audioDialectSchema,
   audioDialectSuggestions,
+  playsPlural,
 } from "@/audio/preferences";
 import { languageName } from "@/languages/codes";
 import type { Settings } from "@/settings/model";
@@ -196,6 +197,26 @@ export function AudioSettings({
         checked={settings.autoplayLookup}
         onChange={(event) =>
           void update({ autoplayLookup: event.currentTarget.checked })
+        }
+      />
+      <Switch
+        labelPosition="left"
+        w="100%"
+        styles={{
+          body: { width: "100%", minHeight: 44, alignItems: "center" },
+          labelWrapper: { flex: 1 },
+          track: { flexShrink: 0 },
+        }}
+        label={t("say_plural_after_word")}
+        description={t("say_plural_after_word_help")}
+        checked={playsPlural(settings, settings.studyLanguage)}
+        onChange={(event) =>
+          void update({
+            pluralAudio: {
+              ...settings.pluralAudio,
+              [settings.studyLanguage]: event.currentTarget.checked,
+            },
+          })
         }
       />
     </Stack>

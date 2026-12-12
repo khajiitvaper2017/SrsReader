@@ -16,7 +16,12 @@ export const audioDialectSuggestions: Record<string, string[]> = {
   pt: ["br"],
 };
 
+// Languages whose plurals are hard to guess from the singular.
+const pluralAudioLanguages = new Set(["ar", "de"]);
+
 export const audioPreferencesSchema = z.object({
+  /** Per study language: say a noun's plural after it on revealed cards. */
+  pluralAudio: z.record(z.string(), z.boolean()).default({}),
   audioDialects: z.record(z.string(), z.array(audioDialectSchema)).default({}),
   audioSources: z
     .array(
@@ -35,3 +40,11 @@ export const audioPreferencesSchema = z.object({
   autoplayLookup: z.boolean().default(false),
 });
 export type AudioPreferences = z.infer<typeof audioPreferencesSchema>;
+
+/** Whether a noun's plural is said after it, on by default where irregular. */
+export function playsPlural(
+  settings: Pick<AudioPreferences, "pluralAudio">,
+  language: string,
+) {
+  return settings.pluralAudio[language] ?? pluralAudioLanguages.has(language);
+}

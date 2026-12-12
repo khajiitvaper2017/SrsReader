@@ -178,9 +178,11 @@ async function execute(request: Request, settings: Settings) {
       else void notification.catch(console.warn);
       return result;
     }
-    case "undo":
-      await notify(await undoReview(request.id));
-      return;
+    case "undo": {
+      const { wordId, cardId } = await undoReview(request.id);
+      await notify(wordId);
+      return { cardId };
+    }
     case "queue":
       return reviewQueue(
         request.language,

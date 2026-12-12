@@ -11,7 +11,10 @@ import { queueRandom, type QueueProgress } from "@/srs/queue-order";
 import { studyDay } from "@/srs/study-day";
 import { queueEntries, type QueueEntry } from "@/srs/queue-entries";
 import type { SchedulingPreferences } from "@/srs/preferences";
-import { lookupGermanCompoundParts } from "@/dictionaries/lookup";
+import {
+  addPartsForReviewedCompounds,
+  teachCompoundPartsFirst,
+} from "@/srs/compound-parts";
 
 export async function reviewQueue(
   language: string,
@@ -75,30 +78,9 @@ export async function reviewQueue(
     withinDeckLimit,
     previous,
   );
-  const nextNew = queue.words.findIndex((word) => word.card!.state === 0);
-  const compound = queue.words[nextNew];
-  if (language === "de" && compound && compound.id !== currentCardId) {
-    const head = compound.lemma.toLowerCase();
-    const candidates = orderedNew.filter((word) => {
-      const part = word.lemma.toLowerCase();
-      return (
-        word.deckId === compound.deckId &&
-        part.length >= 2 &&
-        part.length < head.length &&
-        (head.startsWith(part) || head.endsWith(part))
-      );
-    });
-    if (candidates.length) {
-      const parts = await lookupGermanCompoundParts(compound.lemma);
-      const first = parts
-        .map((part) => candidates.find((word) => word.lemma === part))
-        .find(Boolean);
-      if (first) {
-        const position = queue.words.indexOf(first);
-        if (position >= 0) queue.words[position] = compound;
-        queue.words[nextNew] = first;
-      }
-    }
+  if (language === "de") {
+    await teachCompoundPartsFirst(queue, settings, now, currentCardId);
+    addPartsForReviewedCompounds(settings);
   }
   // The page passes only the card it shows and has not answered. Keep it while
   // it is still active, even when the rebuilt queue would start elsewhere.

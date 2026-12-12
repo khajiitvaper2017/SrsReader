@@ -334,6 +334,8 @@
   "play_audio_on_card_front": "Play on card front",
   "play_audio_on_card_back": "Play on card back",
   "play_audio_on_lookup": "Play on lookup",
+  "say_plural_after_word": "Say the plural after the word",
+  "say_plural_after_word_help": "On study cards for nouns, after the answer is shown, when a dictionary lists the plural.",
   "play_word_pronunciation": "Play pronunciation",
   "pronunciation": "Pronunciation",
   "pronunciation_lookup_failed": "Pronunciation lookup failed.",

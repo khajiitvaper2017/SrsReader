@@ -5,7 +5,13 @@ import type { preparePronunciation } from "@/audio/prepare";
 import type { LookupWord } from "@/dictionaries/model";
 import type { Settings } from "@/settings/model";
 import { t } from "@/shared/i18n/i18n";
-import { ChevronDown, ChevronUp, ExternalLink, Volume2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Speech,
+  Volume2,
+} from "lucide-react";
 import { useState } from "react";
 
 function recordingProvider(source: AudioInfo) {
@@ -17,6 +23,7 @@ function recordingProvider(source: AudioInfo) {
 export function AudioButton({
   word,
   form,
+  followingForm,
   sentence,
   noteId,
   cardId,
@@ -30,6 +37,9 @@ export function AudioButton({
 ) & {
   /** Additional recording-search form and word TTS text; retains the original word identity. */
   form?: string;
+  /** A form such as the plural, played after the word's recording when one exists. */
+  followingForm?: string;
+  /** Plays this sentence instead of the word; shown with a speech icon. */
   sentence?: string;
   noteId?: string;
   cardId?: string;
@@ -55,6 +65,7 @@ export function AudioButton({
   } = usePronunciation({
     word,
     form,
+    followingForm,
     sentence,
     noteId,
     cardId,
@@ -76,7 +87,11 @@ export function AudioButton({
       providers.add(provider);
     }
   }
-  const speaker = <Volume2 aria-hidden size={16} />;
+  const speaker = sentence ? (
+    <Speech aria-hidden size={16} />
+  ) : (
+    <Volume2 aria-hidden size={16} />
+  );
   const recordingItem = (source: AudioInfo) => (
     <Group key={source.url} gap={0} wrap="nowrap" role="presentation">
       <Menu.Item

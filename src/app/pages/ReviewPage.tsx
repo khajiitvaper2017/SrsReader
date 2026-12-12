@@ -37,6 +37,8 @@ import {
   Text,
 } from "@mantine/core";
 import { AudioButton } from "@/audio/components/AudioButton";
+import { playBlob } from "@/audio/playback";
+import { playsPlural } from "@/audio/preferences";
 import { FrequencyBadge } from "@/dictionaries/components/FrequencyBadge";
 import type { Settings } from "@/settings/model";
 import { number, t } from "@/shared/i18n/i18n";
@@ -254,12 +256,13 @@ export function ReviewPage({
     }
     if (bindings.translation !== undefined)
       fields[bindings.translation] = escapeHtml(translationText);
+    // The header plays this sentence's recording next to the word audio.
     if (context && bindings.sentenceAudio !== undefined)
-      fields[bindings.sentenceAudio] = sentenceAudio?.media
-        ? `[sound:${sentenceAudio.media.name}]`
-        : "";
+      fields[bindings.sentenceAudio] = "";
     return { ...queue!.document!, note: { ...queue!.document!.note, fields } };
-  }, [queue?.document, context, translationText, sentenceAudio?.media]);
+  }, [queue?.document, context, translationText]);
+  const sentenceRecording =
+    context && revealed ? sentenceAudio?.media?.blob : undefined;
   async function useSelectedAnswer(text: string) {
     if (!word || !revealed || savingAnswer) return;
     setSelection(undefined);
@@ -614,11 +617,24 @@ export function ReviewPage({
                             noteId={word.noteId}
                             cardId={word.id}
                             word={{ ...word, id: word.wordId }}
+                            followingForm={
+                              revealed && playsPlural(settings, word.language)
+                                ? queue?.document?.study?.plural
+                                : undefined
+                            }
                             settings={settings}
                             onError={setError}
                             prepareRecording={preload.loadAudio}
                           />
                         </>
+                      )}
+                      {sentenceRecording && (
+                        <AudioButton
+                          recording={sentenceRecording}
+                          sentence={context?.sentence}
+                          settings={settings}
+                          onError={setError}
+                        />
                       )}
                       {contexts.length > 1 && (
                         <ActionIcon
@@ -648,7 +664,17 @@ export function ReviewPage({
                     onError={setError}
                     onLookup={openLookup}
                     onGesture={handleGesture}
-                    onAutoplayFallback={() => void playAudio(undefined, true)}
+                    onAutoplayFallback={() => {
+                      // The answer side starts with the sentence recording, as
+                      // it did when the card itself held it.
+                      if (sentenceRecording)
+                        void playBlob(
+                          sentenceRecording,
+                          settings.normalizeAudio,
+                          true,
+                        ).catch(() => {});
+                      else void playAudio(undefined, true);
+                    }}
                     onSelectionChange={setSelection}
                   />
                 </Stack>

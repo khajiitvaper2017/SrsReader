@@ -21,6 +21,10 @@ import {
   importedFrequencyCoverage,
 } from "../src/srs/frequency-headword";
 import { parseConllu, udpipeInput } from "../src/languages/conllu";
+import {
+  germanCompoundEtymology,
+  germanEtymologyParts,
+} from "../src/dictionaries/etymology";
 
 import { cardEncounterKey } from "../src/cards/encounter-key";
 import { stateOf, stateForEncounter } from "../src/vocabulary/state";
@@ -932,4 +936,124 @@ test("K.O.-Tropfen is looked up as the dictionary's K.-o.-Tropfen", () => {
     "k.-o.-tropfen",
   );
   expect(joinedGermanCompound("Ober-Bürgermeister")).toBe("Oberbürgermeister");
+});
+
+test("Wiktionary etymologies name compound parts in spelling order", () => {
+  const parts = (text: string, lemma: string) =>
+    germanEtymologyParts(text, lemma)?.map(({ term, affix }) =>
+      affix ? `(${term})` : term,
+    );
+  expect(
+    parts(
+      "Determinativkompositum aus den Substantiven Verhör und Raum",
+      "Verhörraum",
+    ),
+  ).toEqual(["Verhör", "Raum"]);
+  expect(parts("ent- + tarnen", "enttarnen")).toEqual(["(ent-)", "tarnen"]);
+  expect(
+    parts(
+      "Compound of Verhör (“interrogation”) +\u200e Raum (“room”).",
+      "Verhörraum",
+    ),
+  ).toEqual(["Verhör", "Raum"]);
+  expect(
+    parts(
+      "Determinativkompositum aus dem Stamm des Verbs schwimmen und dem Substantiv Bad",
+      "Schwimmbad",
+    ),
+  ).toEqual(["schwimmen", "Bad"]);
+  expect(
+    parts(
+      "Determinativkompositum aus den Substantiven Liebe und Brief sowie dem Fugenelement -s",
+      "Liebesbrief",
+    ),
+  ).toEqual(["Liebe", "Brief", "(-s)"]);
+  expect(parts("Liebe + -s- + Brief", "Liebesbrief")).toEqual([
+    "Liebe",
+    "(-s-)",
+    "Brief",
+  ]);
+  expect(
+    parts(
+      "Determinativkompositum (Zusammensetzung) aus den Substantiven Mensch und Sprache sowie dem Fugenelement -en",
+      "Menschensprache",
+    ),
+  ).toEqual(["Mensch", "Sprache", "(-en)"]);
+  expect(
+    parts(
+      "strukturell: Derivation (Ableitung) zum Verb stürmen mit dem Derivatem (Ableitungsmorphem) er-",
+      "erstürmen",
+    ),
+  ).toEqual(["(er-)", "stürmen"]);
+  expect(
+    parts(
+      "gebildet aus der Partikel zu als Verbzusatz und dem Verb liefern",
+      "zuliefern",
+    ),
+  ).toEqual(["(zu)", "liefern"]);
+  expect(
+    parts(
+      "Ableitung (Motion, Movierung) des Femininums aus der männlichen Form Planer mit dem Derivatem (Ableitungsmorphem) -in",
+      "Planerin",
+    ),
+  ).toEqual(["Planer", "(-in)"]);
+  expect(
+    parts(
+      "Determinativkompositum aus dem Stamm „Pfarr“ des Substantivs Pfarre und dem Substantiv Gemeinde",
+      "Pfarrgemeinde",
+    ),
+  ).toEqual(["Pfarre", "Gemeinde"]);
+  expect(
+    parts(
+      "From Middle High German persōnlīcheit. By surface analysis, persönlich + -keit.",
+      "Persönlichkeit",
+    ),
+  ).toEqual(["persönlich", "(-keit)"]);
+  expect(parts("From ver + sorgen.", "versorgen")).toEqual(["(ver)", "sorgen"]);
+  expect(parts("Seide + -en", "seiden")).toEqual(["Seide", "(-en)"]);
+  expect(parts("Zauber + -er", "Zauberer")).toEqual(["Zauber", "(-er)"]);
+  expect(
+    parts(
+      "Determinativkompositum aus den Substantiven Trumm und Bild sowie dem Fugenelement -er (plus Umlaut)",
+      "Trümmerbild",
+    ),
+  ).toEqual(["Trumm", "Bild", "(-er)"]);
+  // Kundgebung is kundgeben + -ung, not kund + geben.
+  expect(parts("From kundgeben, kund + geben.", "Kundgebung")).toBeUndefined();
+  // Historical sources and unrelated words are not parts.
+  expect(
+    parts("From Middle High German verhœren + rūm", "Verhörraum"),
+  ).toBeUndefined();
+  expect(parts("Haus + Tür", "Verhörraum")).toBeUndefined();
+  expect(parts("Ableitung zum Verb verhören", "Verhör")).toBeUndefined();
+});
+
+test("compound parts come from the structured Etymology section", () => {
+  const meanings = [
+    {
+      definitions: [
+        {
+          type: "structured-content",
+          content: [
+            {
+              tag: "details",
+              data: { content: "details-entry-Etymology" },
+              content: [
+                { tag: "summary", content: "Etymologie" },
+                {
+                  tag: "div",
+                  data: { content: "Etymology-content" },
+                  content:
+                    "Determinativkompositum aus den Substantiven Verhör und Raum",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ] as Pick<Meaning, "definitions">[];
+  expect(
+    germanCompoundEtymology(meanings, "Verhörraum")?.map(({ term }) => term),
+  ).toEqual(["Verhör", "Raum"]);
 });

@@ -175,6 +175,7 @@ export async function playBlob(
   gain.gain.value = normalize ? prepared.gain : 1;
   source.connect(gain);
   gain.connect(context.destination);
+  const ended = Promise.withResolvers<void>();
   source.onended = () => {
     source.disconnect();
     gain.disconnect();
@@ -182,8 +183,11 @@ export async function playBlob(
       currentSource = undefined;
       currentGain = undefined;
     }
+    ended.resolve();
   };
   source.start();
   currentSource = source;
   currentGain = gain;
+  /** Settles when the recording plays to the end; stopping leaves it pending. */
+  return { ended: ended.promise };
 }

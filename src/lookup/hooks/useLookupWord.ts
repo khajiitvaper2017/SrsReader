@@ -32,6 +32,7 @@ import {
   type WordWithCards,
   type Vocabulary,
 } from "@/vocabulary/model";
+import { germanCompoundEtymology } from "@/dictionaries/etymology";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ContentScriptContext } from "wxt/utils/content-script-context";
 
@@ -167,11 +168,26 @@ export function useLookupWord({
     term;
   const showCompoundParts =
     unparsed || page.showCompoundParts || matchedMarkedCompound;
-  const [compoundParts, setCompoundParts] = useState<string[]>([]);
+  // A dictionary etymology names the parts of any word with certainty.
+  const etymologyParts = useMemo(
+    () =>
+      settings.studyLanguage === "de" && word && compoundTerm === word.lemma
+        ? germanCompoundEtymology(word.meanings, word.lemma)?.map(
+            ({ term }) => term,
+          )
+        : undefined,
+    [settings.studyLanguage, word, compoundTerm],
+  );
+  const [splitParts, setCompoundParts] = useState<string[]>([]);
+  const compoundParts = etymologyParts ?? splitParts;
   useEffect(() => {
     let alive = true;
     setCompoundParts([]);
-    if (showCompoundParts && settings.studyLanguage === "de") {
+    if (
+      !etymologyParts &&
+      showCompoundParts &&
+      settings.studyLanguage === "de"
+    ) {
       void dictionariesClient({
         action: "germanCompoundParts",
         term: compoundTerm,
@@ -184,7 +200,12 @@ export function useLookupWord({
     return () => {
       alive = false;
     };
-  }, [compoundTerm, showCompoundParts, settings.studyLanguage]);
+  }, [
+    compoundTerm,
+    showCompoundParts,
+    settings.studyLanguage,
+    !!etymologyParts,
+  ]);
   function openLookup(next: LookupPage) {
     onLookup(next, {
       selected,

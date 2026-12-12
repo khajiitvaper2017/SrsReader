@@ -13,6 +13,8 @@
 - For focused checks, connect Playwright to `http://127.0.0.1:9223`. If it is not running, start it with `pnpm test:browser`.
 - Reuse `.test-browser/profile/` and its installed German and Czech dictionaries. Do not reset the profile, repeat setup, or reimport dictionaries for routine checks.
 - The launcher uses the existing Chromium build. After a necessary rebuild, reload the extension or restart the launcher once after the related edits. Keep saved data intact. Do not restart for every small tweak or screenshot.
+- The saved profile is signed into the owner's Google Drive sync. Use it only for read-only checks.
+- For any check that writes cards, reviews, settings, or vocabulary, or needs Czech, use the sandbox: a ready, signed-out profile with German and Czech dictionaries. `pnpm test:sandbox` starts a fresh copy on `http://127.0.0.1:9224`. Scripts call `launchSandbox()` from `e2e/sandbox.ts` for a private copy that `close()` deletes. Do not build profiles from scratch or reimport dictionaries per check. `pnpm test:sandbox --rebuild` downloads the dictionaries again.
 - Keep `pnpm test:e2e` isolated from this saved profile. Run only the checks needed for the change, not the full suite each time.
 - If no browser executable is available, run `pnpm exec playwright install chromium` or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to an existing Chromium executable.
 

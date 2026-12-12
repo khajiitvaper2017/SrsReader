@@ -37,6 +37,11 @@
 .dictionary-content li::marker {
   color: var(--mantine-color-anchor);
 }
+/* Sense labels are not part of the meaning; keep them out of text selected
+   as a short answer or a lookup. */
+.dictionary-content [data-sc-content="tags"] {
+  user-select: none;
+}
 .dictionary-content [data-sc-content="tags"] span {
   color: var(--mantine-primary-color-light-color);
   background: var(--mantine-primary-color-light);
