@@ -1,4 +1,8 @@
-import { meaningTags, type Meaning } from "@/dictionaries/model";
+import {
+  meaningTags,
+  type LookupWord,
+  type Meaning,
+} from "@/dictionaries/model";
 
 export const tagFeatures = new Map<string, [string, string[]]>(
   [
@@ -66,4 +70,19 @@ export function dictionaryTagValues(
       ),
     ),
   ];
+}
+
+const obsoleteTag = /^(?:veraltet|obsolete|archaic)$/iu;
+
+/** Whether every sense of a word that names its part of speech is obsolete. */
+export function obsoleteOnly(word: Pick<LookupWord, "meanings">) {
+  const senses = word.meanings.filter(
+    (meaning) => dictionaryTagValues([meaning], "UPOS").length,
+  );
+  return (
+    senses.length > 0 &&
+    senses.every((meaning) =>
+      meaningTags(meaning).some((tag) => obsoleteTag.test(tag)),
+    )
+  );
 }

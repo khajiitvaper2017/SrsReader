@@ -86,10 +86,11 @@ function teachableParts(lemma: string, settings: Settings) {
 }
 
 /**
- * The part's card, adding it to the Mined deck when the word has none.
- * A word marked known needs no card and never holds a compound back.
+ * The part's card, adding it to the Mined deck when the word has none and
+ * `create` is set. A word marked known needs no card and never holds a
+ * compound back.
  */
-async function partCard(part: LookupWord, buriedUntil?: number) {
+async function partCard(part: LookupWord, buriedUntil?: number, create = true) {
   const [existing, word] = await Promise.all([
     getWordCards(part.id),
     db.vocabulary.get(part.id),
@@ -100,6 +101,7 @@ async function partCard(part: LookupWord, buriedUntil?: number) {
       existing.find((card) => card.schedule && card.schedule.state !== 0) ??
       existing[0]!
     );
+  if (!create) return null;
   const card = await srsWrite(async () => {
     const saved = await mine(await snapshot(part), undefined, "review");
     const card = await db.cards.get(saved.linkedCards[0]?.id ?? "");
@@ -129,64 +131,86 @@ async function introducedBefore(card: Card, start: number) {
     .first());
 }
 
-/**
- * Before a German compound is introduced, teaches the words it is made of,
- * like siblings: the compound is left out of the queue until each part was
- * first answered on an earlier study day, and the parts take its place, so
- * every queue load today keeps them first. Parts without a card are added
- * to the Mined deck. Only the cards the page can show before its next queue
- * load are checked.
- */
-export async function teachCompoundPartsFirst(
-  queue: { words: QueueEntry[]; fresh: number },
+/** Whether a compound waits for its parts, and its parts ready to show now. */
+async function compoundTeaching(
+  compound: QueueEntry,
   settings: Settings,
   now: number,
-  currentCardId?: string,
+  start: number,
+  create: boolean,
+): Promise<{ held: boolean; parts: QueueEntry[] }> {
+  let held = false;
+  const parts: QueueEntry[] = [];
+  for (const part of await teachableParts(compound.lemma, settings)) {
+    const card = await partCard(part, undefined, create);
+    // Without `create`, a missing part stands in for the compound, which
+    // keeps its place: the part it becomes takes one new-card slot as well.
+    if (!card || (await introducedBefore(card, start))) continue;
+    held = true;
+    if (card.schedule?.state === 0 && (card.buriedUntil ?? 0) <= now)
+      parts.push(
+        queueEntry(card, {
+          wordId: part.id,
+          lemma: part.lemma,
+          reading: part.reading,
+          known: false,
+        }),
+      );
+  }
+  return { held, parts };
+}
+
+/**
+ * Before a German compound is introduced, teaches the words it is made of,
+ * like siblings: the compound is left out of the new cards until each part
+ * was first answered on an earlier study day, and the parts take its place.
+ * Runs on the ordered new cards before the queue takes them, so other new
+ * cards fill the slots of compounds that wait and the queue's counts, limits
+ * and learn-ahead see only cards it can show. Walks the new cards in order
+ * until `wanted` are kept; later ones are returned unchecked.
+ *
+ * With `create`, parts without a card are added to the Mined deck. Without
+ * it nothing is written, for counts such as the deck list.
+ */
+export async function teachCompoundPartsFirst(
+  orderedNew: QueueEntry[],
+  wanted: number,
+  settings: Settings,
+  now: number,
+  {
+    currentCardId,
+    create = true,
+  }: { currentCardId?: string; create?: boolean } = {},
 ) {
   const start = dayStart(
     studyDay(now, settings.rolloverHour),
     settings.rolloverHour,
   );
-  const checked = new Set<string>();
-  for (let round = 0; round < 8; round++) {
-    const compound = queue.words
-      .slice(0, 3)
-      .find(
-        (word) =>
-          word.card?.state === 0 &&
-          word.id !== currentCardId &&
-          !checked.has(word.id),
-      );
-    if (!compound) return;
-    checked.add(compound.id);
-    const parts = await teachableParts(compound.lemma, settings);
-    let waiting = false;
-    const ready = new Map<string, QueueEntry>();
-    for (const part of parts) {
-      const card = await partCard(part);
-      if (!card || (await introducedBefore(card, start))) continue;
-      waiting = true;
-      if (card.schedule?.state === 0 && (card.buriedUntil ?? 0) <= now)
-        ready.set(
-          card.id,
-          queueEntry(card, {
-            wordId: part.id,
-            lemma: part.lemma,
-            reading: part.reading,
-            known: false,
-          }),
-        );
+  const kept: QueueEntry[] = [];
+  const placed = new Set<string>();
+  let index = 0;
+  for (; index < orderedNew.length && kept.length < wanted; index++) {
+    const word = orderedNew[index]!;
+    if (placed.has(word.id)) continue;
+    const teaching =
+      word.id === currentCardId
+        ? undefined
+        : await compoundTeaching(word, settings, now, start, create);
+    if (!teaching?.held) {
+      kept.push(word);
+      placed.add(word.id);
+      continue;
     }
-    if (!waiting) continue;
-    // Keep queued parts in order. For parts from another deck we already
-    // have the card and word, so there is no need to reload the collection.
-    const queued = queue.words.filter((word) => ready.has(word.id));
-    const words = queue.words.filter((word) => !ready.has(word.id));
-    for (const word of queued) ready.delete(word.id);
-    words.splice(words.indexOf(compound), 1, ...queued, ...ready.values());
-    queue.words = words;
-    queue.fresh += ready.size - 1;
+    for (const part of teaching.parts)
+      if (!placed.has(part.id)) {
+        kept.push(part);
+        placed.add(part.id);
+      }
   }
+  return [
+    ...kept,
+    ...orderedNew.slice(index).filter((word) => !placed.has(word.id)),
+  ];
 }
 
 const cursorKey = "compound-parts-cursor:de";

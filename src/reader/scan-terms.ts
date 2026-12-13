@@ -3,6 +3,7 @@ import { lookupMany, type DictionaryLookupTiming } from "@/dictionaries/lookup";
 import type { Vocabulary } from "@/vocabulary/model";
 import type { Occurrence, SurfaceAnalysis } from "@/languages/analysis";
 import { folded, normalize } from "@/languages/text";
+import { takesAbbreviationPeriod } from "@/reader/dotted-terms";
 import type { germanContext, ScanToken } from "@/reader/german-context";
 
 export type CompoundPart = {
@@ -90,30 +91,14 @@ export async function lookupScanTerms(
   for (const join of joins) join.apply();
   for (const [candidate, dotted] of dottedTerms) {
     if (candidate.hint) continue;
-    // Prefer an ordinary attested word over an incidental abbreviation
-    // at a sentence boundary ("zu tun." is not short for "tunesisch").
     if (
-      candidate.sentenceFinal &&
-      matches
-        .get(normalize(candidate.term))
-        ?.words.some(
-          (w) =>
-            w.lemma === candidate.term ||
-            w.forms.some((f) => /plural|singular|participle/u.test(f)),
-        )
-    )
-      continue;
-    if (
-      !matches
-        .get(normalize(dotted))
-        ?.words.some(
-          (word) =>
-            word.meanings.length &&
-            (folded(word.lemma, language) === folded(dotted, language) ||
-              word.forms.some((form) =>
-                /^(?:abbreviation|abkürzung)$/iu.test(form),
-              )),
-        )
+      !takesAbbreviationPeriod(
+        candidate.term,
+        !!candidate.sentenceFinal,
+        matches.get(normalize(candidate.term))?.words,
+        matches.get(normalize(dotted))?.words,
+        language,
+      )
     )
       continue;
     candidate.term = dotted;

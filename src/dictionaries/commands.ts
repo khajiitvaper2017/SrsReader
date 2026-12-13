@@ -58,7 +58,9 @@ async function execute(request: Request, settings: Settings) {
       const words = result.words.filter((word) =>
         wordMatchesGrammar(word, result.grammar),
       );
-      if (words.length) {
+      // The reader already colored a word it ranked; recoloring it from this
+      // lookup could only make the two disagree.
+      if (words.length && !request.occurrence?.ranked) {
         const encounterKey = cardEncounterKey({
           context: { surface: request.term, language: request.language },
           ...(result.grammar

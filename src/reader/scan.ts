@@ -10,7 +10,7 @@ import {
 import { lookup } from "@/dictionaries/resolve";
 import { isOnlineDictionary } from "@/dictionaries/online";
 import { listDictionaries } from "@/dictionaries/storage";
-import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
+import { dictionaryTagValues, obsoleteOnly } from "@/dictionaries/grammar-tags";
 import { followsGermanTitle } from "@/dictionaries/german-compounds";
 import { rankGermanWords } from "@/dictionaries/german-ranking";
 import {
@@ -35,6 +35,7 @@ import {
   germanInitialAbbreviations,
   spacedGermanAbbreviation,
   germanSuspendedLists,
+  germanSuspendedStarts,
   hasGermanSuspensionHyphen,
   joinedGermanCompound,
   normalize,
@@ -48,6 +49,7 @@ import {
   type Candidate,
   type CompoundPart,
 } from "@/reader/scan-terms";
+import { periodEndsSentence } from "@/reader/dotted-terms";
 import { getWords } from "@/vocabulary/storage";
 import { readingWordState, type ReadingWordState } from "@/vocabulary/state";
 import { getSettings } from "@/settings/store";
@@ -147,6 +149,9 @@ export async function scanTexts(
     dictionaries.length > 0;
   const suspendedLists = texts.map((text) =>
     splitGerman && /[-‐‑]/u.test(text) ? [...germanSuspendedLists(text)] : [],
+  );
+  const suspendedStarts = texts.map((text) =>
+    splitGerman && /[-‐‑]/u.test(text) ? [...germanSuspendedStarts(text)] : [],
   );
   const graphemes = new Intl.Segmenter(language, { granularity: "grapheme" });
   const firsts = new Set<string>();
@@ -302,12 +307,11 @@ export async function scanTexts(
           text[candidate.end] === "." &&
           /^[\p{L}\p{M}]+$/u.test(candidate.term)
         ) {
+          // Parsed and unparsed text alike: UDPipe can keep the period
+          // with an abbreviation, so its analysis does not settle this.
           if (
-            localWords &&
             candidate.term.length > 1 &&
-            /^(?:$|[”»“"’)]*(?:\s*$|\s+\p{Lu}))/u.test(
-              text.slice(candidate.end + 1),
-            )
+            periodEndsSentence(text, candidate.end)
           )
             candidate.sentenceFinal = true;
           dottedTerms.set(candidate, candidate.term + ".");
@@ -368,6 +372,7 @@ export async function scanTexts(
             normalize(candidate.term),
           ),
           ...suspendedLists.flatMap((lists) => lists.map((list) => list[2]!)),
+          ...suspendedStarts.flatMap((lists) => lists.map((list) => list[1]!)),
         ]),
       ],
       timing,
@@ -384,9 +389,39 @@ export async function scanTexts(
         for (const stem of germanHyphenatedCompounds(list[1]!))
           sharedEnds.set(list.index + stem.index, tail.term);
       }
+      // "-politik" after "Geldtheorie und" starts with Geld.
+      const sharedStarts = new Map<number, string>();
+      for (const list of suspendedStarts[index]!) {
+        const parts = splits.get(list[1]!);
+        if (!parts || parts.length < 2) continue;
+        const head = list[1]!.slice(0, parts.at(-1)!.start);
+        for (const tail of list[2]!.matchAll(/[-‐‑]\p{Ll}/gu))
+          sharedStarts.set(list.index + list[1]!.length + tail.index, head);
+      }
       const markedSplits: Candidate[] = [];
       const replacements = new Map<Candidate, Candidate[]>();
       for (const candidate of candidates) {
+        const head = sharedStarts.get(candidate.start);
+        if (head && /^[-‐‑]\p{Ll}/u.test(candidate.term)) {
+          const tail = candidate.term.slice(1);
+          const term = tail[0]!.toLocaleUpperCase("de") + tail.slice(1);
+          partTerms.add(term);
+          markedSplits.push(candidate);
+          replacements.set(candidate, [
+            {
+              term,
+              start: candidate.start + 1,
+              end: candidate.end,
+              compoundPart: {
+                before: 1,
+                after: 0,
+                occurrence: candidate.analysis?.occurrence,
+                headword: head + tail,
+              },
+            },
+          ]);
+          continue;
+        }
         // The same spelling can also occur as a protected name in this batch.
         if (!splitTerms.has(candidate)) continue;
         const written = normalize(candidate.term);
@@ -598,10 +633,14 @@ export async function scanTexts(
       );
       const partsOfSpeech = candidate.analysis?.partsOfSpeech;
       if (partsOfSpeech?.length) {
+        // Parsers also guess rare readings ("Nein," as the imperative of
+        // "neinen"), so an obsolete word does not win on the tag alone.
         const preferred = words.findIndex((word) => {
           const tags = dictionaryTagValues(word.meanings, "UPOS");
           return (
-            !tags.length || tags.some((tag) => partsOfSpeech.includes(tag))
+            !tags.length ||
+            (tags.some((tag) => partsOfSpeech.includes(tag)) &&
+              !obsoleteOnly(word))
           );
         });
         if (preferred > 0) words.unshift(...words.splice(preferred, 1));
@@ -640,11 +679,15 @@ export async function scanTexts(
           settings.rolloverHour,
         ),
       }));
+      const occurrence =
+        candidate.analysis?.occurrence ?? candidate.hint?.occurrence;
       spans.push({
         ...match,
         term: candidate.term,
-        occurrence:
-          candidate.analysis?.occurrence ?? candidate.hint?.occurrence,
+        occurrence: occurrence && {
+          ...occurrence,
+          ranked: words.slice(0, 200).map((w) => w.id),
+        },
         compoundPart: candidate.compoundPart,
         ids: words.map((w) => w.id),
         candidates: wordCandidates,

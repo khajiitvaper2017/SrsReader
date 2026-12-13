@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.2 (2026-12-13)
+
+### Changes
+
+- German shorthand lists that share the start of a word are understood. In _Geldtheorie und -politik_, the reader shows _-politik_ as part of _Geldpolitik_.
+
+### Fixes
+
+- Study no longer says "No reviews due" while the deck list shows new cards waiting. A German compound held back until you learn its parts now gives its place to another new card. Learning and relearning cards can be reviewed early again when nothing else is ready, and the deck list counts only cards you can actually study.
+- A word's color in the reader always matches the word its popup shows. Before, _Nein_ could be colored as an unknown, obsolete verb while the popup showed the _nein_ you had mastered.
+- German verb cards list each form once, for example _erhält_ instead of _erhält / er/sie/es erhält_.
+- German reading fixes:
+  - _die Musik._ at the end of a sentence is the noun, not an abbreviation of _musikalisch_.
+  - Present participles such as _reichend_ link to their verb, and _ihr_ in _könnt ihr_ is no longer read as _sie_.
+  - In _habe ich das Geld beisammen_, _habe_ is no longer linked to a later verb.
+  - _nicht sehen zu müssen_ is no longer read as _zusehen_, and _empfunden zu haben_ is no longer the idiom _zu haben_.
+  - Footnote numbers attached to a word, as in _etabliert.1_, no longer hide the word.
+
 ## 0.4.1 (2026-12-12)
 
 ### Fixes

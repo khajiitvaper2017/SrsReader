@@ -296,6 +296,16 @@ export async function lookup(
     if (germanNoun) result.words.unshift(fallback);
     else result.words.push(fallback);
   }
+  // A scanned word keeps the reader's ranking, so its color and its popup
+  // name the same word. Words the reader did not have (online) follow.
+  const ranked = occurrence?.ranked;
+  if (ranked?.length) {
+    const order = new Map(ranked.map((id, index) => [id, index]));
+    result.words.sort(
+      (a, b) =>
+        (order.get(a.id) ?? ranked.length) - (order.get(b.id) ?? ranked.length),
+    );
+  }
   if (result.words.length) result.unresolved = [];
   return result;
 }

@@ -253,7 +253,11 @@ export function useLookupWord({
   }, [word?.id]);
   useEffect(() => {
     let alive = true;
-    const show = (lookup: LookupResult, contextual = false) => {
+    const show = (
+      lookup: LookupResult,
+      contextual = false,
+      occurrence = page.occurrence,
+    ) => {
       if (!alive) return;
       setResult(lookup);
       setError(lookup.warning || "");
@@ -265,6 +269,8 @@ export function useLookupWord({
                 word.id ===
                 (chosen.current ?? (contextual ? undefined : current)),
             ) ||
+            // The word the reader colored this occurrence by.
+            lookup.words.find((word) => word.id === occurrence?.ranked?.[0]) ||
             lookup.words.find((word) =>
               wordMatchesGrammar(word, lookup.grammar),
             ) ||
@@ -337,7 +343,7 @@ export function useLookupWord({
             },
             occurrence: span.occurrence,
           });
-          show(contextual, true);
+          show(contextual, true, span.occurrence);
         })().catch((error) =>
           console.warn("SrsReader: sentence lookup failed", error),
         );

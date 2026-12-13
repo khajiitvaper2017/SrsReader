@@ -17,6 +17,9 @@ export const occurrenceSchema = z
     start: z.number().int().nonnegative(),
     end: z.number().int().positive(),
     phrases: z.array(z.string().max(1000)).optional(),
+    // The reader's ranking of the word's dictionary candidates. A lookup of
+    // a scanned word keeps it, so the word's color and popup always agree.
+    ranked: z.array(z.string().max(1000)).max(200).optional(),
   })
   .refine(({ key, local }) => (local ? key.length === 36 : key.length === 64));
 export type Occurrence = z.infer<typeof occurrenceSchema>;
@@ -102,7 +105,9 @@ function predicateOf(
     if (seen?.has(token.id) || /^VM/u.test(token.xpos)) break;
     (seen ??= new Set()).add(token.id);
     const parent = byId.get(token.head);
-    if (!parent) break;
+    // An auxiliary never depends on a finite verb, so the parser mislabeled
+    // a main verb ("habe ich einmal das Geld beisammen").
+    if (!parent || parent.feats.VerbForm === "Fin") break;
     if (!/^(VERB|AUX)$/u.test(parent.upos)) {
       // In a past copular clause, auxiliaries attach to the nominal predicate.
       const copula = copulas.get(parent.id);
@@ -406,6 +411,14 @@ export function normalizeTokens(
         token.upos === "NOUN" || token.upos === "PROPN"
           ? determiners.get(token.id)
           : undefined;
+      // HDT can lemmatize "könnt ihr" as sie. A nominative ihr is always the
+      // second person plural; only dative ihr ("gib ihr") is sie.
+      if (
+        language === "de" &&
+        /^ihr$/iu.test(form) &&
+        token.feats.Case === "Nom"
+      )
+        lemma = "ihr";
       // German nouns are capitalized even where the text, such as automatic subtitles, is not.
       if (language === "de" && token.upos === "NOUN" && /^\p{Ll}/u.test(lemma))
         lemma = lemma[0]!.toLocaleUpperCase("de") + lemma.slice(1);

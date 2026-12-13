@@ -42,6 +42,13 @@ export const germanSuspendedLists = (text: string) =>
     /(?<![\p{L}\p{M}\p{N}])((?:\p{L}[\p{L}\p{M}]*[-‐‑],[^\S\u2029]*)*\p{L}[\p{L}\p{M}]*[-‐‑])[^\S\u2029]+(?:und|oder|sowie)[^\S\u2029]+(\p{Lu}[\p{L}\p{M}]+)(?![\p{L}\p{M}\p{N}-])/gu,
   );
 
+// "Geldtheorie und -politik", "Geldtheorie, -politik und -geschichte": the
+// hyphenated words share the start of the first compound.
+export const germanSuspendedStarts = (text: string) =>
+  text.matchAll(
+    /(?<![\p{L}\p{M}\p{N}-])(\p{Lu}[\p{L}\p{M}]+)((?:,[^\S\u2029]*[-‐‑]\p{Ll}[\p{L}\p{M}]*)*[^\S\u2029]+(?:und|oder|sowie)[^\S\u2029]+[-‐‑]\p{Ll}[\p{L}\p{M}]*)(?![\p{L}\p{M}\p{N}-])/gu,
+  );
+
 export const germanInitialAbbreviations = (text: string) =>
   text.matchAll(
     /(?<![\p{L}\p{M}\p{N}.])(?:\p{L}\.[^\S\r\n\u2029]*)+\p{L}\.(?![\p{L}\p{M}\p{N}.])/gu,
@@ -51,8 +58,20 @@ export const spacedGermanAbbreviation = (term: string) =>
   [...term.matchAll(/\p{L}\./gu)].map(([initial]) => initial).join(" ");
 
 // Leave dotted initials, decimals and address prefixes intact.
+// A period glued to the next sentence ("Mia.Der") or to a footnote number
+// ("etabliert.1").
 const germanGluedPeriod =
-  /(?<![\p{L}\p{M}\p{N}_.@/-])(?![Ww]{3}\.)([\p{L}\p{M}]{2,})\.(?=\p{Lu}\p{M}*\p{Ll})/gu;
+  /(?<![\p{L}\p{M}\p{N}_.@/-])(?![Ww]{3}\.)([\p{L}\p{M}]{2,})\.(?=\p{Lu}\p{M}*\p{Ll}|\d{1,3}(?![\d.,:]))/gu;
+
+/**
+ * A German verb form without the subject pronouns some dictionaries list
+ * with it, so "er/sie/es erhält" and "erhält" are one form.
+ */
+export const withoutGermanSubject = (form: string) =>
+  form.replace(
+    /^(?:ich|du|er|sie|es|wir|ihr)(?:\s*[/,]\s*(?:er|sie|es|wir|ihr))*\s+(?=\S)/u,
+    "",
+  );
 
 export function separateGermanPeriods(
   text: string,

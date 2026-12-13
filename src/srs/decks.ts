@@ -7,6 +7,7 @@ import { db } from "@/platform/database/db";
 import type { Settings } from "@/settings/model";
 import { t } from "@/shared/i18n/i18n";
 import { buildQueue } from "@/srs/queue-policy";
+import { teachCompoundPartsFirst } from "@/srs/compound-parts";
 import { dailyCounts } from "@/srs/workload";
 import { queueEntries } from "@/srs/queue-entries";
 import { deckQueueScope } from "@/srs/deck-queue";
@@ -82,14 +83,25 @@ export async function studyOverview(settings: Settings) {
         await queueEntries(language),
         decks.filter((deck) => deck.language === language),
       );
-      function summary(deckId?: string) {
+      async function summary(deckId?: string) {
         const scope = deckQueueScope(preferences, groups, counts, now, deckId);
+        let fresh = scope.words.filter((word) => word.card!.state === 0);
+        // Count what the study page shows: compounds waiting for their
+        // parts leave their slots to other new cards.
+        if (language === "de")
+          fresh = await teachCompoundPartsFirst(
+            fresh,
+            Math.max(0, scope.settings.newLimit - scope.counts.introduced),
+            scope.settings,
+            now,
+            { create: false },
+          );
         const queue = buildQueue(
           scope.words,
           scope.counts,
           scope.settings,
           now,
-          scope.words.filter((word) => word.card!.state === 0),
+          fresh,
           undefined,
           scope.withinDeckLimit,
         );
@@ -105,21 +117,23 @@ export async function studyOverview(settings: Settings) {
       }
       return {
         language,
-        ...summary(),
+        ...(await summary()),
         mined: {
-          ...summary("mined"),
+          ...(await summary("mined")),
           reviewSettings: preferences.minedReviewSettings[language],
         },
-        decks: groups.decks.map((deck) => ({
-          id: deck.id,
-          name: deck.name,
-          label: deck.label,
-          depth: deck.depth,
-          parentId: deck.parentId,
-          dictionaryId: deck.dictionaryId,
-          reviewSettings: deck.reviewSettings,
-          ...summary(deck.id),
-        })),
+        decks: await Promise.all(
+          groups.decks.map(async (deck) => ({
+            id: deck.id,
+            name: deck.name,
+            label: deck.label,
+            depth: deck.depth,
+            parentId: deck.parentId,
+            dictionaryId: deck.dictionaryId,
+            reviewSettings: deck.reviewSettings,
+            ...(await summary(deck.id)),
+          })),
+        ),
       };
     }),
   );

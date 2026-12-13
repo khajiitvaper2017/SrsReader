@@ -8,7 +8,7 @@ import { meaningsForEncounter } from "@/cards/encounter";
 import { nounArticle } from "@/cards/noun-article";
 import { filterReflexiveSenses } from "@/cards/reflexive-senses";
 import { lookupCardWord } from "@/cards/dictionary-word";
-import { germanReflexiveBase } from "@/languages/text";
+import { germanReflexiveBase, withoutGermanSubject } from "@/languages/text";
 import { readingCardIdentity } from "@/cards/encounter-key";
 import { prepareDictionarySnapshot } from "@/cards/snapshot";
 import { dictionaryDisplay } from "@/dictionaries/display";
@@ -175,7 +175,11 @@ function cardStudyDetails(
                 ) && category.matches(label),
             ),
           )
-          .map((entry) => entry.form),
+          .map((entry) =>
+            kind === "verb" && language === "de"
+              ? withoutGermanSubject(entry.form)
+              : entry.form,
+          ),
       ),
     ];
     if (!forms.length) continue;

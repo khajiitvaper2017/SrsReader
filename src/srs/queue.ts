@@ -62,12 +62,20 @@ export async function reviewQueue(
     newest: (a: QueueEntry, b: QueueEntry) => byCreated(b, a),
     random: byRandom,
   };
-  const orderedNew =
+  let orderedNew =
     (settings.reviewLimit ?? Infinity) > counts.reviews
       ? settings.newGatherOrder === "frequency"
         ? await orderNewWords(newWords, settings)
         : newWords.sort(gatherOrder[settings.newGatherOrder])
       : [];
+  if (language === "de")
+    orderedNew = await teachCompoundPartsFirst(
+      orderedNew,
+      Math.max(0, settings.newLimit - counts.introduced),
+      settings,
+      now,
+      { currentCardId },
+    );
   const queue = buildQueue(
     words,
     counts,
@@ -78,10 +86,7 @@ export async function reviewQueue(
     withinDeckLimit,
     previous,
   );
-  if (language === "de") {
-    await teachCompoundPartsFirst(queue, settings, now, currentCardId);
-    addPartsForReviewedCompounds(settings);
-  }
+  if (language === "de") addPartsForReviewedCompounds(settings);
   // The page passes only the card it shows and has not answered. Keep it while
   // it is still active, even when the rebuilt queue would start elsewhere.
   const current =

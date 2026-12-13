@@ -4,7 +4,7 @@ import {
   type Meaning,
   type LookupWord,
 } from "@/dictionaries/model";
-import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
+import { dictionaryTagValues, obsoleteOnly } from "@/dictionaries/grammar-tags";
 import type { Occurrence } from "@/languages/analysis";
 import { folded, germanCapitals, normalize } from "@/languages/text";
 
@@ -95,7 +95,10 @@ export function rankGermanWords(
         !surfaceWords.some(
           (word) => word.lemma !== parserLemma && fits(word),
         ) &&
-        words.some((word) => word.lemma === parserLemma && fits(word))
+        words.some(
+          (word) =>
+            word.lemma === parserLemma && fits(word) && !obsoleteOnly(word),
+        )
       )
         preferred = parserLemma;
     }
@@ -119,6 +122,19 @@ export function rankGermanWords(
     )
       preferred = parserLemma;
   }
+  // Parsers keep a present participle as its own lemma ("reichend"); when
+  // no dictionary lists it, it is a form of its verb (reichen).
+  if (
+    !preferred &&
+    parserLemma?.endsWith("end") &&
+    !words.some((word) => word.lemma === parserLemma) &&
+    words.some(
+      (word) =>
+        word.lemma === parserLemma.slice(0, -1) &&
+        dictionaryTagValues(word.meanings, "UPOS").includes("VERB"),
+    )
+  )
+    preferred = parserLemma.slice(0, -1);
   if (preferred) {
     const index = words.findIndex((word) => word.lemma === preferred);
     if (index > 0) words.unshift(...words.splice(index, 1));

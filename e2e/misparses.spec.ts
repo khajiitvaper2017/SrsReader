@@ -18,13 +18,19 @@ import { test, expect } from "@playwright/test";
 import { DOMParser } from "linkedom";
 import { displayedWords } from "../src/dictionaries/display";
 import { phraseMatchesPartOfSpeech } from "../src/reader/phrase-matching";
+import {
+  periodEndsSentence,
+  takesAbbreviationPeriod,
+} from "../src/reader/dotted-terms";
 import { ankiFieldText } from "../src/anki/field-text";
 import { germanNounField, nounArticle } from "../src/cards/noun-article";
 import { filterReflexiveSenses } from "../src/cards/reflexive-senses";
 import {
   germanReflexiveBase,
   joinedGermanCompound,
+  germanSuspendedStarts,
   separateGermanPeriods,
+  withoutGermanSubject,
 } from "../src/languages/text";
 import { exampleFormRank, isCompleteExample } from "../src/examples/matching";
 import {
@@ -198,6 +204,160 @@ test("automatic review examples require a complete-looking start and end", () =>
     "2026 war ein gutes Jahr.",
   ])
     expect(isCompleteExample(sentence)).toBe(true);
+});
+
+test("German verb forms listed with their subject are one form", () => {
+  const forms = ["erhält", "er/sie/es erhält", "erhielt", "er/sie/es erhielt"];
+  expect([...new Set(forms.map(withoutGermanSubject))]).toEqual([
+    "erhält",
+    "erhielt",
+  ]);
+  expect(withoutGermanSubject("es regnet")).toBe("regnet");
+  expect(withoutGermanSubject("erhalten")).toBe("erhalten");
+});
+
+test("a parser's verb tag does not pick an obsolete verb for Nein", () => {
+  const word = (lemma: string, tags: string) => ({
+    id: lemma,
+    lemma,
+    reading: "",
+    language: "de",
+    forms: [],
+    meanings: [{ dictionaryId: "wty-de-de", tags } as never],
+  });
+  // UDPipe reads "Nein, es ist alles okay." as the imperative of neinen.
+  const words = [
+    word("nein", "intj"),
+    word("Nein", "n neut"),
+    word("neinen", "V veraltet"),
+  ];
+  expect(
+    rankGermanWords(words, "Nein", words, {
+      parserLemma: "neinen",
+      partsOfSpeech: ["VERB"],
+    })[0]!.lemma,
+  ).toBe("nein");
+});
+
+test("the first paragraphs of Goethe, Kafka and Mises keep their lemmas", () => {
+  const parse = (text: string, rows: string[]) => {
+    const input = udpipeInput(text, "de");
+    let from = 0;
+    const conllu = rows.map((row, index) => {
+      const [form, details] = row.split(" ") as [string, string];
+      const start = input.text.indexOf(form, from);
+      from = start + form.length;
+      return `${index + 1}\t${form}\t${details.replaceAll(";", "\t")}\tTokenRange=${start}:${from}`;
+    });
+    return analysisTerms(
+      parseConllu(conllu.join("\n"), text, input),
+      text,
+      "key",
+      "de",
+    );
+  };
+  // Goethe: HDT lemmatizes "könnt ihr" as sie.
+  const ihr = parse("Was könnt ihr?", [
+    "Was was;PRON;PWS;_;2;obj;_",
+    "könnt können;AUX;VMFIN;VerbForm=Fin;0;root;_",
+    "ihr sie;PRON;PPER;Case=Nom|Person=3;2;nsubj;_",
+    "? ?;PUNCT;$.;_;2;punct;_",
+  ]);
+  expect(ihr.find((span) => span.start === 10)?.terms).toEqual(["ihr"]);
+  // Kafka: "habe" is the main verb, not an auxiliary of the next clause.
+  const habe = parse("habe ich das Geld beisammen, mache ich es.", [
+    "habe haben;AUX;VAFIN;VerbForm=Fin;6;aux;_",
+    "ich ich;PRON;PPER;_;6;nsubj;_",
+    "das der;DET;ART;_;4;det;_",
+    "Geld Geld;NOUN;NN;_;6;obj;_",
+    "beisammen beisammen;ADV;ADV;_;6;advmod;_",
+    ", ,;PUNCT;$,;_;6;punct;_",
+    "mache machen;VERB;VVFIN;VerbForm=Fin;0;root;_",
+  ]);
+  expect(habe.find((span) => span.start === 0)?.terms).toContain("haben");
+  expect(habe.find((span) => span.start === 0)?.terms).not.toContain("machen");
+  // Goethe: a present participle is a form of its verb.
+  const meaning = (tags: string) => [
+    { dictionaryId: "wty-de-en", tags } as never,
+  ];
+  const word = (lemma: string, tags: string) => ({
+    id: lemma,
+    lemma,
+    reading: "",
+    language: "de",
+    forms: [],
+    meanings: meaning(tags),
+  });
+  const reichend = [
+    word("reich", "adj"),
+    word("weich", "adj"),
+    word("reichen", "v"),
+  ];
+  expect(
+    rankGermanWords(reichend, "reichend", reichend, {
+      parserLemma: "reichend",
+      partsOfSpeech: ["ADJ"],
+    })[0]!.lemma,
+  ).toBe("reichen");
+  // Kafka: zu before an infinitive or after a participle is not a phrase.
+  expect(germanFalsePhrase("sehen zu", " müssen, und", "Beine nicht ")).toBe(
+    true,
+  );
+  expect(
+    germanFalsePhrase("zu haben", ", der sich", "Schmerz empfunden "),
+  ).toBe(true);
+  expect(germanFalsePhrase("zu haben", ".", "Karten sind ")).toBe(false);
+  expect(germanFalsePhrase("sah zu", ", wie er", "Er ")).toBe(false);
+  // Mises: "-politik" shares the start of Geldtheorie.
+  expect(
+    [
+      ...germanSuspendedStarts(
+        "ein Hauptwerk der Geldtheorie und -politik begrüßt",
+      ),
+    ].map((list) => [list[1], list[2]]),
+  ).toEqual([["Geldtheorie", " und -politik"]]);
+  expect(
+    [...germanSuspendedStarts("Geldtheorie, -politik und -geschichte")][0]?.[2],
+  ).toBe(", -politik und -geschichte");
+  expect([...germanSuspendedStarts("Geld- und Kreditpolitik")]).toEqual([]);
+  // Mises: a footnote number after a period is not part of the word.
+  expect(separateGermanPeriods("Stimmen etabliert.1 Er", " ")).toBe(
+    "Stimmen etabliert 1 Er",
+  );
+});
+
+test("a noun ending a parsed sentence is not read as an abbreviation", () => {
+  const text = "Ich mag das Essen, die Musik.";
+  const end = text.indexOf("Musik") + "Musik".length;
+  const word = (lemma: string, forms: string[] = []) => ({
+    id: lemma,
+    lemma,
+    reading: "",
+    language: "de",
+    meanings: [{} as never],
+    forms,
+  });
+  const final = periodEndsSentence(text, end);
+  expect(final).toBe(true);
+  expect(
+    takesAbbreviationPeriod(
+      "Musik",
+      final,
+      [word("Musik")],
+      [word("musik.", ["abbreviation"])],
+      "de",
+    ),
+  ).toBe(false);
+  // Mid-sentence, a real abbreviation still takes its period.
+  expect(
+    takesAbbreviationPeriod(
+      "Nr",
+      periodEndsSentence("Haus Nr. 5", 7),
+      undefined,
+      [word("Nr.", ["abbreviation"])],
+      "de",
+    ),
+  ).toBe(true);
 });
 
 test("sentence-ending periods stay outside German word spans", () => {

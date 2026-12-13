@@ -46,6 +46,18 @@ export function germanFalsePhrase(surface: string, tail: string, before = "") {
     /\b(?:in|auf|nach|von|mit|zu|aus|bei)\s+$/iu.test(before)
   )
     return true;
+  // Before an infinitive, zu marks it: "nicht sehen zu müssen" is not zusehen.
+  if (/^\S+\s+zu$/u.test(surface) && /^\s+\p{Ll}+e?n\b/u.test(tail))
+    return true;
+  // After a participle, "empfunden zu haben" is a perfect infinitive, not
+  // the idiom "zu haben" (available).
+  if (
+    /^zu\s+(?:haben|sein)$/u.test(surface) &&
+    /\b(?!(?:waren|wären|sind|seien)\s)(?:ge\p{Ll}+|\p{Ll}+(?:en|iert))\s+$/u.test(
+      before,
+    )
+  )
+    return true;
   // "in der" does not contract to "im". Keep longer idioms like "in der Tat".
   if (/^in\s+(?:der|die|den)$/iu.test(surface)) return true;
   if (
