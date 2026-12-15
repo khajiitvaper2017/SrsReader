@@ -7,7 +7,6 @@ import {
   Select,
   SimpleGrid,
   NumberInput,
-  Progress,
   Stack,
   Switch,
   Text,
@@ -20,7 +19,7 @@ import { t } from "@/shared/i18n/i18n";
 import { srsClient } from "@/srs/client";
 import { rescheduleCards } from "@/srs/optimize";
 import { useSrsSettings } from "@/srs/hooks/useSrsSettings";
-import { SrsProgress } from "@/srs/components/SrsProgress";
+import { TaskAlerts } from "@/shared/ui/TaskAlerts";
 import { fsrsVersionSchema } from "@/srs/fsrs-config";
 import { learningStepsSchema } from "@/srs/preferences";
 import { useState } from "react";
@@ -72,7 +71,7 @@ export function SrsSettings({
   onChange: (patch: Partial<Settings>) => Promise<void>;
   onError: (message: string) => void;
 }) {
-  const { busy, status, bands, setBands, task, prepare, optimize } =
+  const { busy, progress, status, bands, setBands, task, prepare, optimize } =
     useSrsSettings({
       settings,
       onError,
@@ -177,7 +176,7 @@ export function SrsSettings({
           </Group>
         </Stack>
       </Modal>
-      <SrsProgress />
+      <TaskAlerts busy={busy && !progress} />
       <Select
         label={t("srs_algorithm")}
         description={t("rwkv_download_help")}
@@ -267,7 +266,7 @@ export function SrsSettings({
           }}
         />
       )}
-      {settings.algorithm === "rwkv" && status && (
+      {settings.algorithm === "rwkv" && status && !busy && (
         <Text variant="supporting">
           {status.ready
             ? t("rwkv_ready")
@@ -276,25 +275,6 @@ export function SrsSettings({
                 total: status.total,
               })}
         </Text>
-      )}
-      {busy && (
-        <Progress.Root
-          role="progressbar"
-          aria-label={t("rwkv_preparing")}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={
-            status?.total ? (status.processed / status.total) * 100 : undefined
-          }
-        >
-          <Progress.Section
-            withAria={false}
-            value={
-              status?.total ? (status.processed / status.total) * 100 : 100
-            }
-            animated
-          />
-        </Progress.Root>
       )}
       <Accordion multiple>
         <Accordion.Item value="learning">

@@ -36,18 +36,18 @@ export function TaskAlerts({
   busy = false,
   busyLabel,
   progress,
-  error,
-  notice,
-  onDismissError,
-  onDismissNotice,
+  error = "",
+  notice = "",
+  onDismissError = () => {},
+  onDismissNotice = () => {},
 }: {
   busy?: boolean;
   busyLabel?: string;
   progress?: ImportProgress;
-  error: string;
-  notice: string;
-  onDismissError: () => void;
-  onDismissNotice: () => void;
+  error?: string;
+  notice?: string;
+  onDismissError?: () => void;
+  onDismissNotice?: () => void;
 }) {
   const id = useId();
   const [delayedBusy] = useDebouncedValue(busy, 300);

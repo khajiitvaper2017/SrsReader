@@ -22,6 +22,7 @@ import { t } from "@/shared/i18n/i18n";
 import { Logo } from "@/shared/ui/Logo";
 import { PageHeaderContext } from "@/shared/ui/PageHeader";
 import { TaskAlerts } from "@/shared/ui/TaskAlerts";
+import { useSrsProgress } from "@/srs/progress";
 import { useStudyOverview } from "@/srs/hooks/useStudyOverview";
 import { useSync, useSyncLifecycle } from "@/sync/hooks/useSync";
 import {
@@ -95,6 +96,8 @@ export function App() {
   const miningTab = params.get("tab");
   const [settings, setSettings] = useSettings();
   const tasks = useSettingsTask();
+  // Shown by its own alert, so a generic one would repeat it.
+  const srsProgress = useSrsProgress();
   const theme = useMantineTheme();
   const desktop = useMediaQuery(`(min-width: ${theme.breakpoints.md})`);
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -372,7 +375,8 @@ export function App() {
         </AppShell.Main>
         <TaskAlerts
           busy={
-            tasks.busy || (page !== "settings/sync" && sync.status?.running)
+            (tasks.busy && (!srsProgress || !!tasks.progress)) ||
+            (page !== "settings/sync" && sync.status?.running)
           }
           busyLabel={
             !tasks.busy && sync.status?.running

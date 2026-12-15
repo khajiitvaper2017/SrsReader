@@ -3,7 +3,7 @@ import { readLearning } from "@/backups/archive";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { settingsSchema } from "@/settings/model";
-import { srsClient } from "@/srs/client";
+import { prepareRwkv, srsClient } from "@/srs/client";
 import { invalidateRwkv } from "@/srs/engines/rwkv/storage";
 import { discardStagedAnkiMedia } from "@/sync/tracking";
 import type { Table } from "dexie";
@@ -28,8 +28,7 @@ export async function restoreSettings(
     }),
   );
   if (settings.algorithm === "rwkv") {
-    while (!(await srsClient({ action: "rwkvStatus" })).ready)
-      await srsClient({ action: "prepareRwkv" });
+    if (!(await srsClient({ action: "rwkvStatus" })).ready) await prepareRwkv();
   }
   await srsClient({
     action: "activateAlgorithm",

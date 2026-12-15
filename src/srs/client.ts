@@ -1,26 +1,38 @@
+import { notifications } from "@mantine/notifications";
 import { rpc, RpcError } from "@/platform/messaging/send";
+import { t } from "@/shared/i18n/i18n";
 import type { Request, Responses } from "@/srs/contracts";
+import { withSrsProgress } from "@/srs/progress";
 
-async function rescheduleModel() {
-  try {
+const rescheduleModel = () =>
+  withSrsProgress(async (report) => {
+    const phase = t("srs_rescheduling");
+    report({ phase, done: 0, total: 0 });
     let result: Responses["rescheduleModel"];
     do {
       result = await rpc({ action: "rescheduleModel" });
-      window.dispatchEvent(
-        new CustomEvent("srs-progress", {
-          detail: {
-            rescheduled: result.count,
-            skipped: result.skipped,
-            ready: result.cursor === null,
-          },
-        }),
-      );
+      report({ phase, done: result.count, total: 0 });
     } while (result.cursor !== null);
-  } catch (error) {
-    window.dispatchEvent(new CustomEvent("srs-progress"));
-    throw error;
-  }
-}
+    if (result.skipped)
+      notifications.show({
+        id: "srs-fsrs-skipped",
+        message: t("srs_fsrs_skipped", { count: result.skipped }),
+        color: "yellow",
+        role: "status",
+      });
+  });
+
+export const prepareRwkv = () =>
+  withSrsProgress(async (report) => {
+    const phase = t("rwkv_preparing");
+    report({ phase, done: 0, total: 0 });
+    let status: Responses["prepareRwkv"];
+    do {
+      status = await rpc({ action: "prepareRwkv" });
+      report({ phase, done: status.processed, total: status.total });
+    } while (!status.ready);
+    return status;
+  });
 
 export async function srsClient<R extends Request>(
   request: R,
@@ -46,23 +58,7 @@ export async function srsClient<R extends Request>(
         await rescheduleModel();
         continue;
       }
-      window.dispatchEvent(
-        new CustomEvent("srs-progress", {
-          detail: { processed: 0, total: 0, ready: false },
-        }),
-      );
-      try {
-        let progress: Responses["prepareRwkv"];
-        do {
-          progress = await rpc({ action: "prepareRwkv" });
-          window.dispatchEvent(
-            new CustomEvent("srs-progress", { detail: progress }),
-          );
-        } while (!progress.ready);
-      } catch (error) {
-        window.dispatchEvent(new CustomEvent("srs-progress"));
-        throw error;
-      }
+      await prepareRwkv();
     }
   }
 }

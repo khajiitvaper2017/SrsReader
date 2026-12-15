@@ -1,8 +1,9 @@
 import type { Settings } from "@/settings/model";
-import { srsClient } from "@/srs/client";
+import { prepareRwkv, srsClient } from "@/srs/client";
 import type { Responses } from "@/srs/contracts";
 import { useEffect, useState } from "react";
 import { optimizeFsrs } from "@/srs/optimize";
+import { useSrsProgress } from "@/srs/progress";
 
 export function useSrsSettings({
   settings,
@@ -11,7 +12,10 @@ export function useSrsSettings({
   settings: Settings;
   onError: (message: string) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  // Work started before this page was opened again still counts.
+  const progress = useSrsProgress();
+  const busy = working || !!progress;
   const [status, setStatus] = useState<Responses["rwkvStatus"]>();
   const [bands, setBands] = useState(settings.retentionBands);
   useEffect(() => setBands(settings.retentionBands), [settings.retentionBands]);
@@ -32,14 +36,11 @@ export function useSrsSettings({
     }
   }
   async function prepare() {
-    let progress = await srsClient({ action: "rwkvStatus" });
-    while (!progress.ready) {
-      progress = await srsClient({ action: "prepareRwkv" });
-      setStatus(progress);
-    }
+    const status = await srsClient({ action: "rwkvStatus" });
+    setStatus(status.ready ? status : await prepareRwkv());
   }
 
   const optimize = () => optimizeFsrs(settings);
 
-  return { busy, status, bands, setBands, task, prepare, optimize };
+  return { busy, progress, status, bands, setBands, task, prepare, optimize };
 }

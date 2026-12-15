@@ -29,6 +29,8 @@ import type { Settings } from "@/settings/model";
 import { i18n, t } from "@/shared/i18n/i18n";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { PageHeader } from "@/shared/ui/PageHeader";
+import { TaskAlerts } from "@/shared/ui/TaskAlerts";
+import type { ImportProgress } from "@/shared/download";
 
 type SourceKind = "page" | "text" | "file";
 
@@ -63,7 +65,7 @@ export function MiningPage({
   const [split, setSplit] = useState<MiningSplit>("none");
   const [excluded, setExcluded] = useState<string[]>([]);
   const [busy, setBusy] = useState<"analyzing" | "saving">();
-  const [progress, setProgress] = useState("");
+  const [progress, setProgress] = useState<ImportProgress>();
   const [error, setError] = useState("");
   const [saved, setSaved] =
     useState<Awaited<ReturnType<typeof saveMiningDeck>>>();
@@ -101,7 +103,8 @@ export function MiningPage({
   async function analyze() {
     clearPreview();
     setBusy("analyzing");
-    setProgress(t("mining_analyzing"));
+    const phase = t("mining_analyzing");
+    setProgress({ phase, done: 0, total: 0 });
     try {
       const source =
         sourceKind === "page"
@@ -116,12 +119,7 @@ export function MiningPage({
         source,
         selectedLanguage,
         settings,
-        (processed, total) =>
-          setProgress(
-            t("mining_progress", {
-              percent: Math.floor((processed * 100) / total),
-            }),
-          ),
+        (processed, total) => setProgress({ phase, done: processed, total }),
       );
       setPreview(result);
       if (!result.hasRanks && split === "dictionary") setSplit("source");
@@ -129,6 +127,7 @@ export function MiningPage({
     } catch (error) {
       setError((error as Error).message);
     } finally {
+      setProgress(undefined);
       setBusy(undefined);
     }
   }
@@ -255,14 +254,14 @@ export function MiningPage({
           >
             {t("mining_analyze")}
           </Button>
-          {busy === "analyzing" && (
-            <Text variant="supporting" role="status">
-              {progress}
-            </Text>
-          )}
         </Group>
       </Stack>
-      <ErrorBox error={error} />
+      <TaskAlerts
+        busy={!!busy}
+        progress={progress}
+        error={error}
+        onDismissError={() => setError("")}
+      />
       {saved && (
         <Alert color="green" role="status">
           <Stack gap="xs">

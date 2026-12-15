@@ -31,6 +31,7 @@ import { TaskAlerts } from "@/shared/ui/TaskAlerts";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { srsClient } from "@/srs/client";
 import { rescheduleCards } from "@/srs/optimize";
+import { useSrsProgress } from "@/srs/progress";
 import { DeckEditor } from "@/srs/components/DeckEditor";
 import { DeckReviewEditor } from "@/srs/components/DeckReviewEditor";
 import { deckPathLabel } from "@/srs/deck-tree";
@@ -105,6 +106,7 @@ export function StudyPage({
     id: string;
   }>();
   const [busy, setBusy] = useState(false);
+  const srsProgress = useSrsProgress();
   const [modal, setModal] = useState<"language" | "deck" | null>(null);
   const [deckEditor, setDeckEditor] = useState<{
     language: string;
@@ -178,6 +180,8 @@ export function StudyPage({
   }
   async function manageDeck(action: DeckAction | null, dictionaryId?: string) {
     if (!action) return;
+    // The dialog would cover the progress and result alerts.
+    setConfirmation(null);
     setBusy(true);
     setError("");
     setNotice("");
@@ -197,7 +201,6 @@ export function StudyPage({
           dictionaryId,
         });
       }
-      setConfirmation(null);
       setNotice(
         action.operation === "refresh"
           ? t("study_deck_refreshed", { name: action.name })
@@ -371,7 +374,7 @@ export function StudyPage({
       )}
       <ErrorBox error={sync.errorMessage} />
       <TaskAlerts
-        busy={busy}
+        busy={busy && !srsProgress}
         error={modal || confirmation ? "" : error || overviewError}
         notice={notice}
         onDismissError={() => setError("")}

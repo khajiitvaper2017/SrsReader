@@ -33,7 +33,6 @@ import type { LookupPage } from "@/lookup/model";
 import { t } from "@/shared/i18n/i18n";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { Ratings } from "@/srs/components/Ratings";
-import { SrsProgress } from "@/srs/components/SrsProgress";
 import { SentenceTranslation } from "@/translation/components/SentenceTranslation";
 import { vocabularyClient } from "@/vocabulary/client";
 import { EditableMeanings } from "@/vocabulary/components/EditableMeanings";
@@ -515,7 +514,6 @@ function LookupEntry({
             </Group>
           )}
           <ErrorBox error={error} />
-          <SrsProgress />
           {!onBack && !word && !!result?.words.length && (
             <Title order={1}>{term}</Title>
           )}

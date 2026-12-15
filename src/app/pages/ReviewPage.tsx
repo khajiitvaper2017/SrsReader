@@ -44,7 +44,6 @@ import type { Settings } from "@/settings/model";
 import { number, t } from "@/shared/i18n/i18n";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { Ratings } from "@/srs/components/Ratings";
-import { SrsProgress } from "@/srs/components/SrsProgress";
 import { useReviewSession } from "@/srs/hooks/useReviewSession";
 import { SessionProgress } from "@/srs/components/SessionProgress";
 import { SessionSummary } from "@/srs/components/SessionSummary";
@@ -310,7 +309,6 @@ export function ReviewPage({
       }
       gap="xs"
     >
-      <SrsProgress />
       {!word && <Group>{back}</Group>}
       {word && queue && (
         <SessionProgress queue={queue} answers={answers} back={back}>
@@ -803,7 +801,7 @@ export function ReviewPage({
         </>
       ) : (
         <Stack flex={1} justify="center" align="center">
-          {queue && !busy ? (
+          {queue && !busy && (
             <SessionSummary
               answers={answers}
               queue={queue}
@@ -813,8 +811,6 @@ export function ReviewPage({
               onStudyMore={() => void studyMore()}
               onUndo={() => void undo()}
             />
-          ) : (
-            <SrsProgress />
           )}
         </Stack>
       )}

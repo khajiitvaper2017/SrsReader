@@ -20,6 +20,7 @@ import classes from "./theme.module.css";
 import type { PageScope } from "@/reader/input-prevention";
 import { useTranslation } from "react-i18next";
 import { browser } from "wxt/browser";
+import { SrsProgress } from "@/srs/components/SrsProgress";
 import { TranslationModelPrompt } from "@/translation/components/TranslationModelPrompt";
 
 export const SettingsContext = createContext<
@@ -114,6 +115,7 @@ export function UIProvider({
           classNames={{ root: classes.notifications }}
           data-srs-reader
         />
+        <SrsProgress />
         <TranslationModelPrompt />
       </MantineProvider>
     </SettingsContext.Provider>
