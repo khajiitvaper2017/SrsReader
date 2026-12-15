@@ -1082,6 +1082,119 @@ test("German UDPipe ranking keeps grammatical In, Die and Jahre without losing a
   ).toBe(false);
 });
 
+test("acht Tage, einem and mußte share the card of their base word", () => {
+  const top = (
+    surface: string,
+    entries: [lemma: string, tags: string, ...forms: string[]][],
+    context: Parameters<typeof rankGermanWords>[3] = {},
+  ) => {
+    const words = entries.map(([lemma, tags, ...forms]) => ({
+      ...germanWord(lemma, tags),
+      forms,
+    }));
+    return rankGermanWords(words, surface, words, context)[0]!.lemma;
+  };
+  const plural = "nominative/genitive/accusative plural";
+  const tage: Parameters<typeof top>[1] = [
+    ["Tage", "n inf masc pl pl-only"],
+    ["Tag", "n masc strong", plural],
+  ];
+  expect(top("Tage", tage)).toBe("Tag");
+  expect(
+    top("Tage", tage, { parserLemma: "Tag", partsOfSpeech: ["NOUN"] }),
+  ).toBe("Tag");
+  expect(
+    top("Hüte", [
+      ["Hüte", "n pl"],
+      ["Hut", "n masc strong", plural],
+    ]),
+  ).toBe("Hut");
+  expect(
+    top("Leute", [
+      ["Leute", "n pl pl-only"],
+      ["Leut", "n arch masc neut strong", plural],
+    ]),
+  ).toBe("Leute");
+  for (const [form, base] of [
+    ["einem", "ein"],
+    ["jeden", "jeder"],
+    ["andern", "anderer"],
+    ["beiden", "beide"],
+    ["allem", "all"],
+    ["mir", "ich"],
+  ] as const)
+    expect(
+      top(form, [
+        [form, "pron"],
+        [base, "pron", "dative"],
+      ]),
+    ).toBe(base);
+  expect(
+    top("alles", [
+      ["alles", "pron neut"],
+      ["all", "det", "nominative singular neuter"],
+    ]),
+  ).toBe("alles");
+  // "Das will ich meinen" has the verb, not the possessive.
+  const meinen: Parameters<typeof top>[1] = [
+    ["meinen", "v weak"],
+    ["mein", "det poss", "dative plural"],
+  ];
+  expect(top("meinen", meinen)).toBe("meinen");
+  expect(
+    top("meinen", meinen, { parserLemma: "meinen", partsOfSpeech: ["VERB"] }),
+  ).toBe("meinen");
+  const past = "first/third-person plural past active subjunctive-ii";
+  expect(
+    top("suchte", [
+      ["suchten", "v sl weak"],
+      ["suchen", "v weak", past],
+    ]),
+  ).toBe("suchen");
+  expect(
+    top("gelangen", [
+      ["gelangen", "v vi weak"],
+      ["gelingen", "v vi strong", past],
+    ]),
+  ).toBe("gelangen");
+  expect(
+    top(
+      "mußte",
+      [
+        ["mußte", "non-lemma"],
+        ["müssen", "v", "alt-of"],
+      ],
+      { parserLemma: "müßen", partsOfSpeech: ["AUX"] },
+    ),
+  ).toBe("müssen");
+});
+
+test("German offline parsing reads gelang, Sie beschlossen and verloren hatte as past verbs", () => {
+  const matches = new Map<string, LookupResult>();
+  for (const [form, headword, tags, base, label] of [
+    ["gelang", "gelangen", "v weak", "gelingen", "singular"],
+    ["beschlossen", "beschlossen", "adj", "beschließen", "plural"],
+    ["verloren", "verloren", "adj", "verlieren", "plural"],
+  ] as const)
+    matches.set(form, {
+      words: [
+        germanWord(headword, tags),
+        {
+          ...germanWord(base, "v strong"),
+          forms: [`first/third-person ${label} past active indicative`],
+        },
+      ],
+      unresolved: [],
+    });
+  const hint = (text: string, form: string) =>
+    offlineGerman(text, matches).find((word) => word.term === form)?.hint
+      ?.occurrence.local?.lemma;
+  expect(hint("und gelang es ihm", "gelang")).toBe("gelingen");
+  expect(hint("Sie beschlossen, zu gehen", "beschlossen")).toBe("beschließen");
+  expect(hint("was er verloren hatte", "verloren")).toBe("verlieren");
+  expect(hint("weil sie verloren sind", "verloren")).toBeUndefined();
+});
+
 test("German verse capitals and plural nouns keep their sentence roles", () => {
   const matches = new Map<string, LookupResult>();
   const plural = (lemma: string) => ({

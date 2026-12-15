@@ -72,7 +72,7 @@ export function dictionaryTagValues(
   ];
 }
 
-const obsoleteTag = /^(?:veraltet|obsolete|archaic)$/iu;
+const obsoleteTag = /^(?:veraltet|obsolete|obs|archaic)$/iu;
 
 /** Whether every sense of a word that names its part of speech is obsolete. */
 export function obsoleteOnly(word: Pick<LookupWord, "meanings">) {

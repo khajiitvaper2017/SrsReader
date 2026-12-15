@@ -543,6 +543,7 @@ export async function scanTexts(
   // Only the dictionary display is shared. Grammar, gender and card state
   // still depend on the individual occurrence.
   const displayedMatches = new Map<string, LookupWord[]>();
+  const phraseKeys = blocks.map(() => crypto.randomUUID());
   const tags = new WeakMap<LookupWord, string[]>();
   function wordTags(word: LookupWord) {
     let values = tags.get(word);
@@ -680,7 +681,17 @@ export async function scanTexts(
         ),
       }));
       const occurrence =
-        candidate.analysis?.occurrence ?? candidate.hint?.occurrence;
+        candidate.analysis?.occurrence ??
+        candidate.hint?.occurrence ??
+        // The popup cannot repeat a choice based on the phrase's sentence.
+        (language === "de" && matchKey === undefined && words[0]
+          ? {
+              key: phraseKeys[index]!,
+              start: candidate.start,
+              end: candidate.end,
+              local: { lemma: words[0].lemma, form: candidate.term },
+            }
+          : undefined);
       spans.push({
         ...match,
         term: candidate.term,

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.3 (2026-12-15)
+
+### Fixes
+
+- Mining a German book no longer makes separate cards for forms of the same word:
+  - _einer_, _einem_ and _einen_ share the card _ein_. The same goes for _jeden_ (_jeder_), _dem_ (_der_), _mir_ (_ich_) and similar words.
+  - _acht Tage_ gives the card _der Tag_, not the informal _Tage_ for a period. Plurals such as _Hüte_ give _der Hut_. _Leute_ and _Eltern_ keep their own cards.
+  - Past tense verbs give the verb you would look up: _suchte_ is _suchen_, _rief_ is _rufen_, _schliefen_ is _schlafen_ and _gelang_ is _gelingen_.
+  - Old spellings use the current word, so _mußte_ is _müssen_ and _Schloß_ is _Schloss_.
+- The reader and its popup use the same base words. German phrases such as _die anderen_ now also show the same word in both.
+
+Cards you already mined stay as they are. To replace them, delete the mined deck and mine the book again. This also deletes that deck's review progress.
+
 ## 0.4.2 (2026-12-13)
 
 ### Changes

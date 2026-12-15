@@ -141,3 +141,35 @@ export function wordSegments(text: string, language: string) {
     language === "de" ? separateGermanPeriods(text, " ") : text,
   );
 }
+
+const germanDeclensions: [RegExp, string][] = [
+  [/^(?:die|das|de[nms]|denen|dessen|deren)$/u, "der"],
+  [/^(?:mich|mir)$/u, "ich"],
+  [/^(?:dich|dir)$/u, "du"],
+  [/^ih[nm]$/u, "er"],
+  [/^ihnen$/u, "sie"],
+  [/^uns$/u, "wir"],
+  [/^euch$/u, "ihr"],
+  [/^((?:irgend)?ein|kein|mein|dein|sein|ihr)e[nmrs]?$/u, "$1"],
+  [/^uns(?:e?re[nmrs]?|er[nms])$/u, "unser"],
+  [/^eu(?:e?re[nmrs]?|er[nms])$/u, "euer"],
+  [/^(dies|jen|jed|welch)e[nms]?$/u, "$1er"],
+  [/^dies$/u, "dieser"],
+  [/^ander(?:e[nms]?|[nms])$/u, "anderer"],
+  [/^(all|manch|solch)e[nmr]?$/u, "$1"],
+  [/^(manch|solch)es$/u, "$1"],
+  [/^beide[nmrs]$/u, "beide"],
+  [/^einige[nmrs]$/u, "einige"],
+  [/^(jemand|niemand)(?:e[nms]|s)$/u, "$1"],
+];
+
+/**
+ * The base of a declined German article, pronoun or determiner (einem -> ein).
+ * Dictionaries list these forms as headwords of their own. "Alles" keeps its
+ * own meaning, and "meine(n)" is also a verb unless `nominal` context rules it out.
+ */
+export function germanDeclensionBase(form: string, nominal: boolean) {
+  if (/^meinen?$/u.test(form) && !nominal) return;
+  for (const [pattern, base] of germanDeclensions)
+    if (pattern.test(form)) return form.replace(pattern, base);
+}

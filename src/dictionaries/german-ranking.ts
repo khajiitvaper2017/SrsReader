@@ -6,7 +6,12 @@ import {
 } from "@/dictionaries/model";
 import { dictionaryTagValues, obsoleteOnly } from "@/dictionaries/grammar-tags";
 import type { Occurrence } from "@/languages/analysis";
-import { folded, germanCapitals, normalize } from "@/languages/text";
+import {
+  folded,
+  germanCapitals,
+  germanDeclensionBase,
+  normalize,
+} from "@/languages/text";
 
 // A plural-only headword such as "Leute" ranks above its parsed singular.
 function preferPluralHeadword(words: LookupWord[], surface: string) {
@@ -44,23 +49,112 @@ function preferAttestedLemmas(
   ];
 }
 
-// Keep the scanner and the popup in agreement. German dictionaries can
-// index "Spiele" only as a noun even in "Spiele ich morgen gegen dich?".
+// Rare words and bare entries spelled like the past tense of a common verb
+// ("suchten" is slang for gaming). Everyday verbs such as "gelangen" and
+// "führen" share a spelling with gelingen and fahren, so they are not listed.
+const pastLookalike =
+  /^(?:suchten|riefen|(?:ver|durch)?schliefen|(?:be)?schienen|staken|begaben|brach|kniffen|gebaren|schoren|loschen|(?:be|ver)maßen|ent(?:flohen|wichen|zogen)|vergossen)$/u;
+const irregularPast = new Map([
+  ["war", "sein"],
+  ["waren", "sein"],
+  ["gewesen", "sein"],
+  ["ward", "werden"],
+  ["möchten", "mögen"],
+]);
+
+/**
+ * Finds the base word when a dictionary also lists its inflected form as a
+ * headword, so that every form of a word shares one card.
+ */
+function baseHeadword(
+  words: LookupWord[],
+  { parserLemma, partsOfSpeech }: RankingContext,
+) {
+  const first = words[0]!;
+  if (!partsOfSpeech?.includes("VERB")) {
+    const form = /^\p{Ll}/u.test(parserLemma ?? "")
+      ? folded(first.lemma, "de")
+      : first.lemma;
+    const base = germanDeclensionBase(
+      form,
+      !!partsOfSpeech?.some((pos) => pos === "DET" || pos === "PRON"),
+    );
+    const word = base && words.find((word) => word.lemma === base);
+    if (word) return word;
+  }
+  if (
+    !partsOfSpeech?.length ||
+    partsOfSpeech.some((pos) => pos === "VERB" || pos === "AUX")
+  ) {
+    const irregular = irregularPast.get(first.lemma);
+    const word = irregular
+      ? words.find((word) => word.lemma === irregular)
+      : (pastLookalike.test(first.lemma) || obsoleteOnly(first)) &&
+        words.find(
+          (word) =>
+            word !== first &&
+            word.forms.some((form) =>
+              /^past$|\b(?:past active|preterite)\b|Präteritum/iu.test(form),
+            ) &&
+            dictionaryTagValues(word.meanings, "UPOS").includes("VERB"),
+        );
+    if (word) return word;
+  }
+  const senses = first.meanings
+    .filter((meaning) => meaning.tags !== "ipa")
+    .map(meaningTags);
+  if (!senses.length) return;
+  // Old spellings only refer to the current one ("mußte" -> "müssen").
+  if (senses.every((tags) => tags.includes("non-lemma")))
+    return words.find((word) => word.forms.includes("alt-of"));
+  // A bare plural entry ("Hüte") or an informal plural-only sense ("Tage"
+  // for a period) ranks below the noun. "Leute" and "Eltern" stay.
+  if (
+    senses.every(
+      (tags) =>
+        tags.includes("n") &&
+        (tags.every((tag) => tag === "n" || tag === "pl") ||
+          (tags.includes("pl-only") &&
+            tags.some((tag) => /^(?:inf|col|sl)$/u.test(tag)))),
+    )
+  )
+    return words.find(
+      (word) =>
+        word !== first &&
+        word.forms.some((form) => /\bplural\b/iu.test(form)) &&
+        !word.meanings.every(isProperNameMeaning) &&
+        dictionaryTagValues(word.meanings, "Gender").length > 0 &&
+        dictionaryTagValues(word.meanings, "UPOS").includes("NOUN"),
+    );
+}
+
+type RankingContext = {
+  parserLemma?: string;
+  partsOfSpeech?: string[];
+  local?: Occurrence["local"];
+};
+
+// Keep the scanner and the popup in agreement.
 export function rankGermanWords(
   words: LookupWord[],
   surface: string,
   surfaceWords: LookupWord[],
-  {
-    parserLemma,
-    partsOfSpeech,
-    local,
-  }: {
-    parserLemma?: string;
-    partsOfSpeech?: string[];
-    local?: Occurrence["local"];
-  },
+  context: RankingContext,
 ) {
   if (words.length < 2) return words;
+  const ranked = rankByContext(words, surface, surfaceWords, context);
+  const base = baseHeadword(ranked, context);
+  return base ? [base, ...ranked.filter((word) => word !== base)] : ranked;
+}
+
+// German dictionaries can index "Spiele" only as a noun even in
+// "Spiele ich morgen gegen dich?".
+function rankByContext(
+  words: LookupWord[],
+  surface: string,
+  surfaceWords: LookupWord[],
+  { parserLemma, partsOfSpeech, local }: RankingContext,
+) {
   const localLemma = local?.senseGender ? undefined : local?.lemma;
   // Exact-case dictionary hits can be unrelated nouns or abbreviations
   // ("Die", "In"). Keep a verified parser lemma when only it fits the POS.

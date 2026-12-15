@@ -4,6 +4,7 @@ import {
   type LookupWord,
 } from "@/dictionaries/model";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
+import { germanDeclensionBase } from "@/languages/text";
 
 export const article =
   /^(?:der|die|das|den|dem|des|(?:k?ein|mein|dein|sein|ihr|unser|euer)(?:e|er|es|en|em)?)$/iu;
@@ -11,21 +12,11 @@ export const article =
 export const verb = (word: LookupWord) =>
   dictionaryTagValues(word.meanings, "UPOS").includes("VERB");
 
-// These spellings are often separate dictionary entries. Only collapse a
-// determiner when a nominal continuation and the base entry are both present.
+// Ambiguous spellings such as "meinen" need a nominal continuation.
 export function determiner(form: string, next: string, entries: LookupWord[]) {
   if (!/^(?:\p{Lu}|\p{Ll}+e[nmrs]?$)/u.test(next)) return;
-  if (form === "beiden") return entries.find((w) => w.lemma === "beide");
-  const base = /^(?:den|dem|des)$/u.test(form)
-    ? "der"
-    : /^(ein|kein|mein|dein|ihr|sein|unser)e[nmrs]?$/u.exec(form)?.[1];
-  if (base)
-    return entries.find(
-      (w) =>
-        w.lemma === base &&
-        (base !== "sein" ||
-          dictionaryTagValues(w.meanings, "UPOS").includes("DET")),
-    );
+  const base = germanDeclensionBase(form, true);
+  return entries.find((w) => w.lemma === base);
 }
 
 export function adjective(
@@ -56,6 +47,20 @@ export function adjective(
       (w.lemma === stem || w.lemma === stem + "e") &&
       w.forms.some((f) => /strong|weak|mixed|Deklination/iu.test(f)) &&
       dictionaryTagValues(w.meanings, "UPOS").includes("ADJ"),
+  );
+}
+
+// "beschlossen" has its own adjective entry beside beschließen.
+export function strongPast(form: string, entries: LookupWord[]) {
+  if (!form.endsWith("en") || verb(entries[0]!)) return;
+  return entries.find(
+    (w) =>
+      verb(w) &&
+      w.forms.some((f) =>
+        /third-person plural past active|3\. Person Plural.*Präteritum/iu.test(
+          f,
+        ),
+      ),
   );
 }
 
@@ -247,8 +252,10 @@ export function inflectedNoun(
     ) ||
     /^\p{Ll}+en?$/u.test(previous) ||
     (tags.includes("no-pl") && /[’‘']\s+$/u.test(before));
+  // "mit diesen Dingen", "mit überschüssigen Geldern" are not place names.
   const name =
-    article.test(previous) && first.meanings.every(isProperNameMeaning);
+    (article.test(previous) || /^\p{Ll}+e[nmrs]$/u.test(previous)) &&
+    first.meanings.every(isProperNameMeaning);
   if (!marked && !plural && !name && !(governed && gerund)) return;
   return entries.find(
     (w) =>

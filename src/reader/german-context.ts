@@ -4,6 +4,7 @@ import {
   determiner,
   finiteVerb,
   inflectedNoun,
+  strongPast,
   verb,
 } from "@/reader/german-inflection";
 import type { NounGender } from "@/cards/model";
@@ -163,6 +164,7 @@ function participle(form: string, entries: LookupWord[], auxiliary: string) {
           w.lemma === adj.lemma.replace(/([dt])et$|t$/u, "$1") + "en" &&
           verb(w),
       );
+    return strongPast(form, entries);
   }
   if (!base) return;
   // "wird bekannt" describes a change of state.
@@ -317,6 +319,24 @@ function contextualEntry(
     return entries.find(verb);
   }
   const first = entries[0]!;
+  // "gelang" is the past of gelingen. From gelangen it could only be a command.
+  if (first.lemma === form + "en" && verb(first)) {
+    const past = entries.find(
+      (w) =>
+        w !== first &&
+        verb(w) &&
+        w.forms.some((f) =>
+          /third-person singular (?:past|indicative preterite)|3\. Person Singular.*Präteritum/iu.test(
+            f,
+          ),
+        ),
+    );
+    if (past) return past;
+  }
+  if (!context.copular && /^(?:sie|wir)$/iu.test(previous)) {
+    const past = strongPast(form, entries);
+    if (past) return past;
+  }
   // Past plural and participle can share a spelling ("erschienen sie").
   if (/en$/u.test(form) && /^(?:sie|wir)$/u.test(next) && entries.length > 1) {
     const past = entries.find(
