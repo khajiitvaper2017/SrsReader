@@ -12,7 +12,7 @@ import { srsWrite } from "@/platform/locks";
 import { db } from "@/platform/database/db";
 import type { Settings } from "@/settings/model";
 import { queueEntry, type QueueEntry } from "@/srs/queue-entries";
-import { dayStart, studyDay } from "@/srs/study-day";
+import { dayStart, minedCardDeferredUntil, studyDay } from "@/srs/study-day";
 import { snapshot } from "@/vocabulary/snapshot";
 import { mine } from "@/vocabulary/storage";
 
@@ -147,7 +147,12 @@ async function compoundTeaching(
     // keeps its place: the part it becomes takes one new-card slot as well.
     if (!card || (await introducedBefore(card, start))) continue;
     held = true;
-    if (card.schedule?.state === 0 && (card.buriedUntil ?? 0) <= now)
+    // A part mined today waits for the next study day like any mined card.
+    if (
+      card.schedule?.state === 0 &&
+      (card.buriedUntil ?? 0) <= now &&
+      !minedCardDeferredUntil(card.minedAt, settings, now)
+    )
       parts.push(
         queueEntry(card, {
           wordId: part.id,
