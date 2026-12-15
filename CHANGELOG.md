@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.4 (2026-12-15)
+
+Update SrsReader on all your devices. Version 0.4.3 and older cannot load data synced by this version. They show an error and keep their own data.
+
+### Changes
+
+- German verbs with a strong and a weak form that mean different things now have separate cards, like nouns with several genders. For example, _bewegen_ (_bewegte_, to move) and _bewegen_ (_bewog_, to persuade) no longer share one card. Each card shows only its own meanings and forms.
+- Cards you already have are split too. Your card keeps its review history, and the other verb is added as a new card. A card mined from a sentence keeps only the verb used there.
+- From this version on, sync asks before it loads data saved by a newer version of SrsReader. You can cancel and update first, load it anyway, or upload this device's data instead.
+
+### Fixes
+
+- The deck list no longer counts a new card that you cannot study yet. This happened when part of a German compound was mined the same day.
+- Optimizing FSRS, rescheduling cards and preparing RWKV show their progress in the same alert as other tasks, on every page. Mining a book uses it too.
+- Deck dialogs close as soon as you confirm, so they no longer cover the progress.
+
 ## 0.4.3 (2026-12-15)
 
 ### Fixes
