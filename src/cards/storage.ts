@@ -1,3 +1,4 @@
+import { noteVerbClass } from "@/srs/frequency-senses";
 import { fieldText } from "@/cards/field-text";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
@@ -123,6 +124,7 @@ export async function prepareReaderCard(
     prepared.note.created = now;
     prepared.note.updated = now;
   }
+  prepared.note.verbClass = noteVerbClass(word, prepared.note);
   const meanings = applyDefinitionOverrides(word.meanings, word);
   const snapshot = await prepareDictionarySnapshot(
     {

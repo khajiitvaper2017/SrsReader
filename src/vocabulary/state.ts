@@ -58,8 +58,12 @@ export function stateOf(
           !card.frequencyGender,
       );
   if (!cards.length) return encounterKey === undefined ? "new" : "unknown";
-  const active = cards.filter((card) => !card.suspended);
+  let active = cards.filter((card) => !card.suspended);
   if (!active.length) return "suspended";
+  // The other verb's unstudied card must not reset a learned spelling.
+  const studied = active.filter((card) => card.schedule?.state);
+  if (studied.length)
+    active = active.filter((card) => !card.verbClass || studied.includes(card));
   if (
     includeDue &&
     active.some(

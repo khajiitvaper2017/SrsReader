@@ -3,6 +3,7 @@ import type {
   CardDocument,
   CardEncounter,
   CardStudyDetails,
+  VerbClass,
 } from "@/cards/model";
 import { meaningsForEncounter } from "@/cards/encounter";
 import { nounArticle } from "@/cards/noun-article";
@@ -16,7 +17,8 @@ import { getSettings } from "@/settings/store";
 import { dictionaryIpa } from "@/dictionaries/ipa";
 import { dictionaryPronunciations } from "@/dictionaries/pronunciation";
 import { isProperNameMeaning, type Meaning } from "@/dictionaries/model";
-import { frequencyMeaning } from "@/srs/frequency-senses";
+import { verbClassForms } from "@/drills/paradigm";
+import { frequencyMeaning, matchesVerbClass } from "@/srs/frequency-senses";
 import {
   dictionaryPartsOfSpeech,
   dictionaryTagValues,
@@ -52,6 +54,7 @@ function cardStudyDetails(
   inflections: DictionaryInflection[],
   encounter?: CardEncounter,
   imported: string[] = [],
+  verb?: { lemma: string; verbClass: VerbClass },
 ): CardStudyDetails {
   const study: CardStudyDetails = {
     partsOfSpeech: encounter
@@ -164,7 +167,7 @@ function cardStudyDetails(
           },
         ];
   for (const category of categories) {
-    const forms = [
+    let forms = [
       ...new Set(
         inflections
           .filter((entry) =>
@@ -182,6 +185,8 @@ function cardStudyDetails(
           ),
       ),
     ];
+    if (kind === "verb" && verb)
+      forms = verbClassForms(verb.lemma, verb.verbClass, category.key, forms);
     if (!forms.length) continue;
     study.forms.push({ label: t(category.key), value: forms.join(" / ") });
     if (category.key === "study_form_plural") study.plural = forms[0];
@@ -246,9 +251,12 @@ export async function prepareStudyDocument(
         !isProperNameMeaning(meaning) &&
         dictionaryTagValues([meaning], "UPOS").includes("NOUN"),
     );
+  const { verbClass } = document.note;
+  const entries = [...word.meanings, ...live];
   const matchesStudy = (meaning: Pick<Meaning, "dictionaryId" | "tags">) =>
     (!frequency || frequencyMeaning(meaning, frequency.gender)) &&
     (!hasCommonNoun || !isProperNameMeaning(meaning)) &&
+    (!verbClass || matchesVerbClass(meaning, verbClass, entries)) &&
     (!importedGenders?.length ||
       matchesImportedGender(meaning, importedGenders));
   meanings = meanings.filter(
@@ -266,14 +274,12 @@ export async function prepareStudyDocument(
     ).length > 1;
   if (encounter) meanings = meaningsForEncounter(meanings, encounter);
   const kind = lexicalClass(meanings, imported);
+  const lemma = germanReflexiveBase(word.language, word.lemma) ?? word.lemma;
   const inflections =
     reader &&
     !ambiguousGender &&
     (word.language === "de" ? kind : kind === "noun")
-      ? await dictionaryInflections(
-          germanReflexiveBase(word.language, word.lemma) ?? word.lemma,
-          meanings,
-        )
+      ? await dictionaryInflections(lemma, meanings)
       : [];
   const study = cardStudyDetails(
     word.language,
@@ -281,6 +287,7 @@ export async function prepareStudyDocument(
     inflections,
     encounter,
     imported,
+    verbClass && { lemma, verbClass },
   );
   const compound =
     reader && word.language === "de"

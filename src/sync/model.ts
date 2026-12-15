@@ -25,6 +25,8 @@ export type MediaIndexRow = {
 export type SyncChoice = {
   token: string;
   canUpload: boolean;
+  /** A copy was saved by a newer app version, which this one would cut down. */
+  newer: boolean;
   copies: { id: string; created?: string }[];
 };
 export type CollectionBase = {

@@ -65,9 +65,16 @@ export async function notify(
           nonEncounterCards: word?.linkedCards
             .filter((card) => card.encounterKey === undefined)
             .map(
-              ({ importedGenders, frequencyGender, suspended, schedule }) => ({
+              ({
                 importedGenders,
                 frequencyGender,
+                verbClass,
+                suspended,
+                schedule,
+              }) => ({
+                importedGenders,
+                frequencyGender,
+                verbClass,
                 suspended,
                 schedule,
               }),

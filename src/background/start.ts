@@ -8,8 +8,8 @@ import { getSettings, refreshUISettings, saveSettings } from "@/settings/store";
 import { notify } from "@/background/events";
 import { srsWrite } from "@/platform/locks";
 import { connectImportHost, handleImports } from "@/imports/commands";
-import { startSync } from "@/sync/service";
-import { runFrequencyUpgrade } from "@/srs/frequency-upgrade";
+import { startSync, syncsAutomatically } from "@/sync/service";
+import { runFrequencyUpgrade, splitSavedVerbs } from "@/srs/frequency-upgrade";
 import { compactNoteStyles } from "@/cards/compact-styles";
 import { compactSentences } from "@/examples/compact-sentences";
 import { compactCards } from "@/srs/compact-cards";
@@ -30,6 +30,9 @@ export function startBackground() {
   void ready
     .then(() => {
       startSync();
+      void syncsAutomatically()
+        .then((waits) => !waits && splitSavedVerbs())
+        .catch(console.error);
       return handleImports("runImport");
     })
     .catch(console.error);

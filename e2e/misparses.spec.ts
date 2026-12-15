@@ -49,6 +49,12 @@ import {
 } from "../src/dictionaries/etymology";
 
 import { cardEncounterKey } from "../src/cards/encounter-key";
+import { verbClassForms } from "../src/drills/paradigm";
+import {
+  matchesVerbClass,
+  noteVerbClass,
+  verbClasses,
+} from "../src/srs/frequency-senses";
 import { stateOf, stateForEncounter } from "../src/vocabulary/state";
 import {
   ipaDataSchema,
@@ -2070,4 +2076,104 @@ test("German DIE VERWANDLUNG and IN DER NACHT keep dictionary spellings", () => 
   expect(
     offlineGerman("IN DER NACHT", matches)[0]?.hint?.occurrence.local?.lemma,
   ).toBe("in");
+});
+
+test("strong and weak bewegen are separate verbs with their own forms", () => {
+  const entry = (
+    dictionaryId: string,
+    tags: string,
+    grammar = "",
+    gloss = "",
+  ): Meaning => ({
+    dictionaryId,
+    title: dictionaryId,
+    revision: "",
+    attribution: "",
+    sourceUrl: "",
+    tags,
+    definitions: [
+      {
+        type: "structured-content",
+        content: [
+          {
+            tag: "details",
+            content: {
+              tag: "div",
+              data: { content: "Grammar-content" },
+              content: grammar,
+            },
+          },
+          {
+            tag: "ol",
+            data: { content: "glosses" },
+            content: [{ tag: "li", content: gloss }],
+          },
+        ],
+      },
+    ],
+  });
+  const strong = entry(
+    "en",
+    "v strong vt",
+    "past tense bewog, past participle bewogen",
+    "to motivate; to persuade",
+  );
+  const weak = entry(
+    "en",
+    "v weak",
+    "past tense bewegte, past participle bewegt",
+    "to move; to stir",
+  );
+  const unmarked = entry("de", "V");
+  const meanings = [strong, weak, unmarked, entry("de", "V unreg")];
+  const word = { language: "de", meanings };
+  expect(verbClasses("de", meanings)).toEqual(["Strong", "Weak"]);
+  expect(matchesVerbClass(strong, "Weak", meanings)).toBe(false);
+  expect(matchesVerbClass(unmarked, "Weak", meanings)).toBe(true);
+  expect(matchesVerbClass(unmarked, "Strong", meanings)).toBe(false);
+  expect(noteVerbClass(word, { reviewAnswer: "move (change place)" })).toBe(
+    "Weak",
+  );
+  expect(noteVerbClass(word, {})).toBe("Strong");
+  const mined = (surface: string) =>
+    noteVerbClass(word, {
+      encounter: {
+        context: { surface, sentence: surface, start: 0, url: "", title: "" },
+        pos: "VERB",
+        feats: {},
+      },
+    });
+  expect(mined("bewog")).toBe("Strong");
+  expect(mined("bewegen")).toBeUndefined();
+  for (const [key, forms, strongForms, weakForms] of [
+    ["study_form_past", ["bewog", "bewegte"], ["bewog"], ["bewegte"]],
+    ["study_form_participle", ["bewegt", "bewogen"], ["bewogen"], ["bewegt"]],
+    ["study_form_present", ["bewegt"], ["bewegt"], ["bewegt"]],
+  ] as const) {
+    expect(verbClassForms("bewegen", "Strong", key, [...forms])).toEqual(
+      strongForms,
+    );
+    expect(verbClassForms("bewegen", "Weak", key, [...forms])).toEqual(
+      weakForms,
+    );
+  }
+  const studied = {
+    verbClass: "Weak" as const,
+    suspended: false,
+    schedule: { state: 2, dueAt: Date.now() + 864e5 * 40, scheduledDays: 40 },
+  };
+  const added = {
+    verbClass: "Strong" as const,
+    suspended: false,
+    schedule: { state: 0, dueAt: 0, scheduledDays: 0 },
+  };
+  expect(stateOf({ known: false, linkedCards: [studied, added] }, 28)).toBe(
+    "review",
+  );
+  expect(stateOf({ known: false, linkedCards: [added] }, 28)).toBe("new");
+  // One entry with both tags is one verb; bringen only differs by dictionary.
+  expect(verbClasses("de", [entry("en", "v strong weak")])).toEqual([]);
+  expect(
+    verbClasses("de", [entry("en", "v irreg weak"), entry("de", "V unreg")]),
+  ).toEqual([]);
 });

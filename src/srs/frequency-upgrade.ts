@@ -8,13 +8,15 @@ import { isPhoneticReading } from "@/dictionaries/pronunciation";
 import { invalidateRwkv } from "@/srs/engines/rwkv/storage";
 import {
   isGeneratedFrequencyCard,
+  splitVerbCard,
   updateFrequencyVariants,
 } from "@/srs/frequency-cards";
-import { frequencyGenders } from "@/srs/frequency-senses";
+import { frequencyGenders, verbClasses } from "@/srs/frequency-senses";
 import { meaningKey } from "@/vocabulary/definitions";
 import type { Vocabulary } from "@/vocabulary/model";
 
 const upgradeId = "frequency-card-upgrade";
+export const verbUpgradeId = "verb-class-upgrade";
 
 type SavedCard = { card: Card; note: Note; word: Vocabulary };
 
@@ -25,6 +27,12 @@ function headword(word: Vocabulary) {
 }
 
 function equivalent(source: SavedCard, target: SavedCard) {
+  if (
+    source.note.verbClass &&
+    target.note.verbClass &&
+    source.note.verbClass !== target.note.verbClass
+  )
+    return false;
   const left = normalize(source.word.reading.trim());
   const right = normalize(target.word.reading.trim());
   if (
@@ -41,7 +49,7 @@ function equivalent(source: SavedCard, target: SavedCard) {
   const genders = targetGenders?.length
     ? targetGenders
     : frequencyGenders(target.word.language, target.word.meanings);
-  return source.note.frequency?.split
+  return source.note.frequency?.split && sourceGender
     ? genders.length === 1 && genders[0] === sourceGender
     : !sourceGender || !genders.length || genders.includes(sourceGender);
 }
@@ -262,16 +270,25 @@ export function repairFrequencyCards(once = false, inDeck?: string) {
         ).map((word) => [word.id, word]),
       );
       const noteWords = new Map<string, Vocabulary>();
-      for (const note of await db.notes
-        .where("wordId")
-        .anyOf([...words.keys()])
-        .toArray()) {
-        const word = words.get(note.wordId!);
-        if (
-          word &&
-          readingCardIdentity(note, word.lemma).importedGenders !== undefined
-        )
-          noteWords.set(note.id, word);
+      const wordNotes = Map.groupBy(
+        await db.notes
+          .where("wordId")
+          .anyOf([...words.keys()])
+          .toArray(),
+        (note) => note.wordId!,
+      );
+      for (const [id, notes] of wordNotes) {
+        const word = words.get(id)!;
+        const isImported = (note: Note) =>
+          readingCardIdentity(note, word.lemma).importedGenders !== undefined;
+        // An imported verb's second card belongs to the import as well.
+        const hasImport = notes.some(isImported);
+        for (const note of notes)
+          if (
+            isImported(note) ||
+            (hasImport && note.verbClass && !note.encounter)
+          )
+            noteWords.set(note.id, word);
       }
       const imports = new Map<string, Card[]>();
       for (const card of await db.cards
@@ -298,6 +315,7 @@ export function repairFrequencyCards(once = false, inDeck?: string) {
         const source = { card, note, word };
         const matches: SavedCard[] = [];
         for (const candidate of imports.get(headword(word)) ?? []) {
+          if (candidate.id === card.id) continue;
           const target = {
             card: (await db.cards.get(candidate.id))!,
             note: (await db.notes.get(candidate.noteId))!,
@@ -320,6 +338,38 @@ export function repairFrequencyCards(once = false, inDeck?: string) {
     }
     if (once) await db.syncMeta.put({ id: upgradeId });
   });
+}
+
+/**
+ * Splits strong and weak verbs saved on one card by earlier versions. With
+ * automatic sync this runs after a sync, so a second device receives the
+ * split cards instead of making its own and asking which copy to keep.
+ */
+export async function splitSavedVerbs() {
+  if (await db.syncMeta.get(verbUpgradeId)) return false;
+  await srsWrite(() =>
+    db.transaction(
+      "rw",
+      [db.vocabulary, db.notes, db.noteTypes, db.cards, db.syncMeta],
+      async () => {
+        const words = await db.vocabulary
+          .where("language")
+          .equals("de")
+          .filter(({ meanings }) => verbClasses("de", meanings).length > 0)
+          .toArray();
+        for (const word of words)
+          for (const note of await db.notes
+            .where("wordId")
+            .equals(word.id)
+            .toArray()) {
+            const card = await db.cards.where("noteId").equals(note.id).first();
+            if (card) await splitVerbCard(word, card, note);
+          }
+        await db.syncMeta.put({ id: verbUpgradeId });
+      },
+    ),
+  );
+  return true;
 }
 
 export async function runFrequencyUpgrade() {

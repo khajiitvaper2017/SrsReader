@@ -18,6 +18,7 @@ import { escapeHtml } from "@/cards/snapshot";
 import { definitionSenses } from "@/dictionaries/definitions";
 import { t } from "@/shared/i18n/i18n";
 import { db } from "@/platform/database/db";
+import { splitVerbCard } from "@/srs/frequency-cards";
 import { emptySchedule } from "@/srs/model";
 import type { Request } from "@/vocabulary/contracts";
 import type {
@@ -256,6 +257,7 @@ export async function mine(
     saved.updated = Date.now();
     saved.version++;
     await db.vocabulary.put(saved);
+    const unsaved = !(await db.notes.where("wordId").equals(saved.id).count());
     const card = await ensureReaderCard(
       saved,
       encounter,
@@ -270,6 +272,9 @@ export async function mine(
         version: card.version + 1,
         updated: Date.now(),
       });
+    // Mining a saved word again must not restore a deleted second card.
+    if (unsaved)
+      await splitVerbCard(saved, card, (await db.notes.get(card.noteId))!);
     return (await getWord(saved.id, encounter))!;
   });
 }

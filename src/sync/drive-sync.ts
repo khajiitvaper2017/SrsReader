@@ -22,7 +22,13 @@ import {
 } from "@/sync/media-bundles";
 import type { SyncDecision, SyncStorage } from "@/sync/model";
 import type { PackedSync } from "@/sync/processing";
-import { decisionId, localCollection, type SyncRun } from "@/sync/run";
+import {
+  applyDownload,
+  decisionId,
+  localCollection,
+  newerCopy,
+  type SyncRun,
+} from "@/sync/run";
 import { localVersions } from "@/sync/tracking";
 
 export function driveStorageUsage(files: DriveFile[]): SyncStorage {
@@ -201,7 +207,7 @@ export async function synchronizeDrive(
   run: SyncRun,
   account: string,
   decision?: SyncDecision,
-) {
+): Promise<void> {
   await run.report("check", 0, 0);
   const files = await readDriveFiles(account);
   run.checkCancelled();
@@ -240,9 +246,12 @@ export async function synchronizeDrive(
     !!current &&
     !!head &&
     (head.id === current.file || (!!headHash && headHash === current.hash));
-  const conflict = heads.length > 1 || (!!head && dirty && !matchesBase);
+  const newerId = await newerCopy(account);
+  const newer = heads.some(({ id }) => id === newerId);
+  const conflict =
+    heads.length > 1 || (!!head && dirty && !matchesBase) || newer;
   const canUpload = !empty;
-  const token = JSON.stringify([account, generation, conflict, parents]);
+  const token = JSON.stringify([account, generation, conflict, parents, newer]);
   let saved = (await db.syncMeta.get(decisionId)) as SavedDecision | undefined;
   if (saved && saved.token !== token) {
     await db.syncMeta.delete(decisionId);
@@ -259,6 +268,7 @@ export async function synchronizeDrive(
     run.setChoice({
       token,
       canUpload,
+      newer,
       copies: heads.map(({ id, createdTime }) => ({
         id,
         created: createdTime,
@@ -324,10 +334,11 @@ export async function synchronizeDrive(
     const source = "sync-work-collection";
     await db.syncMeta.put({ id: source, blob });
     await run.report("apply", 0, 0);
-    await run.processWork({
+    const loaded = await applyDownload(run, {
       action: "apply",
       source,
       hash,
+      allowNewer: selected.id === newerId,
       base: {
         id: "collection-base",
         account,
@@ -337,6 +348,8 @@ export async function synchronizeDrive(
         mediaGeneration,
       },
     });
+    // Checks again, now asking about the newer copy.
+    if (!loaded) return synchronizeDrive(run, account);
     if (outgoing) await discardDriveUpload(outgoing.account, outgoing.name);
     await notify();
     await notify(undefined, "settings");

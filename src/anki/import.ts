@@ -1,3 +1,4 @@
+import { splitVerbCard } from "@/srs/frequency-cards";
 import { fieldMediaNames, mediaType } from "@/anki/media";
 import { deckTree } from "@/srs/deck-tree";
 import { matchesNoteType, mergeNoteType, retainedFields } from "@/anki/merge";
@@ -686,6 +687,13 @@ export async function importPackage(
                 if (target) card.deckId = target.id;
               }
               await db.cards.bulkPut(cards);
+              if (options.mode === "convert") {
+                const byNote = new Map(notes.map((note) => [note.id, note]));
+                for (const card of cards) {
+                  const note = byNote.get(card.noteId)!;
+                  await splitVerbCard(words.get(note.wordId!)!, card, note);
+                }
+              }
               if (reviews.length) await db.ankiReviews.bulkPut(reviews);
               const eligible = new Set(events.map((event) => event.id));
               for (const review of reviews) {

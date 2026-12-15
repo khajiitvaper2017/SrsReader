@@ -3,8 +3,11 @@ import type { Meaning } from "@/dictionaries/model";
 /** A compound or derivation part named by a dictionary's etymology. */
 export type EtymologyPart = { term: string; affix: boolean };
 
-/** Etymology texts in Wiktionary dictionary entries, in meaning order. */
-function etymologyTexts(meanings: Pick<Meaning, "definitions">[]) {
+/** Texts of one section in Wiktionary dictionary entries, in meaning order. */
+export function sectionTexts(
+  meanings: Pick<Meaning, "definitions">[],
+  section: "Etymology" | "Grammar",
+) {
   const texts: string[] = [];
   const text = (value: unknown): string =>
     typeof value === "string"
@@ -18,7 +21,7 @@ function etymologyTexts(meanings: Pick<Meaning, "definitions">[]) {
     if (Array.isArray(value)) value.forEach(visit);
     else if (value && typeof value === "object") {
       const node = value as { data?: { content?: unknown }; content?: unknown };
-      if (node.data?.content === "Etymology-content") {
+      if (node.data?.content === `${section}-content`) {
         const found = text(node.content).trim();
         if (found && !texts.includes(found)) texts.push(found);
       } else visit(node.content);
@@ -205,7 +208,7 @@ export function germanCompoundEtymology(
   meanings: Pick<Meaning, "definitions">[],
   lemma: string,
 ) {
-  for (const text of etymologyTexts(meanings)) {
+  for (const text of sectionTexts(meanings, "Etymology")) {
     const parts = germanEtymologyParts(text, lemma);
     if (parts) return parts;
   }

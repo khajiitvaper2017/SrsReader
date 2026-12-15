@@ -1,6 +1,6 @@
 import { normalize } from "@/languages/text";
 import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
-import type { Note, NounGender } from "@/cards/model";
+import type { Note, NounGender, VerbClass } from "@/cards/model";
 import { germanNounField } from "@/cards/noun-article";
 
 export type EncounterIdentity = {
@@ -33,6 +33,7 @@ export type ReadingCardIdentity = {
   encounterKey?: string;
   importedGenders?: readonly string[];
   frequencyGender?: NounGender;
+  verbClass?: VerbClass;
 };
 
 export function readingCardIdentity(
@@ -41,11 +42,14 @@ export function readingCardIdentity(
 ): ReadingCardIdentity {
   if (note.encounter) return { encounterKey: cardEncounterKey(note.encounter) };
   if (note.frequency?.gender) return { frequencyGender: note.frequency.gender };
-  if (note.importedGenders) return { importedGenders: note.importedGenders };
-  if (!note.sourceId && !Array.isArray(note.source?.importedNotes)) return {};
+  const { verbClass } = note;
+  if (note.importedGenders)
+    return { importedGenders: note.importedGenders, verbClass };
+  if (!note.sourceId && !Array.isArray(note.source?.importedNotes))
+    return { verbClass };
   const gender =
     note.language === "de" ? germanNounField(lemma).gender : undefined;
-  return { importedGenders: gender ? [gender] : [] };
+  return { importedGenders: gender ? [gender] : [], verbClass };
 }
 
 export function importedGendersMatch(

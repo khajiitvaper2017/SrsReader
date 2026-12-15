@@ -1,3 +1,4 @@
+import type { VerbClass } from "@/cards/model";
 import type { DictionaryInflection } from "@/dictionaries/inflections";
 import type { DrillCell } from "@/drills/model";
 
@@ -161,7 +162,11 @@ export function paradigm(
  * Whether a verb's preterite differs from the regular -te pattern, as in
  * ging, kam, brachte, or hatte.
  */
-export function isIrregularVerb(lemma: string, preterite: string[]) {
+export function isIrregularVerb(
+  lemma: string,
+  preterite: string[],
+  ending = "te",
+) {
   return preterite.some((form) => {
     const [finite, ...particles] = form.split(/\s+/u);
     const particle = particles.join("");
@@ -172,10 +177,32 @@ export function isIrregularVerb(lemma: string, preterite: string[]) {
     const stem = base.replace(/e?n$/u, "");
     return (
       !!finite &&
-      finite !== `${stem}te` &&
-      finite !== `${stem}ete` &&
+      finite !== `${stem}${ending}` &&
+      finite !== `${stem}e${ending}` &&
       // -eln/-ern verbs keep their stem: wandern -> wanderte.
-      finite !== `${base.replace(/n$/u, "")}te`
+      finite !== `${base.replace(/n$/u, "")}${ending}`
     );
   });
+}
+
+/** Dictionaries list both verbs' forms together, without their class. */
+export function verbClassForms(
+  lemma: string,
+  verbClass: VerbClass,
+  key: string,
+  forms: string[],
+) {
+  const matching = forms.filter(
+    (form) =>
+      (key === "study_form_participle"
+        ? form.endsWith("en")
+        : isIrregularVerb(
+            lemma,
+            [form],
+            key === "study_form_present" ? "t" : "te",
+          )) ===
+      (verbClass === "Strong"),
+  );
+  // "bewegt" is the present tense of both verbs.
+  return matching.length ? matching : forms;
 }

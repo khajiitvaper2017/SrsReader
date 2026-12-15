@@ -1,3 +1,4 @@
+import { splitSavedVerbs } from "@/srs/frequency-upgrade";
 import { browser } from "wxt/browser";
 import { broadcast, notify } from "@/background/events";
 import {
@@ -239,6 +240,7 @@ const run: SyncRun = {
     transfer.authorizationRequired = false;
     await browser.alarms.clear(retryAlarm);
     await persist();
+    if (await splitSavedVerbs()) await notify(undefined, "collection");
   },
 };
 
@@ -542,6 +544,15 @@ export async function setAutomaticSync(enabled: boolean) {
     await browser.alarms.clear(editAlarm);
     await browser.alarms.clear(retryAlarm);
   }
+}
+/** Whether a sync will run without the user starting it. */
+export async function syncsAutomatically() {
+  await initialize();
+  return (
+    transfer.automatic &&
+    !transfer.authorizationRequired &&
+    !!(await currentAccount())
+  );
 }
 export async function automaticSync(reconnect = false) {
   await initialize();

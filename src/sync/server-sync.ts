@@ -2,7 +2,12 @@ import { notify } from "@/background/events";
 import { db } from "@/platform/database/db";
 import { contentPrefix } from "@/sync/media";
 import type { CollectionBase, SyncDecision } from "@/sync/model";
-import { localCollection, type SyncRun } from "@/sync/run";
+import {
+  applyDownload,
+  localCollection,
+  newerCopy,
+  type SyncRun,
+} from "@/sync/run";
 import {
   commitObject,
   downloadMedia,
@@ -85,6 +90,7 @@ async function pullServer(
   version: number,
   generation: number,
   mediaGeneration: number,
+  allowNewer: boolean,
 ) {
   const total = objects.reduce((sum, object) => sum + object.size, 0);
   let done = 0;
@@ -104,10 +110,11 @@ async function pullServer(
     sources.push(id);
   }
   await run.report("apply", 0, 0);
-  await run.processWork({
+  const loaded = await applyDownload(run, {
     action: "serverApply",
     sources,
     fromSnapshot,
+    allowNewer,
     base: {
       id: "collection-base",
       account,
@@ -116,9 +123,11 @@ async function pullServer(
       mediaGeneration,
     },
   });
+  if (!loaded) return false;
   await notify();
   await notify(undefined, "settings");
   await run.processWork({ action: "rebuild" });
+  return true;
 }
 
 async function transferServerMedia(run: SyncRun, account: string) {
@@ -200,7 +209,7 @@ export async function synchronizeServer(
   run: SyncRun,
   account: string,
   decision?: SyncDecision,
-) {
+): Promise<void> {
   await run.report("check", 0, 0);
   let state = await serverState();
   run.checkCancelled();
@@ -223,8 +232,10 @@ export async function synchronizeServer(
   const baseVersion = base ? Number(base.file) : -1;
   const remoteChanged = state.version !== baseVersion;
   const serverEmpty = state.version === 0;
-  const token = JSON.stringify([account, generation, state.version]);
-  const conflict = !serverEmpty && (base ? dirty && remoteChanged : !empty);
+  const newer = (await newerCopy(account)) === String(state.version);
+  const token = JSON.stringify([account, generation, state.version, newer]);
+  const conflict =
+    !serverEmpty && ((base ? dirty && remoteChanged : !empty) || newer);
   // Only the explicit "Replace this device" action has no conflict token.
   const replace = decision?.keep === "server" && decision.token === "";
   const keep =
@@ -234,10 +245,19 @@ export async function synchronizeServer(
     return;
   }
   if (conflict && keep !== "server" && keep !== "local") {
-    run.setChoice({ token, canUpload: !empty, copies: [{ id: "server" }] });
+    run.setChoice({
+      token,
+      canUpload: !empty,
+      newer,
+      copies: [{ id: "server" }],
+    });
     return;
   }
   run.setChoice(null);
+  // "Replace this device" does not warn, so it may only reload a version that
+  // this device already loaded.
+  const allowNewer = replace ? !remoteChanged : newer;
+  let loaded = true;
   const full = () =>
     pullServer(
       run,
@@ -252,19 +272,20 @@ export async function synchronizeServer(
       state.version,
       generation,
       mediaGeneration,
+      allowNewer,
     );
   if (keep === "server") {
-    if (!serverEmpty) await full();
+    if (!serverEmpty) loaded = await full();
   } else if (keep === "local" || serverEmpty) {
     if (!empty) await pushServer(run, account, generation, true, state.version);
-  } else if (!base) await full();
+  } else if (!base) loaded = await full();
   else if (dirty)
     await pushServer(run, account, generation, false, state.version);
   else if (remoteChanged) {
     if (state.snapshot && baseVersion < (state.snapshot.version ?? 0))
-      await full();
+      loaded = await full();
     else
-      await pullServer(
+      loaded = await pullServer(
         run,
         account,
         state.deltas.filter(({ version }) => (version ?? 0) > baseVersion),
@@ -272,8 +293,11 @@ export async function synchronizeServer(
         state.version,
         generation,
         mediaGeneration,
+        allowNewer,
       );
   }
+  // Checks again, now asking about the newer copy.
+  if (!loaded) return synchronizeServer(run, account);
   await transferServerMedia(run, account);
   await run.complete();
 }

@@ -9,13 +9,20 @@ export type SyncWork =
       mediaGeneration: number;
       includeMediaHashes: boolean;
     }
-  | { action: "apply"; source: string; hash: string; base: CollectionBase }
+  | {
+      action: "apply";
+      source: string;
+      hash: string;
+      base: CollectionBase;
+      allowNewer: boolean;
+    }
   | { action: "serverPrepare"; generation: number; snapshot: boolean }
   | {
       action: "serverApply";
       sources: string[];
       fromSnapshot: boolean;
       base: CollectionBase;
+      allowNewer: boolean;
     }
   | { action: "media" }
   | { action: "rebuild" };

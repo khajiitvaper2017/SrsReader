@@ -7,17 +7,13 @@ import {
 import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
 import { grammarFeatures, importedGendersMatch } from "@/cards/encounter-key";
 import { t } from "@/shared/i18n/i18n";
-import { dictionaryTagValues, tagFeatures } from "@/dictionaries/grammar-tags";
+import {
+  dictionaryTagValues,
+  matchesImportedGender,
+  tagFeatures,
+} from "@/dictionaries/grammar-tags";
 
-export { dictionaryTagValues };
-
-export function matchesImportedGender(
-  meaning: Pick<Meaning, "dictionaryId" | "tags">,
-  genders: readonly string[],
-) {
-  const tagged = dictionaryTagValues([meaning], "Gender");
-  return !tagged.length || genders.some((gender) => tagged.includes(gender));
-}
+export { dictionaryTagValues, matchesImportedGender };
 
 export function dictionaryPartsOfSpeech(meanings: Meaning[]): string[] {
   const parts = meanings.flatMap((meaning) =>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Accordion,
   ActionIcon,
+  Alert,
   Anchor,
   Button,
   Group,
@@ -383,6 +384,9 @@ export function SyncSettings() {
           data-srs-reader
         >
           <Stack gap="sm">
+            {choice.newer && (
+              <Alert color="yellow">{t("sync_newer_version")}</Alert>
+            )}
             <Text variant="supporting">{t("sync_choice_help")}</Text>
             {choice.copies.length > 1 && (
               <Radio.Group

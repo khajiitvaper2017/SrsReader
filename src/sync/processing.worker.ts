@@ -52,7 +52,12 @@ self.onmessage = async (
       case "apply": {
         const source = (await db.syncMeta.get(request.source))?.blob;
         if (!(source instanceof Blob)) throw new Error("sync_invalid_snapshot");
-        await applyCollection(source, request.hash, request.base);
+        await applyCollection(
+          source,
+          request.hash,
+          request.base,
+          request.allowNewer,
+        );
         break;
       }
       case "serverPrepare":
@@ -63,6 +68,7 @@ self.onmessage = async (
           request.sources,
           request.fromSnapshot,
           request.base,
+          request.allowNewer,
         );
         break;
       case "media": {

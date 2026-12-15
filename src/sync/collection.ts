@@ -6,6 +6,7 @@ import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { defaults, settingsSchema } from "@/settings/model";
 import { saveSettings } from "@/settings/store";
+import { verbUpgradeId } from "@/srs/frequency-upgrade";
 import { invalidateRwkv } from "@/srs/engines/rwkv/storage";
 import { applyMediaList, prepareMedia } from "@/sync/media";
 import { outgoingHashes, putSyncBatches } from "@/sync/metadata";
@@ -24,8 +25,35 @@ const mediaFields = z.object({
   bytes: z.number().int().nonnegative(),
   mime: z.string(),
 });
+// An older version asks the user before loading a newer name, because it drops
+// the fields it does not know. Versions up to 0.4.3 refuse it. Rename it again
+// when a later version adds fields an older one would lose.
+const oldFormat = "srs-reader-collection";
+export const collectionFormat = "srs-reader-collection-2";
+
+/** Checks a downloaded format name; true when an older version wrote it. */
+export function writtenByOlderVersion(
+  value: unknown,
+  older: string,
+  current: string,
+  allowNewer: boolean,
+) {
+  const format = (value as { format?: unknown } | null)?.format;
+  if (format === current) return false;
+  if (format === older) return true;
+  if (typeof format !== "string" || !format.startsWith(`${older}-`))
+    throw new Error("sync_invalid_snapshot");
+  if (!allowNewer) throw new Error("sync_newer_version");
+  return false;
+}
+export const collectionFromOlderVersion = (
+  value: unknown,
+  allowNewer: boolean,
+) => writtenByOlderVersion(value, oldFormat, collectionFormat, allowNewer);
+
 const schema = learningRowsSchema.extend({
-  format: z.literal("srs-reader-collection"),
+  // Checked by writtenByOlderVersion.
+  format: z.string(),
   version: z.literal(1),
   settings: z.record(z.string(), z.unknown()),
   media: z.array(
@@ -123,7 +151,7 @@ export async function readCollection(generation: number) {
           return item;
         });
         return {
-          format: "srs-reader-collection" as const,
+          format: collectionFormat,
           version: 1 as const,
           settings: portableSettings(
             settingsSchema.parse(
@@ -175,9 +203,12 @@ export function collectionRows(data: CollectionData) {
   return rows;
 }
 
-export function rowsCollection(rows: Map<string, unknown>) {
+export function rowsCollection(
+  rows: Map<string, unknown>,
+  olderVersion: boolean,
+) {
   const data: Record<string, unknown> = {
-    format: "srs-reader-collection",
+    format: olderVersion ? oldFormat : collectionFormat,
     version: 1,
     settings: rows.get("settings" + rowSeparator + "main") ?? {},
     media: [],
@@ -246,18 +277,21 @@ export async function applyCollection(
   source: Blob,
   hash: string,
   base: CollectionBase,
+  allowNewer: boolean,
 ) {
   if ((await mediaHash(source)) !== hash)
     throw new Error("sync_invalid_snapshot");
-  return applyCollectionData(await unpackCollection(source), base);
+  return applyCollectionData(await unpackCollection(source), base, allowNewer);
 }
 
 /** Replaces the local collection with `value`, writing only rows that differ. */
 export async function applyCollectionData(
   value: unknown,
   base: CollectionBase | { generation: number },
+  allowNewer: boolean,
   saveBase: () => Promise<unknown> = () => Promise.resolve(),
 ) {
+  const olderVersion = collectionFromOlderVersion(value, allowNewer);
   const data = schema.parse(value);
   validateLearningRows(data);
   if (
@@ -322,6 +356,8 @@ export async function applyCollectionData(
           });
           if (history) await invalidateRwkv();
           if ("id" in base) await db.syncMeta.put(base);
+          // Its verbs may still share one card.
+          if (olderVersion) await db.syncMeta.delete(verbUpgradeId);
           await saveBase();
         }),
     );

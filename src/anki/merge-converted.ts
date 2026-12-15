@@ -118,6 +118,7 @@ export async function mergeConverted(
       reviewAnswer:
         previous?.reviewAnswer ??
         group.find((note) => note.reviewAnswer)?.reviewAnswer,
+      verbClass: previous?.verbClass,
       importedGenders: [
         ...new Set(group.flatMap((note) => note.importedGenders ?? [])),
       ],

@@ -1464,6 +1464,7 @@
   "sync_drive_error": "Google Drive could not complete the request. Please try again.",
   "sync_permission_required": "Google sign-in needs browser permission to open the authorization flow. Allow the requested permission and reconnect.",
   "sync_invalid_snapshot": "The synced data is invalid or uses an unsupported format. It has not been applied to this device.",
+  "sync_newer_version": "A saved copy comes from a newer version of SrsReader. If you download it, details this version does not know are lost here, and later syncs can remove them from your other devices too. To keep everything, cancel and update SrsReader on this device first.",
   "sync_invalid_media": "A synced media file is missing or damaged. Sync could not finish.",
   "sync_cancelled": "Sync was cancelled. Changes not yet uploaded will be kept for the next sync.",
   "sync_invalid_data": "The synced data is invalid or contains inconsistent references. It has not been applied to this device."

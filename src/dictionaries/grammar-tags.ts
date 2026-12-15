@@ -45,6 +45,8 @@ export const tagFeatures = new Map<string, [string, string[]]>(
     ["Mood", "Cnd", "cond conditional"],
     ["Mood", "Imp", "imp imperative"],
     ["Reflex", "Yes", "vr refl reflexive"],
+    ["VerbClass", "Strong", "strong unreg"],
+    ["VerbClass", "Weak", "weak"],
   ].flatMap(([feature, values, aliases]) =>
     aliases!.split(" ").map((alias) => [alias, [feature!, values!.split(",")]]),
   ),
@@ -70,6 +72,14 @@ export function dictionaryTagValues(
       ),
     ),
   ];
+}
+
+export function matchesImportedGender(
+  meaning: Pick<Meaning, "dictionaryId" | "tags">,
+  genders: readonly string[],
+) {
+  const tagged = dictionaryTagValues([meaning], "Gender");
+  return !tagged.length || genders.some((gender) => tagged.includes(gender));
 }
 
 const obsoleteTag = /^(?:veraltet|obsolete|obs|archaic)$/iu;

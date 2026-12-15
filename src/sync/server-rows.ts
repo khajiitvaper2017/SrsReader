@@ -1,12 +1,14 @@
 import { db } from "@/platform/database/db";
 import {
   applyCollectionData,
+  collectionFromOlderVersion,
   collectionRows,
   packCollection,
   readCollection,
   rowHash,
   rowsCollection,
   unpackCollection,
+  writtenByOlderVersion,
   type CollectionData,
 } from "@/sync/collection";
 import type { CollectionBase } from "@/sync/model";
@@ -20,8 +22,11 @@ import type { CollectionBase } from "@/sync/model";
 export const serverOutgoingId = "server-outgoing";
 export const serverHashesId = "server-base-hashes";
 
+const oldDeltaFormat = "srs-reader-delta";
+const deltaFormat = "srs-reader-delta-2";
+
 type Delta = {
-  format: "srs-reader-delta";
+  format: typeof oldDeltaFormat | typeof deltaFormat;
   version: 1;
   put: [string, unknown][];
   delete: string[];
@@ -71,7 +76,7 @@ export async function prepareServerChanges(
   if (snapshot) blob = await packCollection(data);
   else {
     const delta: Delta = {
-      format: "srs-reader-delta",
+      format: deltaFormat,
       version: 1,
       put: [...rows].filter(([key]) => previous.get(key) !== hashes.get(key)),
       delete: [...previous.keys()].filter((key) => !rows.has(key)),
@@ -94,6 +99,7 @@ export async function applyServerCollection(
   sources: string[],
   fromSnapshot: boolean,
   base: CollectionBase,
+  allowNewer: boolean,
 ) {
   const blobs: Blob[] = [];
   for (const id of sources) {
@@ -102,33 +108,31 @@ export async function applyServerCollection(
     blobs.push(blob);
   }
   let rows: Map<string, unknown>;
+  let olderVersion = false;
   if (fromSnapshot) {
     const first = await unpackCollection(blobs.shift()!);
-    if (
-      !first ||
-      typeof first !== "object" ||
-      (first as { format?: unknown }).format !== "srs-reader-collection"
-    )
-      throw new Error("sync_invalid_snapshot");
+    olderVersion = collectionFromOlderVersion(first, allowNewer);
     rows = collectionRows(first as CollectionData);
   } else rows = collectionRows(await readCollection(base.generation));
   for (const blob of blobs) {
     const delta = (await unpackCollection(blob)) as Delta;
-    if (
-      delta?.format !== "srs-reader-delta" ||
-      !Array.isArray(delta.put) ||
-      !Array.isArray(delta.delete)
-    )
+    if (writtenByOlderVersion(delta, oldDeltaFormat, deltaFormat, allowNewer))
+      olderVersion = true;
+    if (!Array.isArray(delta.put) || !Array.isArray(delta.delete))
       throw new Error("sync_invalid_snapshot");
     for (const key of delta.delete) rows.delete(key);
     for (const [key, row] of delta.put) rows.set(key, row);
   }
   const hashes = await packHashes(await rowHashes(rows));
-  await applyCollectionData(rowsCollection(rows), base, () =>
-    db.syncMeta.put({
-      id: serverHashesId,
-      account: base.account,
-      blob: hashes,
-    }),
+  await applyCollectionData(
+    rowsCollection(rows, olderVersion),
+    base,
+    allowNewer,
+    () =>
+      db.syncMeta.put({
+        id: serverHashesId,
+        account: base.account,
+        blob: hashes,
+      }),
   );
 }

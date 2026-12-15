@@ -41,6 +41,8 @@ const cardEncounterSchema = z.object({
 export const reviewAnswerMaxLength = 500;
 const nounGenderSchema = z.enum(["Fem", "Masc", "Neut"]);
 export type NounGender = z.infer<typeof nounGenderSchema>;
+const verbClassSchema = z.enum(["Strong", "Weak"]);
+export type VerbClass = z.infer<typeof verbClassSchema>;
 export type CardEncounter = z.infer<typeof cardEncounterSchema>;
 export const noteSchema = z.object({
   id: z.string(),
@@ -60,6 +62,8 @@ export const noteSchema = z.object({
       split: z.boolean().optional(),
     })
     .optional(),
+  /** Which of two same-spelled German verbs the card teaches. */
+  verbClass: verbClassSchema.optional(),
   mediaNamespace: z.string(),
   version: z.number().int().nonnegative(),
   created: z.number().finite(),
