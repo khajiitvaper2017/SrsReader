@@ -1,6 +1,4 @@
 import type { CardEncounter } from "@/cards/model";
-import { dictionaryTagValues } from "@/dictionaries/grammar";
-import type { Meaning } from "@/dictionaries/model";
 import type { Occurrence } from "@/languages/analysis";
 import { grammarFeatures } from "@/cards/encounter-key";
 import { occurrenceAnalysis } from "@/languages/udpipe";
@@ -38,35 +36,4 @@ export async function resolveCardEncounter(
   if (!analysis) return encounter;
   Object.assign(encounter, grammarFeatures(analysis.grammar));
   return encounter;
-}
-
-export function meaningsForEncounter(
-  meanings: Meaning[],
-  encounter: CardEncounter,
-): Meaning[] {
-  const parts = encounter.pos.split(",").filter(Boolean);
-  if (
-    encounter.feats.VerbForm === "Part" &&
-    parts.some((part) => part === "ADJ" || part === "ADV")
-  )
-    parts.push("VERB", "AUX");
-  return meanings.filter((meaning) => {
-    if (
-      meaning.dictionaryId === "personal" ||
-      meaning.customDefinitions !== undefined
-    )
-      return true;
-    return ["UPOS", "Gender", "Animacy", "Aspect"].every((feature) => {
-      const actual =
-        feature === "UPOS"
-          ? parts
-          : (encounter.feats[feature]?.split(",") ?? []);
-      const allowed = dictionaryTagValues([meaning], feature);
-      return (
-        !actual.length ||
-        !allowed.length ||
-        actual.some((value) => allowed.includes(value))
-      );
-    });
-  });
 }

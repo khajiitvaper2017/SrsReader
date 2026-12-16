@@ -1,4 +1,3 @@
-import type { CardEncounter } from "@/cards/model";
 import type { SurfaceAnalysis } from "@/languages/analysis";
 import { miningLookupCache } from "@/dictionaries/lookup-rows";
 import { wordFrequencyRanks } from "@/dictionaries/frequency";
@@ -7,19 +6,24 @@ import { isProperNameMeaning, type LookupWord } from "@/dictionaries/model";
 import { sentenceSegments } from "@/languages/sentences";
 import { analyzeTexts, availableUdpipeModel } from "@/languages/udpipe";
 import { miningTextLimit, type MiningSource } from "@/mining/source";
+import {
+  repeatedPart,
+  sentencePicker,
+  type MiningRecord,
+  type ParsedSource,
+} from "@/mining/parsed";
 import { db } from "@/platform/database/db";
 import { logScanWarning } from "@/platform/messaging/events";
 import { dictionaryScanTiming, scanTexts } from "@/reader/scan";
 import type { Settings } from "@/settings/model";
 import { t } from "@/shared/i18n/i18n";
+import { queueEntries } from "@/srs/queue-entries";
+import { packCollection, unpackCollection } from "@/sync/collection";
 import { miningText } from "@/mining/text";
 
-export type MiningWord = {
-  word: LookupWord;
-  encounter: CardEncounter;
-  part: string;
-  properName: boolean;
-  count: number;
+export type MiningWord = ParsedSource["words"][number] & {
+  /** Position in the parsed source's word list. */
+  index: number;
   rank?: number;
 };
 
@@ -78,12 +82,13 @@ function uncertainGermanMatch(
   return false;
 }
 
+/** Analyzes a source and keeps the result, replacing an older one of it. */
 export async function analyzeMiningSource(
   source: MiningSource,
   language: string,
   settings: Settings,
   onProgress: (processed: number, total: number) => void,
-) {
+): Promise<MiningRecord> {
   if (!source.text.trim()) throw new Error(t("mining_empty_text"));
   if (source.text.length > miningTextLimit)
     throw new Error(t("mining_text_too_large"));
@@ -96,8 +101,9 @@ export async function analyzeMiningSource(
     { length: Math.ceil(blocks.length / batchSize) },
     (_, index) => blocks.slice(index * batchSize, (index + 1) * batchSize),
   );
-  const words = new Map<string, MiningWord>();
-  const mined = Date.now();
+  const parsed: ParsedSource = { words: [], grammar: [], sentences: [] };
+  const wordIndexes = new Map<string, number>();
+  const grammarIndexes = new Map<string, number>();
   let contextualCharacters = 0;
   function parseBatch(batch: string[] | undefined) {
     if (model && batch)
@@ -131,6 +137,10 @@ export async function analyzeMiningSource(
   ) {
     const sentences = batch.map((block) => sentenceSegments(block, language));
     const counted = batch.map(() => new Set<string>());
+    const parsedSentences = new Map<
+      string,
+      ParsedSource["sentences"][number]
+    >();
     await scanTexts(
       batch,
       language,
@@ -159,25 +169,9 @@ export async function analyzeMiningSource(
             ...(span.related ?? []).map((range) => range.start),
           );
           const key = JSON.stringify([match.id, position]);
-          if (counted[index]!.has(key)) return;
+          const repeated = counted[index]!.has(key);
           counted[index]!.add(key);
 
-          const previous = words.get(match.id);
-          // "sein" shares one dictionary ID for the verb and possessive.
-          // For the verb card prefer an unambiguous example if one appears.
-          const replacePossessive =
-            previous &&
-            language === "de" &&
-            match.lemma === "sein" &&
-            previous.part === "VERB" &&
-            /^seine[nmrs]?$/iu.test(previous.encounter.context.surface) &&
-            /^(?:bin|bist|ist|sind|seid|war|waren)$/iu.test(
-              batch[index]!.slice(span.start, span.end),
-            );
-          if (previous && !replacePossessive) {
-            previous.count++;
-            return;
-          }
           const block = batch[index]!;
           const segments = sentences[index]!;
           const first = segments.containing(span.start);
@@ -185,71 +179,114 @@ export async function analyzeMiningSource(
           const from = first?.index ?? span.start;
           const to = last ? last.index + last.segment.length : span.end;
           const raw = block.slice(from, to);
-          const sentence = raw.trim();
+          const sentenceKey = `${index}:${from}:${to}`;
+          let sentence = parsedSentences.get(sentenceKey);
+          if (!sentence) {
+            sentence = { text: raw.trim(), tokens: [] };
+            parsedSentences.set(sentenceKey, sentence);
+            parsed.sentences.push(sentence);
+          }
           const start =
             span.start - from - (raw.length - raw.trimStart().length);
-          const end = start + span.end - span.start;
-          const surface = sentence.slice(start, end);
-          const [, pos, features] = JSON.parse(span.encounterKey) as [
-            string,
-            string,
-            [string, string][],
-          ];
-          const dictionaryParts = dictionaryTagValues(match.meanings, "UPOS");
-          const properName =
-            span.properName ??
-            (dictionaryParts[0] === "PROPN" ||
-              (match.meanings
-                .filter((meaning) => meaning.tags !== "ipa")
-                .every(isProperNameMeaning) &&
-                match.meanings.some(isProperNameMeaning)));
-          words.set(match.id, {
-            word: match,
-            encounter: {
-              context: {
-                language,
-                sentence,
-                surface,
-                start,
-                end,
-                title: source.title,
-                url: source.url,
-                mined,
-              },
-              pos,
-              feats: Object.fromEntries(features),
-            },
-            part:
-              analysis?.partsOfSpeech[0] ||
-              dictionaryParts[0] ||
-              (/\s/u.test(match.lemma) ? "PHRASE" : ""),
-            properName,
-            count: (previous?.count ?? 0) + 1,
-          });
+          let wordIndex = wordIndexes.get(match.id);
+          if (wordIndex === undefined) {
+            const dictionaryParts = dictionaryTagValues(match.meanings, "UPOS");
+            wordIndex =
+              parsed.words.push({
+                id: match.id,
+                lemma: match.lemma,
+                reading: match.reading,
+                part:
+                  analysis?.partsOfSpeech[0] ||
+                  dictionaryParts[0] ||
+                  (/\s/u.test(match.lemma) ? "PHRASE" : ""),
+                properName:
+                  span.properName ??
+                  (dictionaryParts[0] === "PROPN" ||
+                    (match.meanings
+                      .filter((meaning) => meaning.tags !== "ipa")
+                      .every(isProperNameMeaning) &&
+                      match.meanings.some(isProperNameMeaning))),
+                count: 0,
+              }) - 1;
+            wordIndexes.set(match.id, wordIndex);
+          }
+          let grammar = repeatedPart;
+          if (!repeated) {
+            parsed.words[wordIndex]!.count++;
+            const [, pos, features] = JSON.parse(span.encounterKey) as [
+              string,
+              ...ParsedSource["grammar"][number],
+            ];
+            const grammarKey = JSON.stringify([pos, features]);
+            grammar =
+              grammarIndexes.get(grammarKey) ??
+              parsed.grammar.push([pos, features]) - 1;
+            grammarIndexes.set(grammarKey, grammar);
+          }
+          sentence.tokens.push([
+            wordIndex,
+            start,
+            start + span.end - span.start,
+            grammar,
+          ]);
         },
       },
     );
   }
-  const candidates = [...words.values()];
-  const saved = await db.vocabulary.bulkGet(
-    candidates.map(({ word }) => word.id),
-  );
-  const fresh = candidates.filter((_, index) => !saved[index]);
+  const record: MiningRecord = {
+    id: JSON.stringify([language, source.title, source.url]),
+    language,
+    title: source.title,
+    url: source.url,
+    created: Date.now(),
+    coverage:
+      model && text.length
+        ? Math.floor((contextualCharacters * 100) / text.length)
+        : undefined,
+    data: await packCollection(parsed),
+  };
+  await db.miningSources.put(record);
+  return record;
+}
+
+/** Splits an analyzed source's words into new and saved ones. */
+export async function loadMiningSource(
+  source: MiningRecord,
+  settings: Settings,
+) {
+  const { language } = source;
+  const parsed = (await unpackCollection(source.data)) as ParsedSource;
+  const words = parsed.words.map((word, index) => ({ ...word, index }));
+  const [rows, entries] = await Promise.all([
+    db.vocabulary.where("language").equals(language).primaryKeys(),
+    queueEntries(language),
+  ]);
+  const savedIds = new Set(rows);
+  const fresh = words.filter((word) => !savedIds.has(word.id));
   const ranks = new Map<string, number>();
   for (let offset = 0; offset < fresh.length; offset += 1000) {
     const batch = fresh.slice(offset, offset + 1000);
     for (const [id, rank] of await wordFrequencyRanks(
-      batch.map(({ word }) => word),
+      batch.map((word) => ({ ...word, language })),
       settings,
     ))
       if (Number.isFinite(rank)) ranks.set(id, rank);
   }
+  const known = new Set(
+    entries.flatMap((entry) =>
+      entry.wordId && (entry.known || entry.card?.state) ? [entry.wordId] : [],
+    ),
+  );
   return {
-    contextualCoverage:
-      model && text.length
-        ? Math.floor((contextualCharacters * 100) / text.length)
-        : undefined,
+    source,
     hasRanks: ranks.size > 0,
-    words: fresh.map((entry) => ({ ...entry, rank: ranks.get(entry.word.id) })),
+    words: fresh.map((word): MiningWord => ({
+      ...word,
+      rank: ranks.get(word.id),
+    })),
+    saved: words.filter((word): word is MiningWord => savedIds.has(word.id)),
+    examples: sentencePicker(parsed, source, known),
   };
 }
+export type MiningPreview = Awaited<ReturnType<typeof loadMiningSource>>;

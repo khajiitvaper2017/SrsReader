@@ -32,14 +32,14 @@ function wordListSnapshot(language: string) {
   return result;
 }
 
-export async function listWords(
-  request: Extract<Request, { action: "words" }>,
+export async function matchingWords(
+  request: Extract<Request, { action: "words" | "wordIds" }>,
   settings: Settings,
 ) {
   const language = request.language || settings.studyLanguage;
   const { words, decks } = await wordListSnapshot(language);
   const query = folded(request.query.trim(), language);
-  const matching = wordsInDeck(studyGroups(words, decks), request.deckId)
+  return wordsInDeck(studyGroups(words, decks), request.deckId)
     .filter(
       (word) =>
         (!query ||
@@ -55,6 +55,13 @@ export async function listWords(
               ) === request.filter)),
     )
     .sort((a, b) => b.updated - a.updated);
+}
+
+export async function listWords(
+  request: Extract<Request, { action: "words" }>,
+  settings: Settings,
+) {
+  const matching = await matchingWords(request, settings);
   const page = Math.min(
     request.page,
     Math.max(1, Math.ceil(matching.length / 50)),

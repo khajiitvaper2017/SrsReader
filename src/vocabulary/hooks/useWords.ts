@@ -6,6 +6,8 @@ import { db } from "@/platform/database/db";
 import type { Deck } from "@/srs/deck-model";
 import { deckTree } from "@/srs/deck-tree";
 import { useDebouncedValue } from "@mantine/hooks";
+import type { Request as SrsRequest } from "@/srs/contracts";
+import { notifications } from "@mantine/notifications";
 import type { Request } from "@/vocabulary/contracts";
 import { vocabularyClient } from "@/vocabulary/client";
 import type { SentenceExample } from "@/examples/model";
@@ -95,6 +97,66 @@ export function useWords({
     "dictionaries",
     "collection",
   ]);
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const [managing, setManaging] = useState(false);
+  // Words outside the current list must not be changed by accident.
+  useEffect(() => setChecked(new Set()), [language, deckId, search, filter]);
+  function toggleChecked(id: string) {
+    setChecked((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+  function toggleAllChecked() {
+    if (checked.size) return setChecked(new Set());
+    void action(async () =>
+      setChecked(
+        new Set(
+          await vocabularyClient({
+            action: "wordIds",
+            language,
+            deckId,
+            query: search,
+            filter,
+          }),
+        ),
+      ),
+    );
+  }
+  async function manageChecked(
+    operation: Extract<SrsRequest, { action: "manageWords" }>["operation"],
+    targetDeckId?: string,
+  ) {
+    const count = checked.size;
+    if (
+      operation === "delete" &&
+      !confirm(
+        t(deckId ? "words_delete_from_deck_confirm" : "words_delete_confirm", {
+          count,
+        }),
+      )
+    )
+      return;
+    setManaging(true);
+    await action(async () => {
+      await srsClient({
+        action: "manageWords",
+        language,
+        deckId,
+        ids: [...checked],
+        operation,
+        targetDeckId,
+      });
+      if (operation === "delete" && checked.has(selected)) setSelected("");
+      setChecked(new Set());
+      notifications.show({
+        message: t("words_updated", { count }),
+        role: "status",
+      });
+    });
+    setManaging(false);
+  }
   const pages = Math.max(1, Math.ceil(total / 50));
   const [savedWord, setWord] = useState<WordWithCards>();
   const word =
@@ -212,6 +274,11 @@ export function useWords({
     decksReady: decks !== undefined,
     loading,
     pageWords: words,
+    checked,
+    managing,
+    toggleChecked,
+    toggleAllChecked,
+    manageChecked,
     page,
     pages,
     setPage,

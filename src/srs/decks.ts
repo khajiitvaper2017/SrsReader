@@ -22,6 +22,7 @@ import {
 } from "@/srs/frequency-headword";
 import {
   allReviewCards,
+  deleteWords,
   languageWords,
   replaceMeanings,
   wordWriteTables,
@@ -45,6 +46,9 @@ import {
   type DeckNode,
 } from "@/srs/deck-tree";
 import type { Deck } from "@/srs/deck-model";
+import type { Request } from "@/srs/contracts";
+import { dayStart, studyDay } from "@/srs/study-day";
+import { emptySchedule } from "@/srs/model";
 import type { Card } from "@/cards/model";
 import type { DeckReviewSettings } from "@/srs/preferences";
 
@@ -142,7 +146,7 @@ export async function studyOverview(settings: Settings) {
 export async function manageStudyDeck(
   language: string,
   deckId: string,
-  operation: "refresh" | "clear" | "delete",
+  operation: "refresh" | "clear" | "clearNew" | "delete",
   dictionaryId?: string,
 ) {
   if (operation === "refresh")
@@ -163,12 +167,100 @@ export async function manageStudyDeck(
   const cards = await db.cards
     .where("language")
     .equals(language)
-    .filter((card) =>
-      mined ? card.deckId === null : ids.includes(card.deckId!),
+    .filter(
+      (card) =>
+        (mined ? card.deckId === null : ids.includes(card.deckId!)) &&
+        // A mastered word has no schedule, so it is kept too.
+        (operation !== "clearNew" || card.schedule?.reps === 0),
     )
     .primaryKeys();
   await deleteCards(cards);
   if (!mined && operation === "delete") await db.decks.bulkDelete(ids);
+}
+
+export async function manageWords(
+  {
+    language,
+    ids,
+    deckId,
+    operation,
+    targetDeckId,
+  }: Extract<Request, { action: "manageWords" }>,
+  settings: Settings,
+) {
+  const decks = await db.decks.where("language").equals(language).toArray();
+  const deckIds =
+    deckId && deckId !== "mined" ? deckIdsInTree(decks, deckId) : [];
+  const notes = await db.notes.where("wordId").anyOf(ids).toArray();
+  const wordCards = await db.cards
+    .where("noteId")
+    .anyOf(notes.map((note) => note.id))
+    .toArray();
+  const cards = wordCards.filter(
+    (card) =>
+      !deckId ||
+      (deckId === "mined"
+        ? card.deckId === null
+        : deckIds.includes(card.deckId!)),
+  );
+  if (operation === "delete") {
+    await deleteCards(cards.map((card) => card.id));
+    const noteIds = new Set(wordCards.map((card) => card.noteId));
+    const withCards = new Set(
+      notes.filter((note) => noteIds.has(note.id)).map((note) => note.wordId),
+    );
+    await deleteWords(ids.filter((id) => !withCards.has(id)));
+    return;
+  }
+  const nodes = deckTree(decks);
+  const target = nodes.find((deck) => deck.id === targetDeckId);
+  // A frequency deck removes words that are not in its list.
+  if (
+    operation === "move" &&
+    targetDeckId !== "mined" &&
+    (!target || target.dictionaryId)
+  )
+    throw new Error(t("study_deck_not_found"));
+  const now = Date.now();
+  const buriedUntil = dayStart(
+    studyDay(now, settings.rolloverHour) + 1,
+    settings.rolloverHour,
+  );
+  await db.transaction(
+    "rw",
+    [db.cards, db.vocabulary, db.decks, db.srsMeta],
+    async () => {
+      if (operation === "move" && target)
+        await keepParentDecks(decks, nodes, target.id);
+      if (operation === "master" || operation === "unmaster")
+        await db.vocabulary
+          .where("id")
+          .anyOf(ids)
+          .modify((word) => {
+            word.known = operation === "master";
+            word.version++;
+            word.updated = now;
+          });
+      await db.cards.bulkPut(
+        cards.map((card) => ({
+          ...card,
+          ...(operation === "move"
+            ? { deckId: target?.id ?? null }
+            : operation === "bury"
+              ? { buriedUntil }
+              : operation === "suspend" || operation === "resume"
+                ? { suspended: operation === "suspend" }
+                : operation === "unmaster"
+                  ? { schedule: card.schedule ?? emptySchedule() }
+                  : {}),
+          srsVersion: card.srsVersion + 1,
+          version: card.version + 1,
+          updated: now,
+        })),
+      );
+      await db.srsMeta.update("main", { undo: undefined });
+    },
+  );
 }
 
 export async function saveStudyDeck(

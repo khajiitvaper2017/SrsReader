@@ -219,7 +219,6 @@ function LookupEntry({
             {onBack && (
               <ActionIcon
                 onClick={onBack}
-                disabled={busy}
                 title={t("back_to_previous_word")}
                 aria-label={t("back_to_previous_word")}
                 variant="subtle"
@@ -501,7 +500,6 @@ function LookupEntry({
             <Group gap="xs">
               <ActionIcon
                 onClick={onBack}
-                disabled={busy}
                 title={t("back_to_previous_word")}
                 aria-label={t("back_to_previous_word")}
                 variant="subtle"

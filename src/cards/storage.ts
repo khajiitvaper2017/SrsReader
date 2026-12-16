@@ -15,10 +15,10 @@ import {
   type CardEncounter,
   type Note,
 } from "@/cards/model";
-import { meaningsForEncounter } from "@/cards/encounter";
 import {
   cardEncounterKey,
   cardsForEncounter,
+  meaningsForEncounter,
   readingCardIdentity,
   type ReadingCardIdentity,
 } from "@/cards/encounter-key";
@@ -130,7 +130,7 @@ export async function prepareReaderCard(
     {
       ...word,
       meanings: encounter
-        ? meaningsForEncounter(meanings, encounter)
+        ? meaningsForEncounter(meanings, encounter, word.lemma)
         : meanings,
     },
     { namespace: prepared.note.mediaNamespace, scopedStyles },
@@ -241,7 +241,7 @@ export async function refreshDictionaryFields(id: string, noteId?: string) {
     {
       ...word,
       meanings: note.encounter
-        ? meaningsForEncounter(meanings, note.encounter)
+        ? meaningsForEncounter(meanings, note.encounter, word.lemma)
         : meanings,
     },
     { namespace: note.mediaNamespace },

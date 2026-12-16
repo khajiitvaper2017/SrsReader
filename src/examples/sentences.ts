@@ -120,6 +120,42 @@ export async function cacheScannedTexts(
   await storeSentences(records, false);
 }
 
+/** Other sentences mined for this word from the same book or page. */
+export async function sourceExamples(
+  wordId: string,
+  { sentence, title, url }: ReadingContext,
+): Promise<SentenceExample[]> {
+  const records = await db.sentences.where("wordIds").equals(wordId).toArray();
+  return records
+    .flatMap((record) => {
+      if (
+        record.sentence === sentence ||
+        record.title !== title ||
+        record.url !== url ||
+        !record.selectedWordIds?.includes(wordId)
+      )
+        return [];
+      const token = record.tokens.find(({ ids }) => ids.includes(wordId));
+      if (!token) return [];
+      const { start, end } = token;
+      return [
+        {
+          sentence: record.sentence,
+          surface: record.sentence.slice(start, end),
+          start,
+          end,
+          url,
+          title,
+          mined: record.mined,
+          translation: record.translation,
+          customTranslations: record.customTranslations,
+        },
+      ];
+    })
+    .sort((a, b) => a.sentence.length - b.sentence.length)
+    .slice(0, 9);
+}
+
 export async function sentenceExamples(
   word: Vocabulary,
 ): Promise<SentenceExample[]> {

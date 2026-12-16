@@ -1,10 +1,13 @@
 import { readerNoteType } from "@/cards/defaults";
 import { saveCardStyles } from "@/cards/styles";
+import { cardEncounterKey } from "@/cards/encounter-key";
+import type { CardEncounter } from "@/cards/model";
 import { prepareReaderCard } from "@/cards/storage";
 import { lookupMany } from "@/dictionaries/lookup";
 import { normalize } from "@/languages/text";
 import { cacheContexts } from "@/examples/sentences";
-import type { MiningWord } from "@/mining/analysis";
+import type { MiningPreview, MiningWord } from "@/mining/analysis";
+import { encounterKind } from "@/mining/parsed";
 import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { rpc } from "@/platform/messaging/send";
@@ -14,7 +17,7 @@ import type { Deck } from "@/srs/deck-model";
 import { deckTree } from "@/srs/deck-tree";
 import { freshWordFromSnapshot } from "@/vocabulary/service";
 import { dictionaryRevisions, snapshotInPlace } from "@/vocabulary/snapshot";
-import { wordWriteTables } from "@/vocabulary/storage";
+import { useMinedSentence, wordWriteTables } from "@/vocabulary/storage";
 
 export const miningSplits = ["none", "source", "dictionary", "part"] as const;
 export type MiningSplit = (typeof miningSplits)[number];
@@ -58,37 +61,43 @@ export type MiningGroup = ReturnType<typeof miningGroups>[number];
 
 const batchSize = 200;
 
-async function freshEntries<T extends { word: { id: string } }>(batch: T[]) {
-  const saved = await db.vocabulary.bulkGet(batch.map(({ word }) => word.id));
-  return batch.filter((_, index) => !saved[index]);
+async function freshEntries<T>(batch: T[], idOf: (entry: T) => string) {
+  const saved = new Set(
+    await db.vocabulary.where("id").anyOf(batch.map(idOf)).primaryKeys(),
+  );
+  return batch.filter((entry) => !saved.has(idOf(entry)));
 }
 
-async function loadDefinitions(batch: MiningWord[], language: string) {
-  const fresh = await freshEntries(batch);
+async function loadDefinitions(
+  batch: MiningWord[],
+  language: string,
+  examples: MiningPreview["examples"],
+) {
+  const fresh = await freshEntries(batch, (word) => word.id);
   if (!fresh.length) return [];
   // headwordsOnly bypasses the lookup cache, so this batch owns its
   // definitions and can embed images without cloning the entire tree.
   const definitions = await lookupMany(
-    fresh.map(({ word }) => word.lemma),
+    fresh.map((word) => word.lemma),
     language,
     false,
     true,
     undefined,
     { headwordsOnly: true },
   );
-  return fresh.flatMap(({ word, encounter }) => {
+  return fresh.flatMap((word) => {
     const resolved = definitions
       .get(normalize(word.lemma))
       ?.words.find((w) => w.id === word.id);
     return resolved?.meanings.some((m) => m.tags !== "ipa")
-      ? [{ resolved, encounter }]
+      ? [{ resolved, encounters: examples(word.index) }]
       : [];
   });
 }
 
 async function prepareGroups(
   groups: MiningGroup[],
-  language: string,
+  { source: { language }, examples }: MiningPreview,
   nativeLanguage: string,
   created: number,
 ) {
@@ -101,6 +110,7 @@ async function prepareGroups(
     let batch = await loadDefinitions(
       group.words.slice(0, batchSize),
       language,
+      examples,
     );
     for (let offset = batchSize; ; offset += batchSize) {
       // Start the next dictionary read while rendering the current batch.
@@ -110,6 +120,7 @@ async function prepareGroups(
           ? loadDefinitions(
               group.words.slice(offset, offset + batchSize),
               language,
+              examples,
             )
           : undefined,
         render(batch),
@@ -122,14 +133,14 @@ async function prepareGroups(
   }
   async function render(batch: Awaited<ReturnType<typeof loadDefinitions>>) {
     const records = [];
-    for (const { resolved, encounter } of batch) {
+    for (const { resolved, encounters } of batch) {
       if (seen.has(resolved.id)) continue;
       const saved = freshWordFromSnapshot(
         await snapshotInPlace(resolved, revisions),
       );
       const { note, card, assets, styles } = await prepareReaderCard(
         saved,
-        encounter,
+        encounters[0],
         created,
         nativeLanguage,
         scopedStyles,
@@ -137,7 +148,7 @@ async function prepareGroups(
       saved.readingCardId = card.id;
       records.push({
         word: saved,
-        context: encounter.context,
+        encounters,
         note,
         card,
         assets,
@@ -150,12 +161,43 @@ async function prepareGroups(
   return prepared;
 }
 
+function cacheEncounters(
+  records: {
+    word: { id: string; language: string };
+    encounters: CardEncounter[];
+  }[],
+) {
+  return cacheContexts(
+    records.flatMap(({ word, encounters }) =>
+      encounters.map(({ context }) => ({ word, context })),
+    ),
+  );
+}
+
+/**
+ * Finds the saved deck a mined deck's words can join. A frequency deck cannot
+ * take them: refreshing it deletes new words its dictionary does not list.
+ */
+export function joinableDeck(
+  decks: Deck[],
+  parentId: string | null,
+  name: string,
+) {
+  const node = deckTree(decks).find(
+    (deck) => deck.parentId === parentId && deck.label === name,
+  );
+  const deck = node && decks.find((deck) => deck.id === node.id);
+  return { taken: !!node, deck: deck?.dictionaryId ? undefined : deck };
+}
+
+/** Adds the chosen words to the deck with this name, or to a new one. */
 export async function saveMiningDeck(
   name: string,
-  language: string,
   split: MiningSplit,
   groups: MiningGroup[],
+  preview: MiningPreview,
 ) {
+  const { language } = preview.source;
   name = name.trim();
   if (!name || name.length > 200 || name.includes("::") || /\p{Cc}/u.test(name))
     throw new Error(t("study_deck_name_invalid"));
@@ -164,41 +206,40 @@ export async function saveMiningDeck(
     if (!settings.studyLanguages.includes(language))
       throw new Error(t("mining_language_unavailable"));
     const created = Date.now();
-    const root: Deck = {
-      id: crypto.randomUUID(),
-      name,
-      language,
-      parentId: null,
-      created,
-    };
     // Media reads, hashing and rendering must finish before the atomic write.
     const prepared = await prepareGroups(
       groups,
-      language,
+      preview,
       settings.nativeLanguage,
       created,
     );
     return db.transaction("rw", [...wordWriteTables(), db.decks], async () => {
       const decks = await db.decks.where("language").equals(language).toArray();
-      if (
-        deckTree(decks).some(
-          (deck) => deck.parentId === null && deck.label === name,
-        )
-      )
+      const existing = joinableDeck(decks, null, name);
+      if (existing.taken && !existing.deck)
         throw new Error(t("study_deck_name_exists"));
+      const root: Deck = existing.deck ?? {
+        id: crypto.randomUUID(),
+        name,
+        language,
+        parentId: null,
+        created,
+      };
 
       const styles = new Map<string, string>();
       let count = 0;
       for (const group of prepared) {
-        const deck =
+        const saved =
           split === "none"
             ? root
-            : {
-                ...root,
-                id: crypto.randomUUID(),
-                name: group.label,
-                parentId: root.id,
-              };
+            : joinableDeck(decks, root.id, group.label).deck;
+        const deck: Deck = saved ?? {
+          id: crypto.randomUUID(),
+          name: group.label,
+          language,
+          parentId: root.id,
+          created,
+        };
         let added = 0;
         for (
           let offset = 0;
@@ -208,6 +249,7 @@ export async function saveMiningDeck(
           // Another tab may have saved a word while its definitions were loading.
           const records = await freshEntries(
             group.records.slice(offset, offset + batchSize),
+            ({ word }) => word.id,
           );
           if (!records.length) continue;
           for (const { card, styles: sections } of records) {
@@ -219,19 +261,91 @@ export async function saveMiningDeck(
           await db.cards.bulkAdd(records.map((r) => r.card));
           const assets = records.flatMap((r) => r.assets);
           if (assets.length) await db.cardAssets.bulkPut(assets);
-          await cacheContexts(records);
+          await cacheEncounters(records);
           added += records.length;
         }
-        if (added && deck !== root) await db.decks.add(deck);
+        if (added && !saved) await db.decks.add(deck);
         count += added;
       }
       if (!count) throw new Error(t("mining_no_new_words"));
       await saveCardStyles(readerNoteType(), styles);
-      await db.decks.add(root);
+      if (!existing.deck) await db.decks.add(root);
       return { deck: root, count };
     });
   });
   // The transaction has committed even if the background worker is restarting.
   await rpc({ action: "invalidate" }).catch(console.warn);
   return result;
+}
+
+/**
+ * Gives cards already mined from this source its current best sentences. A
+ * studied card keeps the word form it teaches; schedules never change.
+ */
+export async function refreshMinedSentences({
+  source,
+  saved,
+  examples,
+}: MiningPreview) {
+  const count = await srsWrite(() =>
+    db.transaction("rw", wordWriteTables(), async () => {
+      let count = 0;
+      for (let offset = 0; offset < saved.length; offset += batchSize) {
+        const batch = new Map(
+          saved
+            .slice(offset, offset + batchSize)
+            .map((word) => [word.id, word.index]),
+        );
+        const notes = await db.notes
+          .where("wordId")
+          .anyOf([...batch.keys()])
+          .filter(
+            ({ encounter, noteTypeId }) =>
+              noteTypeId.startsWith("reader:") &&
+              encounter?.context.title === source.title &&
+              encounter.context.url === source.url,
+          )
+          .toArray();
+        if (!notes.length) continue;
+        const cards = new Map(
+          (
+            await db.cards
+              .where("noteId")
+              .anyOf(notes.map((note) => note.id))
+              .toArray()
+          ).map((card) => [card.noteId, card]),
+        );
+        const records = [];
+        for (const { id, wordId, encounter } of notes) {
+          const card = cards.get(id);
+          if (!card) continue;
+          const index = batch.get(wordId!)!;
+          const kind = encounterKind(encounter!);
+          const unstudied = card.schedule?.reps === 0;
+          const encounters = examples(
+            index,
+            // A new card mined from part of a compound can take a better use.
+            unstudied && !kind
+              ? undefined
+              : (entry) => encounterKind(entry) === kind,
+          );
+          if (!encounters.length) continue;
+          const key = cardEncounterKey(encounter!);
+          const best = unstudied
+            ? encounters[0]
+            : examples(index, (entry) => cardEncounterKey(entry) === key)[0];
+          if (best) await useMinedSentence(card, best);
+          records.push({
+            word: { id: wordId!, language: source.language },
+            encounters,
+          });
+        }
+        if (records.length) await cacheEncounters(records);
+        count += records.length;
+      }
+      return count;
+    }),
+  );
+  await rpc({ action: "invalidate" }).catch(console.warn);
+  return count;
 }

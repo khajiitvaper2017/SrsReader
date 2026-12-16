@@ -23,6 +23,7 @@ import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { WordDetails } from "@/vocabulary/components/WordDetails";
 import { WordList } from "@/vocabulary/components/WordList";
+import { WordSelection } from "@/vocabulary/components/WordSelection";
 import { useWords } from "@/vocabulary/hooks/useWords";
 import { wordStateLabels, wordStates } from "@/vocabulary/state";
 import { deckPathLabel } from "@/srs/deck-tree";
@@ -239,6 +240,13 @@ export function WordsPage({
           </Text>
         )}
       </Box>
+      {total > 0 && (desktop || !selected) && (
+        <WordSelection
+          controller={controller}
+          decks={row?.decks ?? []}
+          deckId={deckId}
+        />
+      )}
       <Flex gap="md" flex={1} mih={0} direction={{ base: "column", md: "row" }}>
         <ScrollArea
           {...paneScroll}

@@ -121,17 +121,17 @@ export function useReviewSession({
     ? queue.document.note.encounter
     : undefined;
   const splitFrequency = queue?.document?.note.frequency?.split;
+  const loadedContexts =
+    !splitFrequency && sentences.id === word?.id ? sentences.contexts : [];
   const contexts = encounter
-    ? [encounter.context]
-    : !splitFrequency && sentences.id === word?.id
-      ? sentences.contexts
-      : [];
+    ? [encounter.context, ...loadedContexts]
+    : loadedContexts;
   const sentenceLoading =
     !encounter &&
     !splitFrequency &&
     !!word?.wordId &&
     (sentences.id !== word.id || sentences.loading);
-  const context = encounter?.context ?? contexts[example];
+  const context = contexts[example] ?? encounter?.context;
   const [sentenceRevision, refreshSentences] = useState(0);
   const sentencesChanged = useCallback(
     () => refreshSentences((value) => value + 1),
@@ -139,7 +139,7 @@ export function useReviewSession({
   );
   useChanges(sentencesChanged, ["vocabulary"]);
   useEffect(() => {
-    if (encounter || splitFrequency) return;
+    if (splitFrequency) return;
     let alive = true;
     setSentences((current) =>
       current.id === word?.id
@@ -148,7 +148,7 @@ export function useReviewSession({
     );
     if (word?.wordId)
       void preload
-        .loadSentences(word.wordId)
+        .loadSentences(word.wordId, word.id)
         .then((value) => {
           if (alive) {
             setSentences({ id: word.id, contexts: value, loading: false });

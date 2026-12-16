@@ -1,6 +1,11 @@
 import { normalize } from "@/languages/text";
 import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
-import type { Note, NounGender, VerbClass } from "@/cards/model";
+import type { CardEncounter, Note, NounGender, VerbClass } from "@/cards/model";
+import {
+  dictionaryTagValues,
+  withoutRareGenders,
+} from "@/dictionaries/grammar-tags";
+import type { Meaning } from "@/dictionaries/model";
 import { germanNounField } from "@/cards/noun-article";
 
 export type EncounterIdentity = {
@@ -150,4 +155,46 @@ export function grammarFeatures(
     pos: [...new Set(tokens.map((token) => token.upos))].sort().join(","),
     feats,
   };
+}
+
+export function meaningsForEncounter(
+  meanings: Meaning[],
+  encounter: CardEncounter,
+  lemma: string,
+): Meaning[] {
+  const parts = encounter.pos.split(",").filter(Boolean);
+  // Parts of compounds have no grammar: "Menschen" in "Menschenzimmer" is the
+  // noun, not the interjection "Mensch!".
+  if (
+    !parts.length &&
+    encounter.context.language === "de" &&
+    /^\p{Lu}/u.test(lemma) &&
+    dictionaryTagValues(meanings, "UPOS").includes("NOUN")
+  )
+    parts.push("NOUN");
+  if (
+    encounter.feats.VerbForm === "Part" &&
+    parts.some((part) => part === "ADJ" || part === "ADV")
+  )
+    parts.push("VERB", "AUX");
+  const matching = meanings.filter((meaning) => {
+    if (
+      meaning.dictionaryId === "personal" ||
+      meaning.customDefinitions !== undefined
+    )
+      return true;
+    return ["UPOS", "Gender", "Animacy", "Aspect"].every((feature) => {
+      const actual =
+        feature === "UPOS"
+          ? parts
+          : (encounter.feats[feature]?.split(",") ?? []);
+      const allowed = dictionaryTagValues([meaning], feature);
+      return (
+        !actual.length ||
+        !allowed.length ||
+        actual.some((value) => allowed.includes(value))
+      );
+    });
+  });
+  return encounter.feats.Gender ? matching : withoutRareGenders(matching);
 }

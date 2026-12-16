@@ -69,10 +69,31 @@ export const requests = [
     action: z.literal("manageDeck"),
     language: languageSchema,
     deckId: z.string().min(1),
-    operation: z.enum(["refresh", "clear", "delete"]),
+    operation: z.enum(["refresh", "clear", "clearNew", "delete"]),
     dictionaryId: z.string().min(1).optional(),
   }),
-  z.object({ action: z.literal("sentenceExamples"), id: z.string() }),
+  z.object({
+    action: z.literal("manageWords"),
+    language: languageSchema,
+    ids: z.array(z.string()).min(1),
+    // Only cards in this deck change. Without it, all cards of the words do.
+    deckId: z.string().min(1).optional(),
+    operation: z.enum([
+      "move",
+      "bury",
+      "suspend",
+      "resume",
+      "master",
+      "unmaster",
+      "delete",
+    ]),
+    targetDeckId: z.string().min(1).optional(),
+  }),
+  z.object({
+    action: z.literal("sentenceExamples"),
+    id: z.string(),
+    cardId: z.string().optional(),
+  }),
   z.object({
     action: z.literal("createFrequencyDeck"),
     dictionaryId: z.string(),
@@ -128,6 +149,7 @@ export type Responses = {
   studyOverview: Awaited<ReturnType<typeof studyOverview>>;
   createFrequencyDeck: Deck;
   manageDeck: void;
+  manageWords: void;
   saveDeck: void;
   saveDeckReviewSettings: void;
   sentenceExamples: SentenceExample[];

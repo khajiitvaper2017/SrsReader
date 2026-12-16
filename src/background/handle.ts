@@ -91,6 +91,7 @@ export async function handle(
     case "deleteWord":
     case "refreshWord":
     case "words":
+    case "wordIds":
     case "retentionOverride":
       return handleVocabulary(request, settings, tabId);
     case "grade":
@@ -99,6 +100,7 @@ export async function handle(
     case "queue":
     case "studyOverview":
     case "manageDeck":
+    case "manageWords":
     case "saveDeck":
     case "saveDeckReviewSettings":
     case "createFrequencyDeck":

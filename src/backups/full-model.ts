@@ -14,6 +14,7 @@ import {
   meaningSchema,
   ipaDataSchema,
 } from "@/dictionaries/model";
+import { miningRecordSchema } from "@/mining/parsed";
 import { sentenceSchema } from "@/examples/sentence-model";
 import { settingsSchema } from "@/settings/model";
 import { deckSchema } from "@/srs/deck-model";
@@ -117,6 +118,7 @@ export const fullRowSchemas: Record<string, z.ZodType> = {
   ),
   decks: deckSchema,
   drillMisses: drillMissSchema,
+  miningSources: miningRecordSchema,
   sentences: sentenceSchema,
   audio: audioInfoSchema.extend({ blob }),
   noteTypes: noteTypeSchema,

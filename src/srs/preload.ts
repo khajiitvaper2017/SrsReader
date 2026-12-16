@@ -108,9 +108,9 @@ export function createReviewPreload(settings: Settings) {
     });
   }
 
-  function loadSentences(id: string) {
-    return cached(sentences, id, () =>
-      srsClient({ action: "sentenceExamples", id }),
+  function loadSentences(id: string, cardId: string) {
+    return cached(sentences, cardId, () =>
+      srsClient({ action: "sentenceExamples", id, cardId }),
     );
   }
   function loadDefinitions(
@@ -145,6 +145,7 @@ export function createReviewPreload(settings: Settings) {
       for (const word of retained)
         if (word.id === id || word.wordId === id) {
           visuals.delete(word.id);
+          sentences.delete(word.id);
           documents.delete(word.id);
         }
       for (const key of assets.keys())
@@ -155,7 +156,6 @@ export function createReviewPreload(settings: Settings) {
       assets.clear();
     }
     if (id) {
-      sentences.delete(id);
       definitions.delete(id);
     } else {
       sentences.clear();
@@ -189,7 +189,7 @@ export function createReviewPreload(settings: Settings) {
       void prepareVisual(word).catch(() => {});
       if (word.wordId && word.language === settings.studyLanguage) {
         void loadAudio(word.wordId).catch(() => {});
-        void loadSentences(word.wordId).catch(() => {});
+        void loadSentences(word.wordId, word.id).catch(() => {});
         void loadFrequencies(word).catch(() => {});
       }
     }

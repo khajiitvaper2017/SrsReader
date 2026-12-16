@@ -19,6 +19,7 @@ import type { AnalysisRecord } from "@/languages/analysis";
 import type { CachedSentence } from "@/examples/sentence-model";
 import type { Deck } from "@/srs/deck-model";
 import type { DrillMiss } from "@/drills/model";
+import type { MiningRecord } from "@/mining/parsed";
 import type { Settings } from "@/settings/model";
 import type {
   RwkvCard,
@@ -44,6 +45,7 @@ type StoredMedia<T> = Omit<T, "blob"> & { blob: Blob | MediaLink };
 class ReaderDatabase extends Dexie {
   syncMedia!: Table<MediaIndexRow, string>;
   drillMisses!: Table<DrillMiss, string>;
+  miningSources!: Table<MiningRecord, string>;
   syncMeta!: Table<SyncMeta, string>;
   noteTypes!: Table<NoteType, string>;
   notes!: Table<Note, string>;

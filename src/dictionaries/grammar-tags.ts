@@ -1,4 +1,5 @@
 import {
+  isProperNameMeaning,
   meaningTags,
   type LookupWord,
   type Meaning,
@@ -80,6 +81,35 @@ export function matchesImportedGender(
 ) {
   const tagged = dictionaryTagValues([meaning], "Gender");
   return !tagged.length || genders.some((gender) => tagged.includes(gender));
+}
+
+// Dictionaries shorten regions to flags: 🇩🇪BY is Bavaria, plain 🇩🇪 is standard.
+const uncommonTag =
+  /^(?:🇦🇹|🇨🇭|🇱🇮|🇩🇪.|regio|dialect|austrian|swiss|bavarian|swabian|alemannic|rare|uncmmn|dated|arch|obs|veralt)/iu;
+
+/**
+ * Leaves out a noun's rare gender, which is another word: "das Mensch" is
+ * Austrian for a woman. A gender is rare when every entry marks it as regional,
+ * rare or dated. Entries with a common gender stay, dialect or not.
+ */
+export function withoutRareGenders(meanings: Meaning[]) {
+  const isUncommon = (meaning: Meaning) =>
+    meaningTags(meaning).some((tag) => uncommonTag.test(tag));
+  const common = dictionaryTagValues(
+    meanings.filter(
+      (meaning) => !isUncommon(meaning) && !isProperNameMeaning(meaning),
+    ),
+    "Gender",
+  );
+  if (!common.length) return meanings;
+  return meanings.filter(
+    (meaning) =>
+      meaning.customDefinitions !== undefined ||
+      !isUncommon(meaning) ||
+      dictionaryTagValues([meaning], "Gender").every((gender) =>
+        common.includes(gender),
+      ),
+  );
 }
 
 const obsoleteTag = /^(?:veraltet|obsolete|obs|archaic)$/iu;

@@ -5,12 +5,14 @@ import type {
   CardStudyDetails,
   VerbClass,
 } from "@/cards/model";
-import { meaningsForEncounter } from "@/cards/encounter";
 import { nounArticle } from "@/cards/noun-article";
 import { filterReflexiveSenses } from "@/cards/reflexive-senses";
 import { lookupCardWord } from "@/cards/dictionary-word";
 import { germanReflexiveBase, withoutGermanSubject } from "@/languages/text";
-import { readingCardIdentity } from "@/cards/encounter-key";
+import {
+  meaningsForEncounter,
+  readingCardIdentity,
+} from "@/cards/encounter-key";
 import { prepareDictionarySnapshot } from "@/cards/snapshot";
 import { dictionaryDisplay } from "@/dictionaries/display";
 import { getSettings } from "@/settings/store";
@@ -272,7 +274,8 @@ export async function prepareStudyDocument(
       ),
       "Gender",
     ).length > 1;
-  if (encounter) meanings = meaningsForEncounter(meanings, encounter);
+  if (encounter)
+    meanings = meaningsForEncounter(meanings, encounter, word.lemma);
   const kind = lexicalClass(meanings, imported);
   const lemma = germanReflexiveBase(word.language, word.lemma) ?? word.lemma;
   const inflections =
@@ -305,6 +308,9 @@ export async function prepareStudyDocument(
   else if (frequency?.gender)
     study.article = nounArticle(word.language, frequency.gender, []);
   else if (/\s/u.test(word.lemma)) study.article = undefined;
+  const fresh = meanings.filter((meaning) =>
+    liveDictionaries.has(meaning.dictionaryId),
+  );
   const field = document.noteType.bindings.definitions;
   let stored =
     reader && field !== undefined ? (document.note.fields[field] ?? "") : "";
@@ -327,11 +333,10 @@ export async function prepareStudyDocument(
       )
         section.remove();
     }
+    // The live definitions below start with their own part of speech.
+    if (fresh.length) html.querySelector("[data-srs-pos]")?.remove();
     stored = html.body.innerHTML;
   }
-  const fresh = meanings.filter((meaning) =>
-    liveDictionaries.has(meaning.dictionaryId),
-  );
   let css = document.noteType.css;
   if (fresh.length) {
     const { html, styles, dictionaryAssets } = await prepareDictionarySnapshot(

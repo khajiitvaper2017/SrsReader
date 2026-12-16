@@ -262,7 +262,16 @@ export function ReviewPage({
     // The header plays this sentence's recording next to the word audio.
     if (context && bindings.sentenceAudio !== undefined)
       fields[bindings.sentenceAudio] = "";
-    return { ...queue!.document!, note: { ...queue!.document!.note, fields } };
+    const { note, study } = queue!.document!;
+    return {
+      ...queue!.document!,
+      note: { ...note, fields },
+      // The grammar label describes the card's own sentence only.
+      study:
+        study && note.encounter && context !== note.encounter.context
+          ? { ...study, grammar: undefined }
+          : study,
+    };
   }, [queue?.document, context, translationText]);
   const sentenceRecording =
     context && revealed ? sentenceAudio?.media?.blob : undefined;

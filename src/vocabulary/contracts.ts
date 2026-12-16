@@ -15,6 +15,23 @@ export const selection = {
   context: contextSchema.optional(),
   occurrence: occurrenceSchema.optional(),
 };
+const wordFilter = {
+  language: languageSchema.optional(),
+  deckId: z.string().optional(),
+  query: z.string().max(1000).default(""),
+  filter: z
+    .enum([
+      "all",
+      "leeches",
+      "known",
+      "suspended",
+      "new",
+      "due",
+      "review",
+      "learning",
+    ])
+    .default("all"),
+};
 export const requests = [
   z.object({
     action: z.literal("saveCardFields"),
@@ -103,23 +120,10 @@ export const requests = [
   }),
   z.object({
     action: z.literal("words"),
-    language: languageSchema.optional(),
-    deckId: z.string().optional(),
-    query: z.string().max(1000).default(""),
-    filter: z
-      .enum([
-        "all",
-        "leeches",
-        "known",
-        "suspended",
-        "new",
-        "due",
-        "review",
-        "learning",
-      ])
-      .default("all"),
+    ...wordFilter,
     page: z.number().int().positive().default(1),
   }),
+  z.object({ action: z.literal("wordIds"), ...wordFilter }),
   z.object({
     action: z.literal("retentionOverride"),
     id: z.string(),
@@ -149,5 +153,6 @@ export type Responses = {
   refreshWord: void;
   selectReadingCard: void;
   words: { words: WordWithCards[]; total: number; page: number };
+  wordIds: string[];
   retentionOverride: void;
 };

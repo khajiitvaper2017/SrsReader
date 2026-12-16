@@ -1,4 +1,5 @@
 import {
+  ActionIcon,
   Alert,
   Anchor,
   Button,
@@ -14,25 +15,35 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
+import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { languageLabel } from "@/languages/codes";
-import { analyzeMiningSource } from "@/mining/analysis";
 import {
+  analyzeMiningSource,
+  loadMiningSource,
+  type MiningPreview,
+} from "@/mining/analysis";
+import {
+  joinableDeck,
   miningGroups,
   miningSplits,
+  refreshMinedSentences,
   saveMiningDeck,
   type MiningSplit,
 } from "@/mining/decks";
 import { miningFileTypes, readMiningFile } from "@/mining/files";
 import { captureMiningPage, type MiningSource } from "@/mining/source";
+import type { MiningRecord } from "@/mining/parsed";
+import { db } from "@/platform/database/db";
 import type { Settings } from "@/settings/model";
 import { i18n, t } from "@/shared/i18n/i18n";
 import { ErrorBox } from "@/shared/ui/ErrorBox";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { TaskAlerts } from "@/shared/ui/TaskAlerts";
 import type { ImportProgress } from "@/shared/download";
+import type { Deck } from "@/srs/deck-model";
 
-type SourceKind = "page" | "text" | "file";
+type SourceKind = "page" | "text" | "file" | "saved";
 
 function deckName(title: string) {
   return title
@@ -60,13 +71,16 @@ export function MiningPage({
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [name, setName] = useState("");
-  const [preview, setPreview] =
-    useState<Awaited<ReturnType<typeof analyzeMiningSource>>>();
+  const [records, setRecords] = useState<MiningRecord[]>([]);
+  const [recordId, setRecordId] = useState<string | null>(null);
+  const [decks, setDecks] = useState<Deck[]>([]);
+  const [preview, setPreview] = useState<MiningPreview>();
   const [split, setSplit] = useState<MiningSplit>("none");
   const [excluded, setExcluded] = useState<string[]>([]);
-  const [busy, setBusy] = useState<"analyzing" | "saving">();
+  const [busy, setBusy] = useState<"analyzing" | "saving" | "refreshing">();
   const [progress, setProgress] = useState<ImportProgress>();
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [saved, setSaved] =
     useState<Awaited<ReturnType<typeof saveMiningDeck>>>();
   const groups = preview ? miningGroups(preview.words, split) : [];
@@ -77,6 +91,15 @@ export function MiningPage({
     (sum, group) => sum + group.words.length,
     0,
   );
+
+  async function loadRecords() {
+    const records = await db.miningSources.toArray();
+    setRecords(records.sort((a, b) => b.created - a.created));
+    return records;
+  }
+  useEffect(() => {
+    void loadRecords().catch((error: Error) => setError(error.message));
+  }, []);
 
   useEffect(() => {
     if (tabId === undefined) return;
@@ -97,7 +120,46 @@ export function MiningPage({
   function clearPreview() {
     setPreview(undefined);
     setError("");
+    setNotice("");
     setSaved(undefined);
+  }
+
+  async function open(record: MiningRecord) {
+    const [result, decks] = await Promise.all([
+      loadMiningSource(record, settings),
+      db.decks.where("language").equals(record.language).toArray(),
+    ]);
+    setPreview(result);
+    setDecks(decks);
+    if (!result.hasRanks && split === "dictionary") setSplit("source");
+    setExcluded([]);
+  }
+
+  async function openRecord(id: string | null) {
+    clearPreview();
+    setRecordId(id);
+    const record = records.find((record) => record.id === id);
+    if (!record) return;
+    setName(deckName(record.title) || t("mining_pasted_text"));
+    setBusy("analyzing");
+    try {
+      await open(record);
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  async function deleteRecord(id: string) {
+    clearPreview();
+    setRecordId(null);
+    try {
+      await db.miningSources.delete(id);
+      if (!(await loadRecords()).length) setSourceKind("text");
+    } catch (error) {
+      setError((error as Error).message);
+    }
   }
 
   async function analyze() {
@@ -115,15 +177,13 @@ export function MiningPage({
       if (!source) return;
       if (!name.trim())
         setName(deckName(source.title) || t("mining_pasted_text"));
-      const result = await analyzeMiningSource(
+      const record = await analyzeMiningSource(
         source,
         selectedLanguage,
         settings,
         (processed, total) => setProgress({ phase, done: processed, total }),
       );
-      setPreview(result);
-      if (!result.hasRanks && split === "dictionary") setSplit("source");
-      setExcluded([]);
+      await Promise.all([open(record), loadRecords()]);
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -133,14 +193,31 @@ export function MiningPage({
   }
 
   async function save() {
+    if (!preview) return;
     setError("");
+    setNotice("");
+    setSaved(undefined);
     setBusy("saving");
     try {
-      setSaved(
-        await saveMiningDeck(name, selectedLanguage, split, selectedGroups),
+      setSaved(await saveMiningDeck(name, split, selectedGroups, preview));
+      // Keep the words that were left out ready for another deck.
+      await open(preview.source);
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  async function refreshSentences() {
+    if (!preview) return;
+    setError("");
+    setNotice("");
+    setBusy("refreshing");
+    try {
+      setNotice(
+        t("mining_refreshed", { count: await refreshMinedSentences(preview) }),
       );
-      setPreview(undefined);
-      setName("");
     } catch (error) {
       setError((error as Error).message);
     } finally {
@@ -149,6 +226,7 @@ export function MiningPage({
   }
 
   const canAnalyze =
+    sourceKind !== "saved" &&
     selectedLanguage &&
     (sourceKind === "page"
       ? !!page
@@ -174,12 +252,16 @@ export function MiningPage({
           disabled={!!busy}
           onChange={(value) => {
             setSourceKind(value as SourceKind);
+            setRecordId(null);
             setName("");
             clearPreview();
           }}
           data={[
             { value: "text", label: t("mining_text") },
             { value: "file", label: t("mining_file") },
+            ...(records.length
+              ? [{ value: "saved", label: t("mining_saved_sources") }]
+              : []),
             ...(tabId === undefined
               ? []
               : [{ value: "page", label: t("mining_web_page") }]),
@@ -224,21 +306,49 @@ export function MiningPage({
               {page?.title ?? t("mining_reading_page")}
             </Text>
           ))}
-        <Select
-          label={t("study_language")}
-          value={selectedLanguage || null}
-          allowDeselect={false}
-          data={settings.studyLanguages.map((value) => ({
-            value,
-            label: languageLabel(value),
-          }))}
-          disabled={!!busy}
-          onChange={(value) => {
-            if (!value) return;
-            setLanguage(value);
-            clearPreview();
-          }}
-        />
+        {sourceKind === "saved" ? (
+          <Group align="flex-end" wrap="nowrap" gap="xs">
+            <Select
+              flex={1}
+              miw={0}
+              label={t("mining_saved_source")}
+              value={recordId}
+              allowDeselect={false}
+              data={records.map((record) => ({
+                value: record.id,
+                label: `${record.title || t("mining_pasted_text")} (${languageLabel(record.language)})`,
+              }))}
+              disabled={!!busy}
+              onChange={(value) => void openRecord(value)}
+            />
+            <ActionIcon
+              variant="subtle"
+              color="red"
+              title={t("mining_delete_source")}
+              aria-label={t("mining_delete_source")}
+              disabled={!recordId || !!busy}
+              onClick={() => void deleteRecord(recordId!)}
+            >
+              <Trash2 aria-hidden size={16} />
+            </ActionIcon>
+          </Group>
+        ) : (
+          <Select
+            label={t("study_language")}
+            value={selectedLanguage || null}
+            allowDeselect={false}
+            data={settings.studyLanguages.map((value) => ({
+              value,
+              label: languageLabel(value),
+            }))}
+            disabled={!!busy}
+            onChange={(value) => {
+              if (!value) return;
+              setLanguage(value);
+              clearPreview();
+            }}
+          />
+        )}
         <TextInput
           label={t("study_deck_name")}
           value={name}
@@ -246,21 +356,25 @@ export function MiningPage({
           disabled={!!busy}
           onChange={(event) => setName(event.currentTarget.value)}
         />
-        <Group>
-          <Button
-            type="submit"
-            loading={busy === "analyzing"}
-            disabled={!canAnalyze || !!busy}
-          >
-            {t("mining_analyze")}
-          </Button>
-        </Group>
+        {sourceKind !== "saved" && (
+          <Group>
+            <Button
+              type="submit"
+              loading={busy === "analyzing"}
+              disabled={!canAnalyze || !!busy}
+            >
+              {t("mining_analyze")}
+            </Button>
+          </Group>
+        )}
       </Stack>
       <TaskAlerts
         busy={!!busy}
         progress={progress}
         error={error}
+        notice={notice}
         onDismissError={() => setError("")}
+        onDismissNotice={() => setNotice("")}
       />
       {saved && (
         <Alert color="green" role="status">
@@ -274,16 +388,28 @@ export function MiningPage({
           </Stack>
         </Alert>
       )}
-      {preview?.contextualCoverage !== undefined &&
-        preview.contextualCoverage < 100 && (
+      {preview?.source.coverage !== undefined &&
+        preview.source.coverage < 100 && (
           <Alert color="yellow">
             {t("mining_local_fallback", {
-              percent: preview.contextualCoverage,
+              percent: preview.source.coverage,
             })}
           </Alert>
         )}
-      {preview && !preview.words.length && (
+      {preview && !preview.words.length && !saved && (
         <Text role="status">{t("mining_no_new_words")}</Text>
+      )}
+      {!!preview?.saved.length && (
+        <Stack gap="xs" align="flex-start">
+          <Button
+            loading={busy === "refreshing"}
+            disabled={!!busy}
+            onClick={() => void refreshSentences()}
+          >
+            {t("mining_refresh_sentences")}
+          </Button>
+          <Text variant="supporting">{t("mining_refresh_sentences_help")}</Text>
+        </Stack>
       )}
       {!!groups.length && (
         <Stack component="section" gap="sm">
@@ -327,7 +453,7 @@ export function MiningPage({
                     style={{ overflowWrap: "anywhere" }}
                   >
                     {new Intl.ListFormat(i18n.resolvedLanguage).format(
-                      group.words.slice(0, 8).map(({ word }) => word.lemma),
+                      group.words.slice(0, 8).map((word) => word.lemma),
                     )}
                     {group.words.length > 8 ? "…" : ""}
                   </Text>
@@ -341,7 +467,12 @@ export function MiningPage({
               loading={busy === "saving"}
               disabled={!!busy || !name.trim() || !selectedCount}
             >
-              {t("mining_create", { count: selectedCount })}
+              {t(
+                joinableDeck(decks, null, name.trim()).deck
+                  ? "mining_add"
+                  : "mining_create",
+                { count: selectedCount },
+              )}
             </Button>
           </Group>
         </Stack>

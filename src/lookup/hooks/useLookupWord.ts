@@ -22,7 +22,6 @@ import { srsClient } from "@/srs/client";
 import { notifications } from "@mantine/notifications";
 import { notifyAutoBury } from "@/srs/auto-bury-notice";
 import { useReviewClock } from "@/srs/hooks/useReviewClock";
-import { useReviewControls } from "@/srs/hooks/useReviewControls";
 import { minedCardDeferredUntil } from "@/srs/study-day";
 import { vocabularyClient } from "@/vocabulary/client";
 import {
@@ -457,26 +456,6 @@ export function useLookupWord({
     }
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  });
-  const canGrade =
-    !!word &&
-    preview?.id === selectionKey &&
-    !candidateOpen &&
-    !unparsed &&
-    !busy &&
-    !saved?.known &&
-    !saved?.suspended &&
-    !selectedCard?.suspended &&
-    !minedUntil &&
-    (!saved?.linkedCards.length || !!saved.cardId || !!context) &&
-    !reviewed;
-  useReviewControls({
-    settings,
-    mouseCapture: false,
-    onGrade: canGrade ? (rating) => void act(rating) : undefined,
-    onFlip: canGrade ? () => void act(3) : undefined,
-    onUndo:
-      lastReview && !candidateOpen && !busy ? () => void undo() : undefined,
   });
   async function undo() {
     if (busyRef.current || !lastReview) return;

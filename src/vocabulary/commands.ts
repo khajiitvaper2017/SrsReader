@@ -17,7 +17,7 @@ import {
 import { srsWrite } from "@/platform/locks";
 import type { Settings } from "@/settings/model";
 import { db } from "@/platform/database/db";
-import { listWords } from "@/vocabulary/list";
+import { listWords, matchingWords } from "@/vocabulary/list";
 import { getSettings } from "@/settings/store";
 import { t } from "@/shared/i18n/i18n";
 import type { Request } from "@/vocabulary/contracts";
@@ -271,6 +271,8 @@ async function execute(request: Request, settings: Settings) {
     }
     case "words":
       return listWords(request, settings);
+    case "wordIds":
+      return (await matchingWords(request, settings)).map((word) => word.id);
     case "retentionOverride":
       await setRetentionOverride(request);
       await notify(request.id);

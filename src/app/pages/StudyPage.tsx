@@ -65,7 +65,7 @@ type DeckAction = {
   language: string;
   deckId: string;
   name: string;
-  operation: "refresh" | "clear" | "delete" | "reschedule";
+  operation: "refresh" | "clear" | "clearNew" | "delete" | "reschedule";
   dictionaryId?: string;
 };
 
@@ -546,7 +546,9 @@ export function StudyPage({
               ? "study_reschedule_deck_title"
               : confirmation?.operation === "delete"
                 ? "study_delete_deck_title"
-                : "study_clear_deck_title",
+                : confirmation?.operation === "clearNew"
+                  ? "study_clear_new_title"
+                  : "study_clear_deck_title",
           { name: confirmation?.name },
         )}
         closeOnClickOutside={!busy}
@@ -584,7 +586,9 @@ export function StudyPage({
                   ? "study_reschedule_deck_confirm"
                   : confirmation?.operation === "delete"
                     ? "study_delete_deck_confirm"
-                    : "study_clear_deck_confirm",
+                    : confirmation?.operation === "clearNew"
+                      ? "study_clear_new_confirm"
+                      : "study_clear_deck_confirm",
               )}
             </Text>
           )}
@@ -620,7 +624,9 @@ export function StudyPage({
                     ? "study_reschedule_deck"
                     : confirmation?.operation === "delete"
                       ? "study_delete_deck"
-                      : "study_clear_deck",
+                      : confirmation?.operation === "clearNew"
+                        ? "study_clear_new"
+                        : "study_clear_deck",
               )}
             </Button>
           </Group>
@@ -799,6 +805,21 @@ function StudyRows({
                 </>
               )}
               <Menu.Divider />
+              <Menu.Item
+                color="red"
+                leftSection={<Eraser size={16} />}
+                disabled={!deck.wordCount}
+                onClick={() =>
+                  manage({
+                    language: row.language,
+                    deckId: deck.id!,
+                    name: deckPathLabel(deck.name),
+                    operation: "clearNew",
+                  })
+                }
+              >
+                {t("study_clear_new")}
+              </Menu.Item>
               <Menu.Item
                 color="red"
                 leftSection={<Eraser size={16} />}

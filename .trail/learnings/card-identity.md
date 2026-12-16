@@ -21,12 +21,13 @@ touches:
 ## Decided
 - Never change the ID of a saved word, card or deck. History, notes and sync all point to it. Match an imported reading to the dictionary when showing the card instead.
 - Noun genders and strong and weak verbs with separate dictionary entries get separate cards. The existing card keeps its history and takes the meaning that fits its short answer. The other meaning becomes a new card.
+- A mined noun card shows one gender. A gender that dictionaries mark only as regional, rare or dated, such as Austrian "das Mensch", is another word: it stays off the card and gets its own when a sentence uses it. Hiding all dialect entries was rejected.
 - A verb card mined from a sentence takes the verb that fits the mined form and gets no second card.
 - A renamed or moved deck stores only its own name and parent. Full paths are built for display and Anki export.
 - The next-day delay applies only to cards mined without a rating. A rating in the popup already starts learning.
 - The short answer is the user's own text. Installing or changing a dictionary must not replace it.
 
-In the code: `addVariant` and `splitVerbCard` in `src/srs/frequency-cards.ts`, `noteVerbClass` in `src/srs/frequency-senses.ts`, `deckTree` and `deckBranch` in `src/srs/deck-tree.ts`, `minedCardDeferredUntil` in `src/srs/study-day.ts`.
+In the code: `addVariant` and `splitVerbCard` in `src/srs/frequency-cards.ts`, `withoutRareGenders` in `src/dictionaries/grammar-tags.ts`, `noteVerbClass` in `src/srs/frequency-senses.ts`, `deckTree` and `deckBranch` in `src/srs/deck-tree.ts`, `minedCardDeferredUntil` in `src/srs/study-day.ts`.
 
 ## Tried and ruled out
 - Comparing strong and weak labels across dictionaries. The editions disagree about ordinary verbs such as bringen. An entry with both labels is one verb.

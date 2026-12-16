@@ -614,11 +614,11 @@ export function createScanner(
     const { context, range } = word;
     const fallback = word.requirePhrase ? undefined : word;
     if (word.controlLabel && context.language) return fallback;
-    const languages = getSettings().studyLanguages;
-    if (
-      !options.language &&
-      (!context.language || !languages.includes(context.language))
-    ) {
+    // A German word inside an English definition is still a German word.
+    const languages = [
+      ...new Set([options.language, ...getSettings().studyLanguages]),
+    ].filter((language) => language !== undefined);
+    if (!context.language || !languages.includes(context.language)) {
       if (word.requirePhrase) return;
       const matches = await Promise.all(
         languages.map((language) =>

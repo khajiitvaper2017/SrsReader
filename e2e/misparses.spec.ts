@@ -48,7 +48,10 @@ import {
   germanEtymologyParts,
 } from "../src/dictionaries/etymology";
 
-import { cardEncounterKey } from "../src/cards/encounter-key";
+import {
+  cardEncounterKey,
+  meaningsForEncounter,
+} from "../src/cards/encounter-key";
 import { verbClassForms } from "../src/drills/paradigm";
 import {
   matchesVerbClass,
@@ -2176,4 +2179,61 @@ test("strong and weak bewegen are separate verbs with their own forms", () => {
   expect(
     verbClasses("de", [entry("en", "v irreg weak"), entry("de", "V unreg")]),
   ).toEqual([]);
+});
+
+test("Menschen in Menschenzimmer is der Mensch, not the rare das Mensch", () => {
+  const entry = (dictionaryId: string, tags: string): Meaning => ({
+    dictionaryId,
+    title: dictionaryId,
+    revision: "",
+    attribution: "",
+    sourceUrl: "",
+    tags,
+    definitions: [tags],
+  });
+  const person = entry("en", "n masc weak");
+  const mensch = entry("de", "S Mask");
+  const meanings = [
+    person,
+    entry("en", "n 🇦🇹 derog dialect neut strong"),
+    entry("en", "intj"),
+    mensch,
+    entry("de", "S Neut Bavarian abwert"),
+    entry("de", "Int"),
+  ];
+  const encounter = (pos: string, feats: Record<string, string> = {}) => ({
+    context: {
+      language: "de",
+      sentence: "Menschenzimmer",
+      surface: "Menschen",
+      start: 0,
+      end: 8,
+      url: "",
+      title: "",
+      mined: 0,
+    },
+    pos,
+    feats,
+  });
+  expect(meaningsForEncounter(meanings, encounter(""), "Mensch")).toEqual([
+    person,
+    mensch,
+  ]);
+  // A sentence that clearly uses the rare gender shows that word instead.
+  expect(
+    meaningsForEncounter(
+      meanings,
+      encounter("NOUN", { Gender: "Neut" }),
+      "Mensch",
+    ),
+  ).toHaveLength(2);
+  // Dialect senses of the same gender stay, and so do two common genders.
+  for (const tags of [
+    ["n fem", "n 🇨🇭 dialect fem"],
+    ["n masc strong", "n fem"],
+    ["n 🇦🇹 masc strong"],
+  ]) {
+    const kept = tags.map((tag) => entry("en", tag));
+    expect(meaningsForEncounter(kept, encounter(""), "Matte")).toEqual(kept);
+  }
 });

@@ -33,11 +33,12 @@ import type { Grade } from "ts-fsrs";
 import {
   createFrequencyDeck,
   manageStudyDeck,
+  manageWords,
   studyOverview,
   saveStudyDeck,
   saveDeckReviewSettings,
 } from "@/srs/decks";
-import { sentenceExamples } from "@/examples/sentences";
+import { sentenceExamples, sourceExamples } from "@/examples/sentences";
 
 import { queueMetadata } from "@/srs/queue-entries";
 
@@ -46,6 +47,7 @@ export function handleSrs(request: Request, settings: Settings) {
     request.action === "saveDeck" ||
     request.action === "saveDeckReviewSettings" ||
     request.action === "manageDeck" ||
+    request.action === "manageWords" ||
     request.action === "grade" ||
     request.action === "undo" ||
     request.action === "bury" ||
@@ -113,6 +115,10 @@ async function execute(request: Request, settings: Settings) {
       );
       await notify(undefined, "collection");
       return;
+    case "manageWords":
+      await manageWords(request, settings);
+      await notify(undefined, "collection");
+      return;
     case "createFrequencyDeck": {
       const deck = await createFrequencyDeck(
         request.dictionaryId,
@@ -123,6 +129,10 @@ async function execute(request: Request, settings: Settings) {
       return deck;
     }
     case "sentenceExamples": {
+      const card = request.cardId && (await db.cards.get(request.cardId));
+      const encounter =
+        card && (await db.notes.get(card.noteId))?.encounter?.context;
+      if (encounter) return sourceExamples(request.id, encounter);
       const word = await db.vocabulary.get(request.id);
       return word ? sentenceExamples(word) : [];
     }

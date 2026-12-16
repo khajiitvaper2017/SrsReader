@@ -21,12 +21,7 @@ import { db } from "@/platform/database/db";
 import { splitVerbCard } from "@/srs/frequency-cards";
 import { emptySchedule } from "@/srs/model";
 import type { Request } from "@/vocabulary/contracts";
-import type {
-  ReadingContext,
-  ReviewWord,
-  Vocabulary,
-  WordWithCards,
-} from "@/vocabulary/model";
+import type { ReviewWord, Vocabulary, WordWithCards } from "@/vocabulary/model";
 import { freshWord } from "@/vocabulary/service";
 import { cacheContext } from "@/examples/sentences";
 import { sentenceId } from "@/examples/sentence-model";
@@ -264,7 +259,7 @@ export async function mine(
       source === "save" ? saved.updated : undefined,
     );
     if (source === "save" && encounter?.context)
-      await useMinedSentence(card, encounter.context);
+      await useMinedSentence(card, { context: encounter.context });
     if (!card.schedule && !saved.known)
       await db.cards.update(card.id, {
         schedule: emptySchedule(),
@@ -284,7 +279,11 @@ export async function mine(
  * sentence keeps its own recorded audio: the previous sentence's moves to the
  * Examples field, and the mined sentence's comes back from it.
  */
-async function useMinedSentence(card: Card, context: ReadingContext) {
+export async function useMinedSentence(
+  card: Card,
+  encounter: Pick<CardEncounter, "context"> & Partial<CardEncounter>,
+) {
+  const { context } = encounter;
   const document = await getCardDocument(card.id);
   if (!document?.noteType.id.startsWith("reader:")) return;
   const { sentence, translation, sentenceAudio } = document.noteType.bindings;
@@ -321,7 +320,7 @@ async function useMinedSentence(card: Card, context: ReadingContext) {
   await db.notes.update(document.note.id, {
     fields,
     ...(document.note.encounter && {
-      encounter: { ...document.note.encounter, context },
+      encounter: { ...document.note.encounter, ...encounter },
     }),
     version: document.note.version + 1,
     updated: Date.now(),
@@ -564,7 +563,7 @@ export async function deleteWord(
   }
   return deleteWords([request.id]);
 }
-async function deleteWords(ids: string[]) {
+export async function deleteWords(ids: string[]) {
   if (!ids.length) return;
   const notes = await db.notes.where("wordId").anyOf(ids).toArray();
   const cards = notes.length

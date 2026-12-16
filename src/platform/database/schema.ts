@@ -46,5 +46,8 @@ export function defineSchema(database: Dexie, through = Infinity) {
   // Grammar drill misses stay on this device; they are not synced.
   database.version(29).stores({ drillMisses: "id, language" });
   if (through <= 29) return;
-  // database.version(30)...
+  // Analyzed books stay on this device too; only cards made from them sync.
+  database.version(30).stores({ miningSources: "id" });
+  if (through <= 30) return;
+  // database.version(31)...
 }
