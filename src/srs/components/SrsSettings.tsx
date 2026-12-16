@@ -184,7 +184,7 @@ export function SrsSettings({
         disabled={busy}
         data={[
           { value: "fsrs", label: "FSRS" },
-          { value: "rwkv", label: "RWKV w64 (SM56)" },
+          { value: "rwkv", label: "RWKV Small (SM118)" },
         ]}
         onChange={(algorithm) => {
           if (

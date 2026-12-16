@@ -42,7 +42,9 @@ export async function downloadModel() {
       ["weights.int8.bin", weightHash],
       ["architecture.json", specHash],
     ]) {
-      const entry = entries.find((entry) => entry.filename === `sm56/${file}`);
+      const entry = entries.find(
+        (entry) => entry.filename === `rwkv-small-two-head/${file}`,
+      );
       if (!entry || entry.directory || !entry.getData)
         throw new Error(t("rwkv_invalid_package"));
       const bytes = await entry.getData(new Uint8ArrayWriter());

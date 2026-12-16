@@ -80,7 +80,7 @@ export async function replayHistoricalAnswers(
   const scheduler =
     settings.algorithm === "fsrs"
       ? fsrsScheduler(settings.fsrsVersion)
-      : "rwkv-sm56-w8-s8";
+      : "rwkv-sm118-w8-s8";
   for (const event of events) {
     if (existing.has(event.id)) continue;
     if (!targets.has(event.cardId)) throw new Error(t("card_not_found"));

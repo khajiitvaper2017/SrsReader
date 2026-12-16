@@ -81,7 +81,7 @@ export async function commitReview({
             ? fsrsScheduler(
                 modelVersion(scheduleModelKey(saved.schedule!.fsrs)),
               )
-            : "rwkv-sm56-w8-s8",
+            : "rwkv-sm118-w8-s8",
         retention: result.retention,
         durationMs,
         sequence,

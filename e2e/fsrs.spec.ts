@@ -390,7 +390,7 @@ test("rebuilds RWKV in chronological order without changing saved answers", asyn
     const review = (await records<Review>(page, "reviews")).find(
       (entry) => entry.id === result.reviewId,
     )!;
-    expect(review.scheduler).toBe("rwkv-sm56-w8-s8");
+    expect(review.scheduler).toBe("rwkv-sm118-w8-s8");
     expect(review.fsrsLog).not.toBeNull();
     expect((await rpc(page, { action: "rwkvStatus" })).ready).toBe(true);
     await rpc(page, { action: "undo", id: result.reviewId });
