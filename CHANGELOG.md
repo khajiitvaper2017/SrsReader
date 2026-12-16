@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.5 (2026-12-16)
+
+### Changes
+
+- Select several words on the Words page and change them together. Move them to another deck, bury them until tomorrow, suspend, resume, master or delete them. "Select all" takes every word that matches the search and filters. When you view one deck, moving, burying, suspending and deleting leave the word's cards in other decks alone.
+- Mining a book now saves up to ten example sentences for each word instead of one. It prefers sentences with few other unknown words, then short ones. Words that occur once still have one sentence.
+- Analyzed books are kept on your device. Open one again under "Mine words" to mine more words, such as rarer ones, without waiting for another analysis. You can add the words to the same deck.
+- "Update sentences on saved cards" gives words you already mined from a book the new sentences. Review progress does not change.
+- "Delete new words" in a deck's menu deletes only cards you have never reviewed.
+- RWKV uses the newer Small model from November 28 (SM118). If you use RWKV, SrsReader downloads it once (9 MB), rebuilds its state from your review history and reschedules your cards. Update all your devices: version 0.4.4 cannot load a collection with reviews made by the new model. It shows a sync error and keeps its own data.
+
+### Fixes
+
+- Review shortcuts work only during reviews. Before, pressing your lookup key again could grade the word in the popup as Good by accident.
+- German words inside English definitions, such as _gemütlich_ in "cosy, gemütlich", open their German entry. Before, the popup looked them up as English.
+- The "Previous word" button in the popup works again after you open a word that has no dictionary entry.
+- A mined _der Mensch_ card no longer shows the rare _das Mensch_, which is a different word. The same goes for other nouns with a gender that dictionaries mark as regional, rare or dated. Other dialect meanings stay.
+
 ## 0.4.4 (2026-12-15)
 
 Update SrsReader on all your devices. Version 0.4.3 and older cannot load data synced by this version. They show an error and keep their own data.
