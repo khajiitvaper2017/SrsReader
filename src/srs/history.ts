@@ -55,6 +55,7 @@ export const reviewSchema = z.object({
       "rwkv-sm55-w8-s8",
       "rwkv-sm56-w8-s8",
       "rwkv-sm118-w8-s8",
+      "rwkv-sm130th-w8-s8",
     ]),
     z.templateLiteral(["ts-fsrs@6.0.0/FSRS-", fsrsVersionSchema]),
   ]),

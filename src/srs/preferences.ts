@@ -42,6 +42,7 @@ export const srsPreferencesSchema = z.object({
   algorithm: z.enum(["fsrs", "rwkv"]).default("fsrs"),
   fsrsVersion: fsrsVersionSchema.default("7"),
   fsrsOptimization: fsrsConfigSchema.nullable().default(null),
+  rwkvSize: z.enum(["small", "tiny"]).default("small"),
   rwkvMode: z.enum(["curve", "instant"]).default("curve"),
   learningSteps: learningStepsSchema.default(["10m"]),
   relearningSteps: learningStepsSchema.default(["10m"]),

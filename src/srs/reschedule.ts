@@ -11,7 +11,7 @@ import { t } from "@/shared/i18n/i18n";
 import { rwkvInterval } from "@/srs/engines/rwkv/interval";
 import { loadRwkvState } from "@/srs/engines/rwkv/state";
 import { rwkvStatus } from "@/srs/engines/rwkv/cache";
-import { specHash, weightHash } from "@/srs/engines/rwkv/asset-names";
+import { rwkvAssets } from "@/srs/engines/rwkv/asset-names";
 import type { Settings } from "@/settings/model";
 import type { Card } from "@/cards/model";
 import { effectiveRetention } from "@/srs/retention";
@@ -29,13 +29,15 @@ import { reviewCards } from "@/vocabulary/storage";
 import { deckIdsInTree } from "@/srs/deck-tree";
 import { recalculateLapses } from "@/srs/lapses";
 
-const schedulingModel = (settings: Settings) =>
-  settings.algorithm === "fsrs"
+function schedulingModel(settings: Settings) {
+  const { weightHash, specHash } = rwkvAssets(settings.rwkvSize);
+  return settings.algorithm === "fsrs"
     ? fsrsScheduler(settings.fsrsVersion) +
-      (settings.fsrsOptimization?.version === settings.fsrsVersion
-        ? `:${settings.fsrsOptimization.weights.join(",")}`
-        : "")
+        (settings.fsrsOptimization?.version === settings.fsrsVersion
+          ? `:${settings.fsrsOptimization.weights.join(",")}`
+          : "")
     : `${weightHash}:${specHash}:${settings.rwkvMode}`;
+}
 
 async function fsrsHistory(id: string, schedule: Schedule) {
   const reviews = await db.reviews

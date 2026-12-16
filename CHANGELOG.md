@@ -9,7 +9,8 @@
 - Analyzed books are kept on your device. Open one again under "Mine words" to mine more words, such as rarer ones, without waiting for another analysis. You can add the words to the same deck.
 - "Update sentences on saved cards" gives words you already mined from a book the new sentences. Review progress does not change.
 - "Delete new words" in a deck's menu deletes only cards you have never reviewed.
-- RWKV uses the newer Small model from November 28 (SM118). If you use RWKV, SrsReader downloads it once (9 MB), rebuilds its state from your review history and reschedules your cards. Update all your devices: version 0.4.4 cannot load a collection with reviews made by the new model. It shows a sync error and keeps its own data.
+- RWKV comes in two sizes from the November 28 release: Small and Tiny. Tiny prepares your reviews about twice as fast and is slightly less accurate. Choose one under Settings > Review > Algorithm.
+- If you use RWKV, SrsReader switches to the new Small model. It downloads it once (9 MB), rebuilds its state from your review history and reschedules your cards. Update all your devices: version 0.4.4 cannot load a collection with reviews made by the new models. It shows a sync error and keeps its own data.
 
 ### Fixes
 

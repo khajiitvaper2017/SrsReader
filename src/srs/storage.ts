@@ -1,3 +1,4 @@
+import { rwkvAssets } from "@/srs/engines/rwkv/asset-names";
 import { modelVersion, scheduleModelKey } from "@/srs/fsrs-config";
 import type { Card } from "@/cards/model";
 import { db } from "@/platform/database/db";
@@ -81,7 +82,7 @@ export async function commitReview({
             ? fsrsScheduler(
                 modelVersion(scheduleModelKey(saved.schedule!.fsrs)),
               )
-            : "rwkv-sm118-w8-s8",
+            : rwkvAssets(settings.rwkvSize).scheduler,
         retention: result.retention,
         durationMs,
         sequence,

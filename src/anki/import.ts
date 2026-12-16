@@ -467,9 +467,10 @@ export async function importPackage(
     await srsWrite(async () => {
       await discardStagedAnkiMedia();
       await db.importFiles.where("id").startsWith("anki:").delete();
+      const { algorithm, rwkvSize } = await getSettings();
       const model =
-        (await getSettings()).algorithm === "rwkv"
-          ? (await downloadModel(), await loadModel())
+        algorithm === "rwkv"
+          ? (await downloadModel(rwkvSize), await loadModel(rwkvSize))
           : undefined;
       const oldNamespaces = new Set<string>();
       await existingRows(db.notes, notes, (note) => {

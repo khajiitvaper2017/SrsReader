@@ -489,7 +489,7 @@
   "srs_fsrs_version_help": "Choose FSRS-6 or FSRS-7. FSRS-7 is the default. Changing versions rebuilds card memory from saved answers. Existing review dates stay unchanged.",
   "srs_fsrs_latest": "{{version}} (latest)",
   "srs_algorithm_ready": "Scheduling model is ready. Review cards have been rescheduled.",
-  "rwkv_download_help": "RWKV downloads from GitHub for offline use. Reviews stay local. Switching to RWKV reschedules all languages.",
+  "rwkv_download_help": "RWKV downloads from GitHub for offline use. Reviews stay local. Tiny prepares your reviews about twice as fast as Small and is slightly less accurate. Switching reschedules all languages.",
   "rwkv_download_failed": "Could not download the RWKV model. Try again.",
   "rwkv_invalid_package": "The RWKV model package is incomplete or its checksum is incorrect. Download it again.",
   "rwkv_not_ready": "RWKV must rebuild its saved state before you can review.",

@@ -22,7 +22,7 @@ export async function loadRwkvState(
     throw Object.assign(new Error(t("rwkv_not_ready")), {
       code: "RWKV_NOT_READY",
     });
-  const model = await loadModel();
+  const model = await loadModel(settings.rwkvSize);
   const meta = (await loadMeta())!;
   const card = await loadCard(wordId);
   const ids = [wordId, language, wordId, "main", "main"];

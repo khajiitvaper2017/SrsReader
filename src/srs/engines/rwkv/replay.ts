@@ -18,8 +18,8 @@ import type { SchedulingPreferences as Settings } from "@/srs/preferences";
 import { studyDay } from "@/srs/study-day";
 
 export async function replayBatch(settings: Settings) {
-  await downloadModel();
-  const model = await loadModel();
+  await downloadModel(settings.rwkvSize);
+  const model = await loadModel(settings.rwkvSize);
   let meta = await loadMeta();
   if (!meta || meta.key !== cacheKey(settings)) {
     meta = {

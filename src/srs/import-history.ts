@@ -1,3 +1,4 @@
+import { rwkvAssets } from "@/srs/engines/rwkv/asset-names";
 import { db } from "@/platform/database/db";
 import { getSettings } from "@/settings/store";
 import { t } from "@/shared/i18n/i18n";
@@ -80,7 +81,7 @@ export async function replayHistoricalAnswers(
   const scheduler =
     settings.algorithm === "fsrs"
       ? fsrsScheduler(settings.fsrsVersion)
-      : "rwkv-sm118-w8-s8";
+      : rwkvAssets(settings.rwkvSize).scheduler;
   for (const event of events) {
     if (existing.has(event.id)) continue;
     if (!targets.has(event.cardId)) throw new Error(t("card_not_found"));

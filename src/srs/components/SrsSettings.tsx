@@ -80,6 +80,7 @@ export function SrsSettings({
     algorithm: Settings["algorithm"];
     fsrsVersion: Settings["fsrsVersion"];
     rwkvMode: Settings["rwkvMode"];
+    rwkvSize: Settings["rwkvSize"];
   };
   const [pendingModel, setPendingModel] = useState<
     | (ModelSelection & { preview?: { eligible: number; skipped: number } })
@@ -150,7 +151,15 @@ export function SrsSettings({
                 const next = pendingModel!;
                 setPendingModel(null);
                 void task(async () => {
-                  if (next.algorithm === "rwkv") await prepare();
+                  if (next.algorithm === "rwkv") {
+                    await onChange({ rwkvSize: next.rwkvSize });
+                    try {
+                      await prepare();
+                    } catch (error) {
+                      await onChange({ rwkvSize: settings.rwkvSize });
+                      throw error;
+                    }
+                  }
                   await onChange(
                     await srsClient({ action: "activateAlgorithm", ...next }),
                   );
@@ -180,21 +189,25 @@ export function SrsSettings({
       <Select
         label={t("srs_algorithm")}
         description={t("rwkv_download_help")}
-        value={settings.algorithm}
+        value={
+          settings.algorithm === "rwkv" ? settings.rwkvSize : settings.algorithm
+        }
         disabled={busy}
         data={[
           { value: "fsrs", label: "FSRS" },
-          { value: "rwkv", label: "RWKV Small (SM118)" },
+          { value: "small", label: "RWKV Small" },
+          { value: "tiny", label: "RWKV Tiny" },
         ]}
-        onChange={(algorithm) => {
-          if (
-            (algorithm === "fsrs" || algorithm === "rwkv") &&
-            algorithm !== settings.algorithm
-          )
+        onChange={(value) => {
+          const { fsrsVersion, rwkvMode, rwkvSize } = settings;
+          if (value === "fsrs")
+            previewModel({ algorithm: value, fsrsVersion, rwkvMode, rwkvSize });
+          else if (value === "small" || value === "tiny")
             previewModel({
-              algorithm,
-              fsrsVersion: settings.fsrsVersion,
-              rwkvMode: settings.rwkvMode,
+              algorithm: "rwkv",
+              fsrsVersion,
+              rwkvMode,
+              rwkvSize: value,
             });
         }}
       />
@@ -219,6 +232,7 @@ export function SrsSettings({
                   algorithm: settings.algorithm,
                   fsrsVersion: version.data,
                   rwkvMode: settings.rwkvMode,
+                  rwkvSize: settings.rwkvSize,
                 });
             }}
           />
@@ -262,6 +276,7 @@ export function SrsSettings({
                 algorithm: settings.algorithm,
                 fsrsVersion: settings.fsrsVersion,
                 rwkvMode: value,
+                rwkvSize: settings.rwkvSize,
               });
           }}
         />
