@@ -2,8 +2,6 @@
 
 ## 0.4.6 (2026-12-17)
 
-If a device still runs 0.4.3 or older, open version 0.4.5 on it once before you install this one. This version no longer converts data saved by old versions. Old cards still work, but strong and weak verbs that share a card stay together.
-
 ### Changes
 
 - With asbplayer, SrsReader parses the whole subtitle file at once and uses the result for both the subtitle line and the side panel. Before, each was parsed separately while you watched.
