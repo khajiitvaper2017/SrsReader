@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.6 (2026-12-17)
+
+If a device still runs 0.4.3 or older, open version 0.4.5 on it once before you install this one. This version no longer converts data saved by old versions. Old cards still work, but strong and weak verbs that share a card stay together.
+
+### Changes
+
+- With asbplayer, SrsReader parses the whole subtitle file at once and uses the result for both the subtitle line and the side panel. Before, each was parsed separately while you watched.
+- SrsReader no longer checks for old data to convert every time it starts.
+
+### Fixes
+
+- Cards show their definitions again when the sentence uses a word differently than the dictionary lists it. For example, the card for _her_ in "wer hinter dir her ist" was empty, because the dictionaries have _her_ only as an adverb.
+- Other forms of a saved word now have the color of its card. Before, _den Flug_ or _Flüge_ could look new although you had saved _der Flug_. The same goes for the parts of compounds, such as _Flug_ in _Abschiebeflug_. Nouns with another gender stay separate words.
+- Many German words open the right entry, checked on the subtitles of six TV episodes. For example:
+  - Verbs: _hingerichtet_ is _hinrichten_ (not _einrichten_), _Reiß dich zusammen_ is _zusammenreißen_ and _schwillt an_ is _anschwellen_.
+  - Nouns: _eine Falle_ is a trap (not _der Fall_) and _Romane_ are novels.
+  - Phrases: _am nächsten Tag_ and _unter anderem Namen_ are no longer taken for the fixed phrases _am nächsten_ and _unter anderem_.
+  - Short words such as _ihn_, _Na_ and _Danke_ at the start or end of a line, and words next to dots, quotes or other marks.
+- More compounds are split: _Hauptkommissar_ opens _haupt-_ and _Kommissar_, _weggeweht_ opens _weg-_ and _wehen_. The plates in _Terrassenplatten_ are no longer a flat tire.
+
 ## 0.4.5 (2026-12-16)
 
 ### Changes
