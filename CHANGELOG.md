@@ -39,8 +39,6 @@
 
 ## 0.4.4 (2026-12-15)
 
-Update SrsReader on all your devices. Version 0.4.3 and older cannot load data synced by this version. They show an error and keep their own data.
-
 ### Changes
 
 - German verbs with a strong and a weak form that mean different things now have separate cards, like nouns with several genders. For example, _bewegen_ (_bewegte_, to move) and _bewegen_ (_bewog_, to persuade) no longer share one card. Each card shows only its own meanings and forms.
