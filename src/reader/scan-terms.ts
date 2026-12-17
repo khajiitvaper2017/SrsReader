@@ -90,7 +90,8 @@ export async function lookupScanTerms(
   if (missing.length) await lookupAdditional(missing);
   for (const join of joins) join.apply();
   for (const [candidate, dotted] of dottedTerms) {
-    if (candidate.hint) continue;
+    // The particle in "Komm her." is not short for "Herausgeber".
+    if (candidate.hint || candidate.analysis?.separableVerb) continue;
     if (
       !takesAbbreviationPeriod(
         candidate.term,

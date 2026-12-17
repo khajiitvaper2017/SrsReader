@@ -8,11 +8,7 @@ import { getSettings, refreshUISettings, saveSettings } from "@/settings/store";
 import { notify } from "@/background/events";
 import { srsWrite } from "@/platform/locks";
 import { connectImportHost, handleImports } from "@/imports/commands";
-import { startSync, syncsAutomatically } from "@/sync/service";
-import { runFrequencyUpgrade, splitSavedVerbs } from "@/srs/frequency-upgrade";
-import { compactNoteStyles } from "@/cards/compact-styles";
-import { compactSentences } from "@/examples/compact-sentences";
-import { compactCards } from "@/srs/compact-cards";
+import { startSync } from "@/sync/service";
 import { registerMiningMenu } from "@/mining/context-menu";
 import { setReaderBadge } from "@/background/reader-badge";
 
@@ -22,20 +18,8 @@ export function startBackground() {
   browser.tabs.onUpdated.addListener((tabId, change) => {
     if (change.status === "loading") void setReaderBadge(tabId).catch(() => {});
   });
-  const ready = runFrequencyUpgrade()
-    .then(compactNoteStyles)
-    .then(compactSentences)
-    .then(compactCards)
-    .catch(console.error);
-  void ready
-    .then(() => {
-      startSync();
-      void syncsAutomatically()
-        .then((waits) => !waits && splitSavedVerbs())
-        .catch(console.error);
-      return handleImports("runImport");
-    })
-    .catch(console.error);
+  startSync();
+  void handleImports("runImport").catch(console.error);
   browser.runtime.onConnect.addListener(connectImportHost);
   if (import.meta.env.BROWSER === "firefox") {
     browser.permissions.onRemoved.addListener(() => {
@@ -108,16 +92,14 @@ export function startBackground() {
           .catch(() => logScanWarning(message, details));
       };
     }
-    return ready
-      .then(() => handle(request, warn, tabId))
-      .then(
-        (value) => ({ value }),
-        (error) => ({
-          error: error instanceof Error ? error.message : String(error),
-          code:
-            error instanceof Error && "code" in error ? error.code : undefined,
-        }),
-      );
+    return handle(request, warn, tabId).then(
+      (value) => ({ value }),
+      (error) => ({
+        error: error instanceof Error ? error.message : String(error),
+        code:
+          error instanceof Error && "code" in error ? error.code : undefined,
+      }),
+    );
   });
 
   browser.runtime.onInstalled.addListener(({ reason }) => {

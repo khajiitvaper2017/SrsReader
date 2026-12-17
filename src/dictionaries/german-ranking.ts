@@ -71,6 +71,16 @@ function baseHeadword(
   { parserLemma, partsOfSpeech }: RankingContext,
 ) {
   const first = words[0]!;
+  // Cards are the plural of Karte, though one dictionary also lists them alone.
+  if (first.lemma === "Karten") {
+    const word = words.find((word) => word.lemma === "Karte");
+    if (word) return word;
+  }
+  // "rausgeben" is listed under both.
+  if (first.lemma === "hinausgeben") {
+    const word = words.find((word) => word.lemma === "herausgeben");
+    if (word) return word;
+  }
   if (!partsOfSpeech?.includes("VERB")) {
     const form = /^\p{Ll}/u.test(parserLemma ?? "")
       ? folded(first.lemma, "de")
@@ -176,15 +186,21 @@ function rankByContext(
           meaningTags(m).includes("pl") && !meaningTags(m).includes("pl-only"),
       ) &&
       fits.find((word) => word.forms.some((form) => /\bplural\b/iu.test(form)));
-    preferred = (singular || direct || fits[0])?.lemma;
+    const guess =
+      !noun && words.find((word) => word.lemma === parserLemma)?.lemma;
+    preferred = guess || (singular || direct || fits[0])?.lemma;
   }
   if (!preferred && parserLemma && partsOfSpeech && /^\p{Lu}/u.test(surface)) {
     const pos = partsOfSpeech.find((tag) =>
-      ["VERB", "ADP", "DET", "PRON", "CCONJ", "SCONJ"].includes(tag),
+      ["VERB", "AUX", "ADP", "ADJ", "DET", "PRON", "CCONJ", "SCONJ"].includes(
+        tag,
+      ),
     );
     if (pos) {
       const fits = (word: LookupWord) =>
-        dictionaryTagValues(word.meanings, "UPOS").includes(pos);
+        dictionaryTagValues(word.meanings, "UPOS").some(
+          (tag) => tag === pos || (pos === "AUX" && tag === "VERB"),
+        );
       if (
         !surfaceWords.some(
           (word) => word.lemma !== parserLemma && fits(word),
@@ -196,8 +212,79 @@ function rankByContext(
       )
         preferred = parserLemma;
     }
+    // Only nouns are capitalized, so "Na?" at the start of a sentence is not
+    // sodium and "Alles" is not a surname. Adjectives can be used as nouns
+    // ("der Erste").
+    if (
+      !preferred &&
+      !partsOfSpeech.some((tag) => /^(?:NOUN|PROPN|ADJ|X)$/u.test(tag))
+    ) {
+      const lower = folded(surface, "de");
+      const tagged = words.filter(
+        (word) =>
+          !obsoleteOnly(word) &&
+          dictionaryTagValues(word.meanings, "UPOS").some((tag) =>
+            partsOfSpeech.includes(tag),
+          ),
+      );
+      preferred = (
+        tagged.find((word) => word.lemma === parserLemma) ??
+        tagged.find((word) => word.lemma === lower) ??
+        (pos === "VERB" ? tagged[0] : undefined) ??
+        words.find((word) => word.lemma === lower && !obsoleteOnly(word)) ??
+        words.find(
+          (word) => word.lemma === parserLemma && !obsoleteOnly(word),
+        ) ??
+        words.find((word) =>
+          dictionaryTagValues(word.meanings, "UPOS").some(
+            (tag) => !/^(?:NOUN|PROPN)$/u.test(tag),
+          ),
+        )
+      )?.lemma;
+    }
+    if (partsOfSpeech.includes("NOUN")) {
+      const guess = words.find((word) => word.lemma === parserLemma);
+      const exact = words.find(
+        (word) =>
+          word.lemma === surface &&
+          dictionaryTagValues(word.meanings, "UPOS").includes("NOUN"),
+      );
+      // "die Reifen" is not Reife, which has no plural, and "Marke" is Mark
+      // only as a variant spelling. "Namen" and "Deutsche" are forms.
+      if (
+        exact &&
+        guess &&
+        guess !== exact &&
+        (surface.endsWith("n")
+          ? guess.meanings.some((m) => meaningTags(m).includes("no-pl")) &&
+            !exact.meanings.every((m) => meaningTags(m).includes("no-pl"))
+          : guess.forms.length > 0 &&
+            guess.forms.every((form) =>
+              /^(?:variant|alternative)$/u.test(form),
+            ))
+      )
+        preferred = surface;
+      // "Täuschen." is the verb, unless a dictionary has it as a noun.
+      const infinitive = folded(surface, "de");
+      if (
+        !exact &&
+        parserLemma === surface &&
+        surface.endsWith("n") &&
+        !words.some((word) => word.lemma === surface) &&
+        !words.some((word) =>
+          word.forms.some((form) => /nominative.*plural/u.test(form)),
+        ) &&
+        words.some(
+          (word) =>
+            word.lemma === infinitive &&
+            dictionaryTagValues(word.meanings, "UPOS").includes("VERB"),
+        )
+      )
+        preferred = infinitive;
+    }
     // "Jahre" links to Jahr as a plural, but "Leute" is plural-only.
     if (
+      !preferred &&
       partsOfSpeech.includes("NOUN") &&
       parserLemma !== surface &&
       surfaceWords.some(
@@ -215,6 +302,27 @@ function rankByContext(
       )
     )
       preferred = parserLemma;
+  }
+  // "der 25-jährige Mörder" is the adjective, not the noun 25-Jähriger.
+  if (!preferred && /^\d+-jährig/u.test(surface))
+    preferred = words.find((word) => /.jährig$/u.test(word.lemma))?.lemma;
+  // "sein Leben lang" is lang, not short for entlang, and "seine geliebte
+  // Tochter" is geliebt, not lieb.
+  if (!preferred && /^\p{Ll}/u.test(surface)) {
+    const first = words[0]!;
+    const base =
+      parserLemma === surface &&
+      first.forms.length > 0 &&
+      first.forms.every((form) => form.startsWith("alternative"))
+        ? surface
+        : partsOfSpeech?.includes("ADJ") &&
+            first.lemma !== parserLemma &&
+            !surface.startsWith(first.lemma)
+          ? surface.replace(/e[nmrs]?$/u, "")
+          : undefined;
+    preferred = words.find(
+      (word) => word.lemma === base && !obsoleteOnly(word),
+    )?.lemma;
   }
   // Parsers keep a present participle as its own lemma ("reichend"); when
   // no dictionary lists it, it is a form of its verb (reichen).

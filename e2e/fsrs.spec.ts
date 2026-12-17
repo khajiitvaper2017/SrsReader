@@ -2,11 +2,8 @@ import { test, expect, rpc, records, seedFsrs6 } from "./extension";
 import type { Card } from "../src/cards/model";
 import type { Review } from "../src/srs/history";
 
-// A schedule's FSRS version: "7:hash" keys, or whole models in older rows.
-const modelVersion = (fsrs: unknown) =>
-  typeof fsrs === "string"
-    ? fsrs.split(":")[0]
-    : (fsrs as { version: string }).version;
+// A schedule names its FSRS model as "7:hash".
+const modelVersion = (fsrs: string) => fsrs.split(":")[0];
 
 async function prepare(page: import("@playwright/test").Page, url: string) {
   const source = await seedFsrs6(page);

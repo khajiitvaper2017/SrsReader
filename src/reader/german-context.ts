@@ -35,6 +35,38 @@ export function germanFalsePhrase(surface: string, tail: string, before = "") {
   // "redet mit und ohne Mikrofon" does not contain mitreden.
   if (/^\S+\s+mit$/u.test(surface) && /^\s+und\s+ohne\b/u.test(tail))
     return true;
+  // In "sie lässt da nicht ..." da is an adverb: a particle ends its clause.
+  if (
+    /^(?:\S+\s+da|[Dd]a\s+\S+)$/u.test(surface) &&
+    /^\s+(?!(?:und|oder|aber)\s)\p{L}/u.test(tail)
+  )
+    return true;
+  // "Wir sind so gut durchgekommen" is not a request ("Sei so gut!").
+  if (/^\S+\s+so\s+gut$/iu.test(surface) && /^\s+(?!und\s)\p{L}/u.test(tail))
+    return true;
+  // "am nächsten Tag" is "on the next day", not "nearest".
+  if (/^am\s+nächsten$/iu.test(surface) && /^\s+\p{Lu}/u.test(tail))
+    return true;
+  // "unter anderem Namen" is "under another name", not "among other things".
+  if (/^unter\s+anderem$/iu.test(surface) && /^\s+\p{Lu}/u.test(tail))
+    return true;
+  // The dictionary has these only as another spelling or a longer wish.
+  if (/^(?:so\s+viel|alles\s+gute)$/iu.test(surface)) return true;
+  if (/^wie\s+ist\s+es$/iu.test(surface) && /^\s+\p{L}/u.test(tail))
+    return true;
+  if (
+    /^noch\s+so$/iu.test(surface) &&
+    /\b(?:dabei|auch|immer)\s+$/iu.test(before)
+  )
+    return true;
+  // "das Sie konzentriert sein lässt" is not "sein lassen" (to stop doing).
+  if (
+    /^sein\s+l[aä]ss/iu.test(surface) &&
+    /(?:\bge\p{Ll}+|iert|ig|lich)\s+$/u.test(before)
+  )
+    return true;
+  // "soll ich nicht doch lieber" is not the exclamation "nicht doch!".
+  if (/^nicht\s+doch$/iu.test(surface) && /^\s+\p{L}/u.test(tail)) return true;
   // A location in "vom Bett aus" cannot be the verb ausbetten.
   if (
     /^\p{Lu}\p{Ll}+\s+aus$/u.test(surface) &&
@@ -72,9 +104,12 @@ export function germanFalsePhrase(surface: string, tail: string, before = "") {
   if (/^[-‐‑]/u.test(tail) && /^\S+\s+\p{Lu}/u.test(surface)) return true;
   // A lowercase modifier is not a nominalized adjective ("die Alten").
   return (
-    /^(?:[Dd](?:ie|er|as|em|en|es)|[Ee]in(?:e[nmrs]?)?)\s+\p{Ll}+e[nmrs]?$/u.test(
+    /^(?:[Dd](?:ie|er|as|em|en|es)|[Ee]in(?:e[nmrs]?)?)\s+(?:\d+-)?\p{Ll}+e[nmrs]?$/u.test(
       surface,
-    ) && /^[^\S\u2029]+(?:\p{Ll}+e[nmrs]?\s+)?(?:\p{Lu}|wie\b)/u.test(tail)
+    ) &&
+    /^(?:,[^\S\u2029]+\p{Ll}+e[nmrs]?)*[^\S\u2029]+(?:\p{Ll}+e[nmrs]?\s+)?(?:\p{Lu}|wie\b)/u.test(
+      tail,
+    )
   );
 }
 

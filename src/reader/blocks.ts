@@ -133,9 +133,12 @@ export function createBlockReader(
     // its own text is mapped to the page.
     const merged = text.trim() ? asbplayerSentenceContext(element) : undefined;
     if (merged) {
+      // Only some copies of a line end with a line break. Every copy needs the
+      // same text to share one parse.
+      text = text.trimEnd();
       for (const part of parts) {
-        part.start += merged.before.length;
-        part.end += merged.before.length;
+        part.start = merged.before.length + Math.min(part.start, text.length);
+        part.end = merged.before.length + Math.min(part.end, text.length);
       }
       text = merged.before + text + merged.after;
     }

@@ -224,7 +224,21 @@ function* splitGermanCompound(
           ) +
           Number(lemma === match?.stem) +
           Number(affix === true && part.startsWith("-")) * 2 +
-          Number(!affix && !!lemmas.get(folded(part, "de") + "-")?.affix) +
+          // "weggeweht" is weg + geweht, not Wegge (a bread roll) + weht.
+          Number(
+            !adjective &&
+              !affix &&
+              start === 0 &&
+              end < word.length &&
+              /^\p{Ll}$/u.test(word[0]!),
+          ) +
+          // "Hundeklappe" starts with Hund, not with the prefix "hunde-".
+          Number(
+            affix
+              ? !!lemmas.get(noun([...part.replace(/-/gu, "")]))?.pluralStem
+              : lemma !== match?.pluralStem &&
+                  !!lemmas.get(folded(part, "de") + "-")?.affix,
+          ) +
           Number(
             caseFallback === true &&
               (!adjective || !!lemmas.get(noun(word.slice(start, end)))?.lemma),
@@ -348,6 +362,22 @@ function compoundMatch(
       .map((word) => word.lemma),
   );
 
+  // Dictionaries often lack the dative plural: Büschen is Büsche + n.
+  if (!inflectedHeads.size && part.endsWith("en"))
+    for (const word of matches.get(part.slice(0, -1))?.words ?? [])
+      if (
+        words.some(({ id }) => id === word.id) &&
+        word.forms.some((form) => /\bplural\b/iu.test(form))
+      )
+        inflectedHeads.add(word.lemma);
+  // The plates in "Terrassenplatten" are not a colloquial Platten (flat tire).
+  const colloquial =
+    inflectedHeads.size === 1 &&
+    match?.meanings.some(
+      (meaning) =>
+        !isProperNameMeaning(meaning) && meaningTags(meaning).includes("col"),
+    );
+
   const adjectives = new Set<string>();
   const modifiers = new Set<string>();
   for (const word of words) {
@@ -368,13 +398,25 @@ function compoundMatch(
       modifiers.add(word.lemma);
     }
   }
+  const participles = part.startsWith("ge")
+    ? words.filter(
+        (word) => adjectives.has(word.lemma) && hasTag(word, verbTag),
+      )
+    : [];
   const stemLemmas = new Set<string>();
   for (const stem of stems) {
+    if (part.startsWith(stem)) continue;
     const tag = stem === part + "e" ? /^(?:n|noun|s|substantiv)$/iu : verbTag;
     if (
-      matches
-        .get(stem)
-        ?.words.some((word) => word.lemma === stem && hasTag(word, tag))
+      matches.get(stem)?.words.some(
+        (word) =>
+          word.lemma === stem &&
+          hasTag(word, tag) &&
+          // "Schreibphase" has schreiben, not the informal noun Schreibe.
+          !word.meanings
+            .filter(({ tags }) => tags !== "ipa")
+            .every(({ tags }) => /(?:^| )(?:inf|col|ums)(?: |$)/u.test(tags)),
+      )
     )
       stemLemmas.add(stem);
   }
@@ -384,7 +426,7 @@ function compoundMatch(
     ? /^(?:suf|suff|suffix)$/iu
     : /^(?:pref|prefix|präf|präfix)$/iu;
   return {
-    lemma: match?.lemma,
+    lemma: colloquial ? undefined : match?.lemma,
     stem: stemLemmas.has(part + "e")
       ? part + "e"
       : stemLemmas.size === 1
@@ -395,19 +437,24 @@ function compoundMatch(
       ?.lemma,
     affix: words.find((word) => sameSpelling(word) && hasTag(word, affixTag))
       ?.lemma,
+    // "geladene" is listed under laden and geladen, "geweht" under wehen and weh.
     adjective:
-      adjectives.size === 1 ? adjectives.values().next().value : undefined,
+      adjectives.size === 1
+        ? adjectives.values().next().value
+        : ([...adjectives].find(
+            (lemma) => lemma === part.replace(/e[nmrs]?$/u, ""),
+          ) ?? (participles.length === 1 ? participles[0]!.lemma : undefined)),
     modifier:
       modifiers.size === 1 ? modifiers.values().next().value : undefined,
     inflectedHead:
       inflectedHeads.size > 1 ? part : inflectedHeads.values().next().value,
 
-    // Only strip a plural ending attested by the dictionary (Blasen, Kinder).
+    // Only strip a plural ending attested by the dictionary (Blasen, Kinder, Hunde).
     pluralStem:
       words.find(
         (word) =>
           word.meanings.length &&
-          (word.lemma + "n" === part || word.lemma + "er" === part) &&
+          ["n", "er", "e"].some((ending) => word.lemma + ending === part) &&
           word.forms.some((form) => /\bplural\b/iu.test(form)),
       )?.lemma ?? (inflectedHeads.size > 1 ? part : undefined),
   };
@@ -441,7 +488,11 @@ function supportedSplit(
     return true;
   const head = parts.at(-1)!.term;
   if (/^\p{Lu}/u.test(surface) !== /^\p{Lu}/u.test(head)) return false;
+  // "Hauptkommissar" and "rüberschieben" open haupt- and rüber-. Shorter
+  // prefixes such as ver- mean nothing alone.
+  const prefixed = /^(?:\p{Ll}{4,}-|weg-?)$/u.test(parts[0]!.term);
   if (
+    !prefixed &&
     /^\p{Ll}/u.test(head) &&
     !surface.endsWith(head) &&
     !surface.replace(/e[nmrs]?$/u, "").endsWith(head)
@@ -449,11 +500,13 @@ function supportedSplit(
     return false;
   const minLength = parts.length > 2 ? 4 : 3;
   return parts.every(
-    ({ term, start, end }) =>
-      term.length >= minLength &&
-      end - start >= minLength &&
-      lexical.has(term) &&
-      !/^[-‐‑]|[-‐‑]$/u.test(term),
+    ({ term, start, end }, index) =>
+      (prefixed && !index) ||
+      // "töne" in "Handytastentöne" is long enough, though Ton is not.
+      (term.length >= 3 &&
+        end - start >= minLength &&
+        lexical.has(term) &&
+        !/^[-‐‑]|[-‐‑]$/u.test(term)),
   );
 }
 
@@ -472,7 +525,12 @@ export async function matchGermanCompounds(
       missing.map((part) => [
         part,
         /^\p{Lu}[\p{L}\p{M}]+$/u.test(part)
-          ? [part + "e", folded(part, "de") + "en", folded(part, "de") + "n"]
+          ? [
+              part + "e",
+              folded(part, "de") + "en",
+              folded(part, "de") + "n",
+              ...(part.endsWith("en") ? [part.slice(0, -1)] : []),
+            ]
           : [],
       ]),
     );

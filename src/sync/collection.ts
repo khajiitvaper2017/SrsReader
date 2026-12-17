@@ -6,7 +6,6 @@ import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { defaults, settingsSchema } from "@/settings/model";
 import { saveSettings } from "@/settings/store";
-import { verbUpgradeId } from "@/srs/frequency-upgrade";
 import { invalidateRwkv } from "@/srs/engines/rwkv/storage";
 import { applyMediaList, prepareMedia } from "@/sync/media";
 import { outgoingHashes, putSyncBatches } from "@/sync/metadata";
@@ -291,7 +290,7 @@ export async function applyCollectionData(
   allowNewer: boolean,
   saveBase: () => Promise<unknown> = () => Promise.resolve(),
 ) {
-  const olderVersion = collectionFromOlderVersion(value, allowNewer);
+  collectionFromOlderVersion(value, allowNewer);
   const data = schema.parse(value);
   validateLearningRows(data);
   if (
@@ -356,8 +355,6 @@ export async function applyCollectionData(
           });
           if (history) await invalidateRwkv();
           if ("id" in base) await db.syncMeta.put(base);
-          // Its verbs may still share one card.
-          if (olderVersion) await db.syncMeta.delete(verbUpgradeId);
           await saveBase();
         }),
     );

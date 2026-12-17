@@ -1,3 +1,4 @@
+import { textHash } from "../src/shared/hash";
 import { test as base, type Page } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -110,7 +111,7 @@ export async function seedFsrs6(page: Page) {
     interday: old.interday,
     stability: old.fsrs.stability,
     difficulty: old.fsrs.difficulty,
-    fsrs: { version: "6", weights: [...FSRS6_DEFAULT_WEIGHTS] },
+    fsrs: `6:${textHash(FSRS6_DEFAULT_WEIGHTS.join(","))}`,
   });
   const cards = [];
   const reviews = [];

@@ -33,5 +33,9 @@ In the code: `occurrence.ranked` in `src/reader/scan.ts`, `preferAttestedLemmas`
 
 ## Watch out
 - Correct parser mistakes when an analysis is read, so cached analyses are fixed too.
+- Punctuation stuck to a word is the exception: separate it before parsing. The parser also guesses a wrong base form from it (…Häusern gives aäus), so trimming the result afterwards is not enough. Dots after a word are the reverse: a space before them loses the particle in "atmest ein…", so trim them afterwards, except on conjunctions. Texts that change need their own cache key.
+- A word the parser cannot classify (X or PUNCT) must not be matched by word class. An entry without a class then wins: "ihn" opened gehts.
+- Only nouns are capitalized, so at the start of a sentence a noun may win only if the parser calls the word a noun, a name or an adjective used as a noun (der Erste).
+- A gendered plural-only entry cannot simply go to its singular: that fixes Karten, but turns Schulden (debts) into Schuld (guilt).
 - Judge a change by the final word shown, not by the parser's lemma. Compare prose, verse and nonfiction, with UDPipe on and off.
 - The two Wiktionary editions label forms differently and contain errors. Compare labels within one dictionary, and keep only the forms both agree on.

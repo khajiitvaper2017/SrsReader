@@ -222,13 +222,11 @@ export async function prepareDictionarySnapshot(
   word: Pick<LookupWord, "id" | "meanings"> & { hiddenDictionaries?: string[] },
   {
     namespace = word.id,
-    allowMissingMedia = false,
     live = false,
     scopedStyles,
   }: {
     scopedStyles?: Map<string, string>;
     namespace?: string;
-    allowMissingMedia?: boolean;
     live?: boolean;
   } = {},
 ) {
@@ -357,10 +355,8 @@ export async function prepareDictionarySnapshot(
         );
       }
     }
-    if (!blob) {
-      if (allowMissingMedia) continue;
+    if (!blob)
       throw new Error(t("card_asset_unavailable", { name: image.path }));
-    }
     assets.push({
       id: assetId(namespace, filename),
       namespace,

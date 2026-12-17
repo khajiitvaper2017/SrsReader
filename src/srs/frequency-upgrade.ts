@@ -1,5 +1,4 @@
 import { db } from "@/platform/database/db";
-import { srsWrite } from "@/platform/locks";
 import type { Card, Note } from "@/cards/model";
 import { readingCardIdentity } from "@/cards/encounter-key";
 import { germanArticleSpellings, germanNounField } from "@/cards/noun-article";
@@ -8,15 +7,11 @@ import { isPhoneticReading } from "@/dictionaries/pronunciation";
 import { invalidateRwkv } from "@/srs/engines/rwkv/storage";
 import {
   isGeneratedFrequencyCard,
-  splitVerbCard,
   updateFrequencyVariants,
 } from "@/srs/frequency-cards";
-import { frequencyGenders, verbClasses } from "@/srs/frequency-senses";
+import { frequencyGenders } from "@/srs/frequency-senses";
 import { meaningKey } from "@/vocabulary/definitions";
 import type { Vocabulary } from "@/vocabulary/model";
-
-const upgradeId = "frequency-card-upgrade";
-export const verbUpgradeId = "verb-class-upgrade";
 
 type SavedCard = { card: Card; note: Note; word: Vocabulary };
 
@@ -232,17 +227,11 @@ export const frequencyRepairTables = () => [
   db.rwkvEntities,
 ];
 
-export function repairFrequencyCards(once = false, inDeck?: string) {
+export function repairFrequencyCards(inDeck: string) {
   return db.transaction("rw", frequencyRepairTables(), async () => {
-    if (once && (await db.syncMeta.get(upgradeId))) return;
-    const decks = inDeck
-      ? await db.decks.bulkGet([inDeck])
-      : await db.decks.toArray();
-    const deckIds = decks.flatMap((deck) =>
-      deck?.dictionaryId ? [deck.id] : [],
-    );
-    if (deckIds.length) {
-      const cards = await db.cards.where("deckId").anyOf(deckIds).toArray();
+    const deck = await db.decks.get(inDeck);
+    if (deck?.dictionaryId) {
+      const cards = await db.cards.where("deckId").equals(inDeck).toArray();
       const sourceNotes = await db.notes.bulkGet(
         cards.map((card) => card.noteId),
       );
@@ -303,7 +292,7 @@ export function repairFrequencyCards(once = false, inDeck?: string) {
       let merged = false;
       for (const { card, note, word } of sources)
         await updateFrequencyVariants(word, card, note);
-      const expanded = await db.cards.where("deckId").anyOf(deckIds).toArray();
+      const expanded = await db.cards.where("deckId").equals(inDeck).toArray();
       const expandedNotes = await db.notes.bulkGet(
         expanded.map((card) => card.noteId),
       );
@@ -336,43 +325,5 @@ export function repairFrequencyCards(once = false, inDeck?: string) {
         });
       }
     }
-    if (once) await db.syncMeta.put({ id: upgradeId });
   });
-}
-
-/**
- * Splits strong and weak verbs saved on one card by earlier versions. With
- * automatic sync this runs after a sync, so a second device receives the
- * split cards instead of making its own and asking which copy to keep.
- */
-export async function splitSavedVerbs() {
-  if (await db.syncMeta.get(verbUpgradeId)) return false;
-  await srsWrite(() =>
-    db.transaction(
-      "rw",
-      [db.vocabulary, db.notes, db.noteTypes, db.cards, db.syncMeta],
-      async () => {
-        const words = await db.vocabulary
-          .where("language")
-          .equals("de")
-          .filter(({ meanings }) => verbClasses("de", meanings).length > 0)
-          .toArray();
-        for (const word of words)
-          for (const note of await db.notes
-            .where("wordId")
-            .equals(word.id)
-            .toArray()) {
-            const card = await db.cards.where("noteId").equals(note.id).first();
-            if (card) await splitVerbCard(word, card, note);
-          }
-        await db.syncMeta.put({ id: verbUpgradeId });
-      },
-    ),
-  );
-  return true;
-}
-
-export async function runFrequencyUpgrade() {
-  if (!(await db.syncMeta.get(upgradeId)))
-    await srsWrite(() => repairFrequencyCards(true));
 }

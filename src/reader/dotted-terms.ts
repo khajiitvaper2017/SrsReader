@@ -1,4 +1,5 @@
 import type { LookupWord } from "@/dictionaries/model";
+import { meaningTags } from "@/dictionaries/model";
 import { folded } from "@/languages/text";
 
 /**
@@ -27,7 +28,7 @@ export function takesAbbreviationPeriod(
     plain?.some(
       (word) =>
         word.lemma === term ||
-        word.forms.some((form) => /plural|singular|participle/u.test(form)),
+        word.forms.some((form) => /plural|singular|participle/iu.test(form)),
     )
   )
     return false;
@@ -37,4 +38,18 @@ export function takesAbbreviationPeriod(
       (folded(word.lemma, language) === folded(`${term}.`, language) ||
         word.forms.some((form) => /^(?:abbreviation|abkürzung)$/iu.test(form))),
   );
+}
+
+/** Whether a dictionary has the term only as a code, a letter or an abbreviation. */
+export function isAbbreviationOnly(word: LookupWord, term: string) {
+  return folded(word.lemma, word.language) === folded(term, word.language)
+    ? word.meanings
+        .filter(({ tags }) => tags !== "ipa")
+        .every((meaning) =>
+          meaningTags(meaning).some((tag) =>
+            /^(?:abbv|letter|symbol)$/u.test(tag),
+          ),
+        )
+    : word.forms.length > 0 &&
+        word.forms.some((form) => /^(?:abbreviation|abkürzung)$/iu.test(form));
 }

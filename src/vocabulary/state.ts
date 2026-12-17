@@ -1,5 +1,6 @@
 import {
   cardsForEncounter,
+  compatibleFormKey,
   compatibleVerbKey,
   type ReadingCardIdentity,
 } from "@/cards/encounter-key";
@@ -121,19 +122,21 @@ export function stateForEncounter(
   matureIntervalDays = 0,
   rolloverHour = 4,
 ): ReadingWordState {
-  return encounterKey === undefined || update.state === "known"
-    ? { state: update.state, unlearned: update.unlearned }
-    : (update.encounterStates[encounterKey] ??
-        update.encounterStates[
-          compatibleVerbKey(
-            Object.keys(update.encounterStates),
-            encounterKey,
-          ) ?? ""
-        ] ??
-        readingWordState(
-          { known: false, linkedCards: update.nonEncounterCards },
-          matureIntervalDays,
-          encounterKey,
-          rolloverHour,
-        ));
+  if (encounterKey === undefined || update.state === "known")
+    return { state: update.state, unlearned: update.unlearned };
+  const { encounterStates } = update;
+  const keys = Object.keys(encounterStates);
+  const saved =
+    encounterStates[encounterKey] ??
+    encounterStates[compatibleVerbKey(keys, encounterKey) ?? ""];
+  if (saved) return saved;
+  const other = readingWordState(
+    { known: false, linkedCards: update.nonEncounterCards },
+    matureIntervalDays,
+    encounterKey,
+    rolloverHour,
+  );
+  return other.state === "unknown"
+    ? (encounterStates[compatibleFormKey(keys, encounterKey) ?? ""] ?? other)
+    : other;
 }

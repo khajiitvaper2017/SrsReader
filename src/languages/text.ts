@@ -29,6 +29,8 @@ export function joinedGermanCompound(term: string) {
     return `${[...initials[1]!.matchAll(/\p{L}\./gu)].map(([initial]) => initial).join("-")}-${initials[2]}`;
   if (
     !/[-‐‑]/u.test(term) ||
+    // Letters that are spelled out ("L-I") are not a word.
+    /^\p{L}(?:[-‐‑]\p{L})+$/u.test(term) ||
     hasGermanSuspensionHyphen(term) ||
     germanHyphenatedCompounds(term).next().value?.[0] !== term
   )
@@ -146,6 +148,7 @@ const germanDeclensions: [RegExp, string][] = [
   [/^(?:die|das|de[nms]|denen|dessen|deren)$/u, "der"],
   [/^(?:mich|mir)$/u, "ich"],
   [/^(?:dich|dir)$/u, "du"],
+  [/^['’]s$/u, "es"],
   [/^ih[nm]$/u, "er"],
   [/^ihnen$/u, "sie"],
   [/^uns$/u, "wir"],

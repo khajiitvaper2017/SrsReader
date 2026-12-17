@@ -20,20 +20,50 @@ function attributes(value: string) {
   );
 }
 
+// HDT keeps these marks on a word and then guesses its lemma: "…Häusern"
+// becomes "…aäus". Marks inside a word ("Lehrer*innen") belong to it. Dots
+// after a word are trimmed later: a space before them changes the parse, and
+// only conjunctions need it ("Weil…" becomes a verb).
+const germanMarks =
+  /(?<![\p{L}\p{M}\p{N}])(?:[*_•→´¿¡]+|#(?=\p{L}))|[*_•→´¿¡]+(?![\p{L}\p{M}\p{N}])/gu;
+// "sie's" is "sie es", but "Anna's" is a name, so only words that cannot be
+// names are split from their "'s". After "Gefällt's" a lowercase word follows.
+const germanGlued =
+  /(?<=…|\.{2})(?=\p{L})|(?<=(?<![\p{L}\p{M}])(?:\p{Ll}+|Ich|Du|Er|Sie|Wir|Ihr|Wenn|Ob|Dass|Weil|Bis|Wie|Wer|Was|Wo|Hab))(?=['’]s(?![\p{L}\p{M}]))|(?<=(?<![\p{L}\p{M}])\p{Lu}\p{Ll}+t)(?=['’]s\s+(?:\p{Ll}|Ihnen|Sie))|(?<=(?<![\p{L}\p{M}])(?:[Ww]eil|[Dd]ass|[Ww]enn|[Oo]b))(?=…|\.{2})/gu;
+
 export function udpipeInput(text: string, language: string) {
   // HDT can attach German quotation marks and adjacent punctuation to a word.
   const insertions: number[] = [];
-  const input =
-    language === "de"
-      ? separateGermanPeriods(text.replace(/[„“”‟«»]/gu, '"'), ". ", (offset) =>
-          insertions.push(offset),
-        )
-      : text;
+  let input = text;
+  let separatedMarks = false;
+  if (language === "de") {
+    const unmarked = text
+      .replace(germanMarks, (marks) => " ".repeat(marks.length))
+      // HDT reads words in capitals as a list of names.
+      .replace(
+        /(?<![\p{L}\p{M}])\p{Lu}{2,}(?:[\s,]+\p{Lu}{2,}){2,}(?![\p{L}\p{M}])/gu,
+        (words) => {
+          const lower = words.toLocaleLowerCase("de");
+          return lower.length === words.length ? lower : words;
+        },
+      );
+    input = separateGermanPeriods(
+      unmarked.replace(/[„“”‟«»]/gu, '"'),
+      ". ",
+      (offset) => insertions.push(offset),
+    )
+      .replace(germanGlued, " ")
+      .replace(/(?<= )’(?=s(?![\p{L}\p{M}]))/gu, "'");
+    const glued = [...unmarked.matchAll(germanGlued)];
+    for (const { index } of glued) insertions.push(index);
+    separatedMarks = unmarked !== text || glued.length > 0;
+  }
   for (const separator of text.matchAll(/\u2029/gu))
     insertions.push(separator.index);
   return {
     text: input.replaceAll("\u2029", "\n\n"),
     insertions: insertions.sort((a, b) => a - b),
+    separatedMarks,
   };
 }
 

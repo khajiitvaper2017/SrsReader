@@ -410,9 +410,20 @@ export function createScanner(
     try {
       const inView = [...queued].filter((element) => visible.has(element));
       const prioritize = inView.length > 0;
-      const candidates = prioritize ? inView : queued;
-      const blockLimit = website && prioritize && firstVisibleBatch ? 1 : 8;
-      const byteLimit = 8 * 1024;
+      // Parse a subtitle file in one go, so its lines are ready before they show.
+      const subtitles =
+        website && !prioritize ? [...queued].filter(isAsbplayerSource) : [];
+      const candidates = prioritize
+        ? inView
+        : subtitles.length
+          ? subtitles
+          : queued;
+      const blockLimit = subtitles.length
+        ? Infinity
+        : website && prioritize && firstVisibleBatch
+          ? 1
+          : 8;
+      const byteLimit = (subtitles.length ? 64 : 8) * 1024;
       let bytes = 0;
       for (const element of candidates) {
         if (!element.isConnected) {
@@ -463,7 +474,7 @@ export function createScanner(
       const subtitleLanguages = unmarked.some(
         ({ subtitleTrack }, index) => subtitleTrack != null && !detected[index],
       )
-        ? await asbplayerSubtitleLanguages(root)
+        ? await asbplayerSubtitleLanguages()
         : undefined;
       if (!current()) return;
       stats.detectionMs += performance.now() - detectionStarted;
@@ -540,7 +551,7 @@ export function createScanner(
 
       const dispatchStarted = performance.now();
       const highlightsBeforeDispatch = stats.highlightMs;
-      await Promise.all(
+      const requests = Promise.all(
         [...groups].map(async ([language, texts]) => {
           try {
             const missing = [...texts.keys()];
@@ -574,6 +585,12 @@ export function createScanner(
           }
         }),
       );
+      // Lines on screen must not wait until the whole file is parsed.
+      if (subtitles.length)
+        void requests.then(() => {
+          if (current()) scheduleRetry();
+        });
+      else await requests;
       if (groups.size)
         stats.requestWallMs +=
           performance.now() -

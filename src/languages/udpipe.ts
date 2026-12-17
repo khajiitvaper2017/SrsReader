@@ -22,6 +22,7 @@ const retryInterval = 10 * 60 * 1000;
 const readerBudget = 512 * 1024;
 const miningBudget = 16 * 1024;
 const timeoutMs = 30_000;
+const sharedRecords = 8;
 const encoder = new TextEncoder();
 const inFlight = new Map<string, Promise<AnalysisRecord>>();
 
@@ -78,6 +79,7 @@ async function cacheKey(text: string, language: string, model: string) {
           : input.text === text
             ? []
             : ["normalized-quotes"]),
+        ...(input.separatedMarks ? ["separated-marks"] : []),
         language,
         text,
       ]),
@@ -345,7 +347,8 @@ export async function analyzeTexts(
       const pending = completion
         .then(() => record)
         .finally(() => inFlight.delete(key));
-      inFlight.set(key, pending);
+      // A line on screen asks again instead of waiting for a whole file.
+      if (bulk || batch.length <= sharedRecords) inFlight.set(key, pending);
       results.set(record.text, pending);
     }
   }
@@ -434,7 +437,10 @@ async function correctGermanWordClasses(
   if (language !== "de") return sentences;
   const suspect = (token: AnalysisToken) =>
     (token.upos === "ADJ" || token.upos === "ADV") &&
-    /^\p{Lu}\p{Ll}/u.test(token.form);
+    /^\p{Lu}\p{Ll}/u.test(token.form) &&
+    // "Deutsche Autos" starts with deutsch, not with a German woman.
+    (token.deprel !== "amod" ||
+      folded(token.lemma, "de") === folded(token.form, "de"));
   const forms = [
     ...new Set(
       sentences.flatMap((sentence) =>

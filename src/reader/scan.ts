@@ -49,12 +49,14 @@ import {
   type Candidate,
   type CompoundPart,
 } from "@/reader/scan-terms";
-import { periodEndsSentence } from "@/reader/dotted-terms";
+import { isAbbreviationOnly, periodEndsSentence } from "@/reader/dotted-terms";
 import { getWords } from "@/vocabulary/storage";
 import { readingWordState, type ReadingWordState } from "@/vocabulary/state";
 import { getSettings } from "@/settings/store";
 import type { WordState } from "@/vocabulary/state";
 import { cardEncounterKey, cardsForEncounter } from "@/cards/encounter-key";
+
+const agedAdjective = /^\d+-jährig(?:e[nmrs]?)?$/u;
 
 export type ScanSpan = {
   start: number;
@@ -187,7 +189,8 @@ export async function scanTexts(
         ) &&
         !(
           language === "de" &&
-          /\d.*[-‐‑]|[-‐‑].*\d/u.test(text.slice(surface.start, surface.end))
+          /\d.*[-‐‑]|[-‐‑].*\d/u.test(text.slice(surface.start, surface.end)) &&
+          !agedAdjective.test(text.slice(surface.start, surface.end))
         ),
     );
     const candidates: Candidate[] = analysis.map((surface) => ({
@@ -196,7 +199,10 @@ export async function scanTexts(
       term: text.slice(surface.start, surface.end),
       analysis: {
         ...surface,
-        terms: [...surface.terms],
+        // Dictionaries list 25-jährig, but not every number.
+        terms: agedAdjective.test(text.slice(surface.start, surface.end))
+          ? [...surface.terms, "jährig"]
+          : [...surface.terms],
         occurrence: { ...surface.occurrence },
       },
     }));
@@ -229,6 +235,9 @@ export async function scanTexts(
       const indexes = byFirst.get(segment.first);
       if (!indexes || !matchPhrases) continue;
       for (const [phrase, end] of matchPhrases(segment.index, indexes)) {
+        // A noun spelled like it must not hide the parsed adjective.
+        if (analyzed && agedAdjective.test(text.slice(segment.index, end)))
+          continue;
         if (
           language === "de" &&
           germanFalsePhrase(
@@ -249,6 +258,12 @@ export async function scanTexts(
           }
         }
         const last = phraseSurfaces?.at(-1);
+        // In "sehen blass aus" the particle belongs to sehen, not to blass.
+        if (
+          last?.separableVerb &&
+          last.related?.some((range) => range.end <= segment.index)
+        )
+          continue;
         const nominalAttachment =
           language === "de" &&
           ((last?.end === end && last.nominalAttachment) ||
@@ -582,7 +597,20 @@ export async function scanTexts(
         continue;
       const terms = candidate.analysis?.terms ??
         candidate.hint?.terms ?? [candidate.term];
+      // "Zw…" and "ber…" are cut off, "Chateau de" is French and "Go, go!" is
+      // English. They are not codes for Simbabwe, Berber or Deutsch.
+      const digits = /^\d+$/u.test(candidate.term);
+      const fragment =
+        language === "de" &&
+        !candidate.analysis?.partsOfSpeech.includes("INTJ") &&
+        /^\p{L}{1,3}$/u.test(candidate.term) &&
+        (/^(?:de|go)$/u.test(candidate.term) ||
+          /^Go[,!]\s+go\b/u.test(text.slice(candidate.start)) ||
+          /^(?:…|\.{2})/u.test(text.slice(candidate.end)) ||
+          /(?:…|\.{2})\s*$/u.test(text.slice(0, candidate.start)));
       const matchKey =
+        !digits &&
+        !fragment &&
         !candidate.phrasePartsOfSpeech &&
         !candidate.nominalAttachment &&
         !candidate.literalNoun
@@ -610,6 +638,19 @@ export async function scanTexts(
               )
             )
               continue;
+            // "40" is a number, not the noun Vierzig.
+            if (
+              digits &&
+              !dictionaryTagValues(word.meanings, "UPOS").includes("NUM")
+            )
+              continue;
+            if (
+              fragment &&
+              (candidate.term.length === 1 ||
+                /^(?:fa|go)$/iu.test(candidate.term) ||
+                isAbbreviationOnly(word, candidate.term))
+            )
+              continue;
             if (!found.includes(word)) found.push(word);
           }
         }
@@ -633,7 +674,8 @@ export async function scanTexts(
           cardsForEncounter([word], encounterKey).length,
       );
       const partsOfSpeech = candidate.analysis?.partsOfSpeech;
-      if (partsOfSpeech?.length) {
+      // X and PUNCT fit no entry, so an entry without a class would win.
+      if (partsOfSpeech?.some((pos) => pos !== "X" && pos !== "PUNCT")) {
         // Parsers also guess rare readings ("Nein," as the imperative of
         // "neinen"), so an obsolete word does not win on the tag alone.
         const preferred = words.findIndex((word) => {

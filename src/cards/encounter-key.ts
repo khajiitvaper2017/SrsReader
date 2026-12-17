@@ -85,6 +85,49 @@ export function compatibleVerbKey(keys: string[], key: string) {
   if (compatible.length === 1) return compatible[0];
 }
 
+const wordClass = (pos: string) =>
+  ({ PROPN: "NOUN", ADV: "ADJ", AUX: "VERB" })[pos] ?? pos;
+
+/**
+ * The saved card for another form of the same word: "den Flug" and "viele
+ * Flüge" belong to "der Flug". Nouns of another gender are another word. The
+ * parts of a compound ("Abschiebe|flug") have no word class or gender.
+ */
+export function compatibleFormKey(keys: string[], key: string) {
+  const read = (value: string) => {
+    const [surface, pos, feats] = JSON.parse(value) as [
+      string,
+      string,
+      [string, string][],
+    ];
+    return { surface, pos: wordClass(pos), feats: new Map(feats) };
+  };
+  const current = read(key);
+  const compatible = keys.filter((candidate) => {
+    const saved = read(candidate);
+    if (!saved.pos || !current.pos) return true;
+    if (saved.pos !== current.pos) return false;
+    // German verb forms are matched by compatibleVerbKey.
+    if (current.pos === "VERB")
+      return (
+        !key.endsWith(',"de"]') &&
+        saved.feats.get("Reflex") === current.feats.get("Reflex")
+      );
+    const gender = current.feats.get("Gender")?.split(",");
+    const savedGender = saved.feats.get("Gender")?.split(",");
+    return (
+      current.pos !== "NOUN" ||
+      !gender ||
+      !savedGender ||
+      gender.some((value) => savedGender.includes(value))
+    );
+  });
+  return (
+    compatible.find((saved) => read(saved).surface === current.surface) ??
+    compatible[0]
+  );
+}
+
 export function cardsForEncounter<T extends ReadingCardIdentity>(
   cards: readonly T[],
   key: string,
@@ -105,12 +148,19 @@ export function cardsForEncounter<T extends ReadingCardIdentity>(
     if (compatible)
       return cards.filter((card) => card.encounterKey === compatible);
   }
+  const form = compatibleFormKey(
+    cards.flatMap((card) => (card.encounterKey ? [card.encounterKey] : [])),
+    key,
+  );
+  const otherForm = form
+    ? cards.filter((card) => card.encounterKey === form)
+    : [];
   if (
     !cards.some(
       (card) => card.importedGenders !== undefined || card.frequencyGender,
     )
   )
-    return [];
+    return otherForm;
   const [, pos, feats] = JSON.parse(key) as [
     string,
     string,
@@ -123,11 +173,12 @@ export function cardsForEncounter<T extends ReadingCardIdentity>(
       importedGendersMatch(card.importedGenders, pos, gender),
   );
   if (imported.length) return imported;
-  return cards.filter(
+  const frequency = cards.filter(
     (card) =>
       card.frequencyGender &&
       importedGendersMatch([card.frequencyGender], pos, gender),
   );
+  return frequency.length ? frequency : otherForm;
 }
 
 export function grammarFeatures(
@@ -177,24 +228,24 @@ export function meaningsForEncounter(
     parts.some((part) => part === "ADJ" || part === "ADV")
   )
     parts.push("VERB", "AUX");
-  const matching = meanings.filter((meaning) => {
-    if (
-      meaning.dictionaryId === "personal" ||
-      meaning.customDefinitions !== undefined
-    )
-      return true;
-    return ["UPOS", "Gender", "Animacy", "Aspect"].every((feature) => {
-      const actual =
-        feature === "UPOS"
-          ? parts
-          : (encounter.feats[feature]?.split(",") ?? []);
+  let matching = meanings;
+  for (const feature of ["UPOS", "Gender", "Animacy", "Aspect"]) {
+    const actual =
+      feature === "UPOS" ? parts : (encounter.feats[feature]?.split(",") ?? []);
+    const fits = (values: string[]) =>
+      actual.some((value) => values.includes(value));
+    // The parser calls "her" in "hinter dir her" a preposition, but the
+    // dictionaries have only the adverb. Never hide every definition.
+    if (!fits(dictionaryTagValues(matching, feature))) continue;
+    matching = matching.filter((meaning) => {
       const allowed = dictionaryTagValues([meaning], feature);
       return (
-        !actual.length ||
+        meaning.dictionaryId === "personal" ||
+        meaning.customDefinitions !== undefined ||
         !allowed.length ||
-        actual.some((value) => allowed.includes(value))
+        fits(allowed)
       );
     });
-  });
+  }
   return encounter.feats.Gender ? matching : withoutRareGenders(matching);
 }

@@ -50,6 +50,7 @@ import {
 
 import {
   cardEncounterKey,
+  compatibleFormKey,
   meaningsForEncounter,
 } from "../src/cards/encounter-key";
 import { verbClassForms } from "../src/drills/paradigm";
@@ -367,6 +368,255 @@ test("a noun ending a parsed sentence is not read as an abbreviation", () => {
       "de",
     ),
   ).toBe(true);
+});
+
+test("nouns, adjectives and verbs win over rarer lookalikes", () => {
+  const top = (
+    surface: string,
+    parserLemma: string,
+    pos: string,
+    entries: [lemma: string, tags: string, ...forms: string[]][],
+  ) => {
+    const words = entries.map(([lemma, tags, ...forms]) => ({
+      ...germanWord(lemma, tags),
+      forms,
+    }));
+    return rankGermanWords(words, surface, words, {
+      parserLemma,
+      partsOfSpeech: [pos],
+    })[0]!.lemma;
+  };
+  expect(
+    top("Reifen", "Reife", "NOUN", [
+      ["Reife", "n fem no-pl", "dative plural"],
+      ["Reifen", "n masc"],
+    ]),
+  ).toBe("Reifen");
+  expect(
+    top("Marke", "Mark", "NOUN", [
+      ["Mark", "n fem", "variant"],
+      ["Marke", "n fem"],
+    ]),
+  ).toBe("Marke");
+  expect(
+    top("Täuschen", "Täuschen", "NOUN", [
+      ["Tausch", "n masc", "dative plural"],
+      ["täuschen", "v weak", "gerund"],
+    ]),
+  ).toBe("täuschen");
+  expect(
+    top("Mieten", "Mieten", "NOUN", [
+      ["Miete", "n fem", "nominative/genitive/dative/accusative plural"],
+      ["mieten", "v weak", "gerund"],
+    ]),
+  ).toBe("Miete");
+  expect(
+    top("Klare", "klar", "ADJ", [
+      ["Klarer", "n masc", "nominative/accusative plural"],
+      ["klar", "adj"],
+    ]),
+  ).toBe("klar");
+  expect(
+    top("Schau", "schau", "VERB", [
+      ["schau", "adj"],
+      ["schauen", "v weak"],
+    ]),
+  ).toBe("schauen");
+  expect(
+    top("Erste", "erst", "ADJ", [
+      ["Erste", "n fem"],
+      ["erst", "adv"],
+    ]),
+  ).toBe("Erste");
+  expect(
+    top("Ist", "sein", "AUX", [
+      ["Ist", "S Neut"],
+      ["sein", "v irreg"],
+    ]),
+  ).toBe("sein");
+});
+
+test("danke and bitte are verbs only with ich or an article", () => {
+  const token = (
+    id: string,
+    form: string,
+    lemma: string,
+    upos: string,
+    head: string,
+    deprel: string,
+  ): AnalysisToken => ({
+    id,
+    form,
+    lemma,
+    upos,
+    xpos: "",
+    feats: {},
+    head,
+    deprel,
+  });
+  const bitte = token("2", "bitte", "bitten", "VERB", "0", "root");
+  const lemma = (...tokens: AnalysisToken[]) =>
+    normalizeTokens({ tokens }, "de").tokens.at(-1)!.lemma;
+  expect(lemma(bitte)).toBe("bitte");
+  expect(lemma(token("1", "Ich", "ich", "PRON", "2", "nsubj"), bitte)).toBe(
+    "bitten",
+  );
+});
+
+test("UDPipe lemmas of common subtitle words are corrected", () => {
+  const read = (...rows: [string, string, string, string, string][]) =>
+    normalizeTokens(
+      {
+        tokens: rows.map(([form, lemma, upos, head, deprel], index) => ({
+          id: `${index + 1}`,
+          form,
+          lemma,
+          upos,
+          xpos: "",
+          feats: {},
+          head,
+          deprel,
+        })),
+      },
+      "de",
+    ).tokens.map((token) => token.lemma);
+  expect(read(["ihm", "es", "PRON", "0", "root"])).toEqual(["er"]);
+  // UDPipe can keep the mark on the last word and call it punctuation.
+  expect(read(["ihn!", "ihn!", "PUNCT", "0", "root"])).toEqual(["er"]);
+  expect(read(["Na", "Na", "X", "0", "root"])).toEqual(["na"]);
+  expect(read(["Mehrere", "mehr", "ADV", "0", "root"])).toEqual(["mehrere"]);
+  expect(read(["Fangen", "Fangen", "VERB", "0", "root"])).toEqual(["fangen"]);
+  expect(read(["Romanen", "Romane", "NOUN", "0", "root"])).toEqual(["Roman"]);
+  expect(
+    read(["5", "5", "NUM", "2", "nummod"], ["kg", "kg", "NOUN", "0", "root"]),
+  ).toEqual(["5", "Kilogramm"]);
+  expect(
+    read(
+      ["lauter", "laut", "ADJ", "2", "amod"],
+      ["Preise", "Preis", "NOUN", "0", "root"],
+    ),
+  ).toEqual(["lauter", "Preis"]);
+  expect(
+    read(
+      ["ein", "ein", "DET", "3", "det"],
+      ["lauter", "laut", "ADJ", "3", "amod"],
+      ["Knall", "Knall", "NOUN", "0", "root"],
+    ),
+  ).toEqual(["ein", "laut", "Knall"]);
+  expect(
+    read(
+      ["auf", "auf", "ADP", "2", "case"],
+      ["Hilfe", "Hilfe", "NOUN", "3", "obl"],
+      ["angewiesen", "anweisen", "VERB", "0", "root"],
+    )[2],
+  ).toBe("angewiesen");
+});
+
+test("UDPipe verb guesses follow the written prefix and imperative", () => {
+  const read = (
+    form: string,
+    lemma: string,
+    xpos: string,
+    feats: Record<string, string> = {},
+    children: [string, string, string][] = [],
+  ) =>
+    normalizeTokens(
+      {
+        tokens: [
+          { id: "1", form, lemma, upos: "VERB", xpos, feats, head: "0" },
+          ...children.map(([form, lemma, deprel], index) => ({
+            id: `${index + 2}`,
+            form,
+            lemma,
+            upos: "AUX",
+            xpos: "",
+            feats: {},
+            head: "1",
+            deprel,
+          })),
+        ].map((token) => ({ deprel: "root", ...token })),
+      },
+      "de",
+    ).tokens[0]!.lemma;
+  const imperative = { Mood: "Imp" };
+  expect(read("hingerichtet", "einrichten", "VVPP")).toBe("hinrichten");
+  expect(read("weggeworfen", "vorwerfen", "VVPP")).toBe("wegwerfen");
+  expect(read("rumzuspinnen", "ausspinnen", "VVIZU")).toBe("rumspinnen");
+  expect(read("ausgezogen", "ausziehen", "VVPP")).toBe("ausziehen");
+  expect(read("Reiß", "Reiss", "VVFIN", imperative)).toBe("reißen");
+  expect(read("Nimm", "nehmen", "VVIMP", imperative)).toBe("nehmen");
+  expect(read("Ja", "ja", "VVIMP", imperative)).toBe("ja");
+  expect(read("gehört", "gehören", "VVPP", {}, [["hab", "haben", "aux"]])).toBe(
+    "hören",
+  );
+  expect(
+    read("gehört", "hören", "VVPP", {}, [
+      ["hat", "haben", "aux"],
+      ["mir", "ich", "obl:arg"],
+    ]),
+  ).toBe("gehören");
+});
+
+test("another form of a saved noun shares its card, another gender does not", () => {
+  const key = (surface: string, pos: string, feats: Record<string, string>) =>
+    cardEncounterKey({ context: { surface, language: "de" }, pos, feats });
+  const saved = key("Flug", "NOUN", { Case: "Nom", Gender: "Masc" });
+  expect(
+    compatibleFormKey([saved], key("Flüge", "NOUN", { Number: "Plur" })),
+  ).toBe(saved);
+  // "flug" in "Abschiebeflug" has no grammar of its own.
+  expect(compatibleFormKey([saved], key("flug", "", {}))).toBe(saved);
+  expect(
+    compatibleFormKey(
+      [key("Band", "NOUN", { Gender: "Fem" })],
+      key("Band", "NOUN", { Gender: "Neut" }),
+    ),
+  ).toBeUndefined();
+});
+
+test("Na at the start of a sentence is not sodium", () => {
+  const words = [germanWord("Na", "symbol"), germanWord("na", "intj")];
+  expect(
+    rankGermanWords(words, "Na", words, {
+      parserLemma: "na",
+      partsOfSpeech: ["ADV"],
+    })[0]!.lemma,
+  ).toBe("na");
+});
+
+test("dots and marks around a German word are separated before parsing", () => {
+  const text = '…überhaupt… reinlassen sollen?"';
+  const input = udpipeInput(text, "de");
+  expect(input.text).toBe('… überhaupt… reinlassen sollen?"');
+  const [sentence] = parseConllu(
+    "1\tüberhaupt…\tüberhaupt…\tADV\tADV\t_\t0\troot\t_\tTokenRange=2:12",
+    text,
+    input,
+  );
+  expect(normalizeTokens(sentence!, "de").tokens[0]).toMatchObject({
+    form: "überhaupt",
+    lemma: "überhaupt",
+    start: 1,
+    end: 10,
+  });
+  expect(udpipeInput("...hätte gut...aber *lacht* •Ja", "de").text).toBe(
+    "... hätte gut... aber  lacht   Ja",
+  );
+  // "sie's" is two words, a name with "'s" is one.
+  expect(udpipeInput("wenn sie’s nimmt. Anna's Auto", "de").text).toBe(
+    "wenn sie 's nimmt. Anna's Auto",
+  );
+  // A space before the dots hides the particle of "atmest ein", so only
+  // conjunctions, which become verbs with dots on them, get one.
+  expect(udpipeInput("Weil… du atmest ein…", "de").text).toBe(
+    "Weil … du atmest ein…",
+  );
+  expect(udpipeInput("Gefällt's Ihnen?", "de").text).toBe("Gefällt 's Ihnen?");
+  expect(udpipeInput("WIR LIEBEN SAURE FRITTEN Push!", "de").text).toBe(
+    "wir lieben saure fritten Push!",
+  );
+  for (const kept of ["Die Lehrer*innen lernen C# und 5*3.", "Gut. Ja!"])
+    expect(udpipeInput(kept, "de").text).toBe(kept);
 });
 
 test("sentence-ending periods stay outside German word spans", () => {
@@ -1084,6 +1334,19 @@ test("German UDPipe ranking keeps grammatical In, Die and Jahre without losing a
     expect(ranked).toEqual(surface === "Leute" ? [exact, base] : [base, exact]);
   }
   expect(germanFalsePhrase("in die", " Ferne")).toBe(true);
+  expect(germanFalsePhrase("die große", ", innige Liebe")).toBe(true);
+  expect(germanFalsePhrase("Am nächsten", " Tag…")).toBe(true);
+  expect(germanFalsePhrase("am nächsten", " liegt")).toBe(false);
+  expect(germanFalsePhrase("lässt da", " nicht mit sich reden")).toBe(true);
+  expect(germanFalsePhrase("lässt da", " und geht")).toBe(false);
+  expect(germanFalsePhrase("nicht doch", " besser")).toBe(true);
+  expect(germanFalsePhrase("Da sind", " Sie nicht der Erste")).toBe(true);
+  expect(germanFalsePhrase("unter anderem", " Namen")).toBe(true);
+  expect(germanFalsePhrase("unter anderem", " deshalb")).toBe(false);
+  expect(germanFalsePhrase("so viel", " lesen")).toBe(true);
+  expect(germanFalsePhrase("sind so gut", " durchgekommen")).toBe(true);
+  expect(germanFalsePhrase("sein lässt", " und", "konzentriert ")).toBe(true);
+  expect(germanFalsePhrase("sein lassen", ".", "kannst du ")).toBe(false);
   expect(germanFalsePhrase("redet mit", " und ohne Mikrofon")).toBe(true);
   // Suche nach and Gewinne zu are indexed via a variant, not a direct inflection.
   expect(
@@ -1975,6 +2238,61 @@ test("German compounds use an attested -er plural before trying shorter parts", 
   ]);
 });
 
+test("compound heads use the dative plural and not a colloquial word", async () => {
+  const entries: Record<string, LookupWord[]> = {
+    Terrasse: [germanWord("Terrasse", "n fem")],
+    Platten: [
+      germanWord("Platten", "n col masc"),
+      { ...germanWord("Platte", "n fem"), forms: ["nominative plural"] },
+    ],
+    Hortensien: [
+      { ...germanWord("Hortensie", "n fem"), forms: ["nominative plural"] },
+    ],
+    Wegge: [germanWord("Wegge", "n masc")],
+    "weg-": [germanWord("weg-", "pref")],
+    weht: [{ ...germanWord("weh", "adj"), forms: ["Partizip Perfekt"] }],
+    geweht: [
+      { ...germanWord("wehen", "v weak"), forms: ["Partizip Perfekt"] },
+      { ...germanWord("weh", "adj"), forms: ["Partizip Perfekt"] },
+    ],
+    "haupt-": [germanWord("haupt-", "pref")],
+    Kommissar: [germanWord("Kommissar", "n masc")],
+    "ver-": [germanWord("ver-", "pref")],
+    Büsche: [{ ...germanWord("Busch", "n masc"), forms: ["plural"] }],
+    Büschen: [{ ...germanWord("Busch", "n masc"), forms: ["variant"] }],
+  };
+  const splits = await matchGermanCompounds(
+    [
+      "Terrassenplatten",
+      "Hortensien-Büschen",
+      "Hauptkommissar",
+      "weggeweht",
+      "Verkommissar",
+    ],
+    async (parts) =>
+      new Map(
+        parts.flatMap((part) =>
+          entries[part]
+            ? [[part, { words: entries[part], unresolved: [] }] as const]
+            : [],
+        ),
+      ),
+    true,
+  );
+  expect(splits.get("Terrassenplatten")?.map(({ term }) => term)).toEqual([
+    "Terrasse",
+    "Platte",
+  ]);
+  const parts = (term: string) => splits.get(term)?.map(({ term }) => term);
+  expect(parts("Hauptkommissar")).toEqual(["haupt-", "Kommissar"]);
+  expect(parts("weggeweht")).toEqual(["weg-", "wehen"]);
+  expect(parts("Verkommissar")).toBeUndefined();
+  expect(splits.get("Hortensien-Büschen")?.map(({ term }) => term)).toEqual([
+    "Hortensie",
+    "Busch",
+  ]);
+});
+
 test("missing German compounds keep the whole lemma and titles protect surnames", async () => {
   const nouns = new Map([
     ["Preis", "Preis"],
@@ -2219,6 +2537,9 @@ test("Menschen in Menschenzimmer is der Mensch, not the rare das Mensch", () => 
     person,
     mensch,
   ]);
+  // "wer hinter dir her ist": the parser says ADP, the dictionary only adv.
+  const her = [entry("en", "adv"), entry("de", "Adv"), entry("en", "ipa")];
+  expect(meaningsForEncounter(her, encounter("ADP"), "her")).toEqual(her);
   // A sentence that clearly uses the rare gender shows that word instead.
   expect(
     meaningsForEncounter(

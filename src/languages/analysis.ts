@@ -105,6 +105,14 @@ function predicateOf(
     if (seen?.has(token.id) || /^VM/u.test(token.xpos)) break;
     (seen ??= new Set()).add(token.id);
     const parent = byId.get(token.head);
+    // In "nichts zu gestehen haben" and "ist zu lesen" haben and sein are
+    // verbs of their own. In "gesagt zu haben" zu does not precede the head.
+    if (
+      /^(?:haben|sein)$/u.test(token.lemma) &&
+      (parent?.xpos === "VVIZU" ||
+        byId.get(String(Number(parent?.id) - 1))?.xpos === "PTKZU")
+    )
+      break;
     // An auxiliary never depends on a finite verb, so the parser mislabeled
     // a main verb ("habe ich einmal das Geld beisammen").
     if (!parent || parent.feats.VerbForm === "Fin") break;
@@ -126,6 +134,8 @@ function separableLemma(predicate: AnalysisToken, group: AnalysisToken[]) {
   const prefix = particle?.lemma.toLocaleLowerCase("de");
   return prefix &&
     predicate.lemma !== "_" &&
+    // unternehmen is one word: "Nehmen Sie die Waffe unter" is not it.
+    !(prefix === "unter" && predicate.lemma === "nehmen") &&
     !predicate.lemma.startsWith(prefix)
     ? prefix + predicate.lemma
     : undefined;
@@ -280,6 +290,101 @@ const sttsClasses: [RegExp, string][] = [
   [/^VV/u, "VERB"],
 ];
 
+const interjections =
+  /^(?:ach|aha?|aua|ähm?|hallo|hey|hi|hm|mhm|na|nein|oh|ok|tja|tschüss?)$/u;
+const units = new Map([
+  ["mm", "Millimeter"],
+  ["cm", "Zentimeter"],
+  ["m", "Meter"],
+  ["km", "Kilometer"],
+  ["g", "Gramm"],
+  ["kg", "Kilogramm"],
+  ["l", "Liter"],
+  ["h", "Stunde"],
+]);
+// UDPipe gives es for ihm, and no lemma when it reads "ihn!" as one token.
+const pronouns = new Map([
+  ["ich", "ich"],
+  ["mich", "ich"],
+  ["mir", "ich"],
+  ["du", "du"],
+  ["dich", "du"],
+  ["dir", "du"],
+  ["er", "er"],
+  ["ihn", "er"],
+  ["ihm", "er"],
+  ["wir", "wir"],
+  ["uns", "wir"],
+  ["euch", "ihr"],
+  ["sie", "sie"],
+  ["ihnen", "sie"],
+]);
+const verbPrefix =
+  "(?:herum|herunter|herüber|hinunter|zurück|zusammen|vorbei|weiter|nieder|runter|rüber|unter|durch|heraus|herein|hinaus|hinein|raus|rein|rauf|fort|nach|auf|aus|bei|ein|her|hin|los|mit|rum|vor|weg|ab|an|um|zu)";
+const prefixedForm = new RegExp(`^(${verbPrefix})(?:ge|zu)(\\p{L})`, "u");
+const prefixedLemma = new RegExp(`^(${verbPrefix})((\\p{L})\\p{L}+n)$`, "u");
+
+/** UDPipe guesses einrichten for "hingerichtet" and vorwerfen for "weggeworfen". */
+function writtenPrefix(form: string, lemma: string) {
+  const written = prefixedForm.exec(form.toLocaleLowerCase("de"));
+  const guessed = written && prefixedLemma.exec(lemma);
+  return guessed && guessed[1] !== written[1] && guessed[3] === written[2]
+    ? written[1]! + guessed[2]!
+    : lemma;
+}
+
+/** The infinitive of a regular imperative: Reiß -> reißen, Sammel -> sammeln. */
+function imperativeInfinitive(form: string) {
+  const stem = form.toLocaleLowerCase("de").replace(/e$/u, "");
+  return stem + (/[^i]e[lr]$/u.test(stem) ? "n" : "en");
+}
+
+/** "Ich habe es gehört" is hören, "Das hat mir gehört" is gehören. */
+function heardOrOwned(token: AnalysisToken, tokens: AnalysisToken[]) {
+  const children = tokens.filter(({ head }) => head === token.id);
+  const next = tokens[tokens.indexOf(token) + 1];
+  if (![...children, next].some((word) => word?.lemma === "haben"))
+    return token.lemma;
+  return children.some(
+    ({ deprel, form, lemma }) =>
+      lemma === "dazu" ||
+      (/^(?:obl:arg|iobj)$/u.test(deprel) &&
+        /^(?:mir|dir|ihm|ihr|ihnen|wem)$/iu.test(form)),
+  )
+    ? "gehören"
+    : "hören";
+}
+
+const germanLemmaCorrections = new Map([
+  ["schwillen", "schwellen"],
+  // A speaker of a Romance language is rarer than a novel.
+  ["Romane", "Roman"],
+  ["Fremd", "Fremder"],
+]);
+
+/**
+ * Participles whose adjective means something else than the verb: "auf Hilfe
+ * angewiesen" (dependent) and "aufgebracht sein" (outraged).
+ */
+function isAdjectiveParticiple(token: AnalysisToken, tokens: AnalysisToken[]) {
+  if (/^angewiesen$/iu.test(token.form))
+    return tokens.some(
+      (word) =>
+        word.lemma === "auf" &&
+        tokens.some(({ id, head }) => id === word.head && head === token.id),
+    );
+  if (/^entfernt$/iu.test(token.form))
+    return token.upos === "ADJ" || token.deprel === "advmod";
+  return (
+    /^aufgebracht$/iu.test(token.form) &&
+    (token.deprel === "advmod" ||
+      tokens.some(
+        ({ head, lemma }) => head === token.id && /^i?sein$/u.test(lemma),
+      )) &&
+    !tokens.some(({ form }) => form === "worden")
+  );
+}
+
 export function normalizeTokens(
   parsed: AnalysisSentence,
   language: string | undefined,
@@ -299,6 +404,15 @@ export function normalizeTokens(
       : parsed;
   const determiners = new Map<string, AnalysisToken>();
   const locations = new Set<string>();
+  const words = sentence.tokens.filter(({ upos }) => upos !== "PUNCT");
+  const governed = new Set(
+    sentence.tokens
+      .filter(
+        ({ deprel, form }) =>
+          deprel === "det" || (deprel === "nsubj" && /^ich$/iu.test(form)),
+      )
+      .map(({ head }) => head),
+  );
   if (language === "de") {
     const tokens = new Map(sentence.tokens.map((token) => [token.id, token]));
     for (const token of sentence.tokens) {
@@ -328,9 +442,12 @@ export function normalizeTokens(
       let form = token.form.replace(quotes, "");
       let lemma = token.lemma.replace(quotes, "");
       if (language === "de") {
-        const punctuation = /^[‘’‚‛]+|[‘’‚‛!?]+$/gu;
-        form = form.replace(punctuation, "");
+        const punctuation = /^[‘’‚‛]+|(?:[‘’‚‛!?…]|\.{2,})+$/gu;
+        // The apostrophe of "’s" (es) is part of the word.
+        if (form !== "’s") form = form.replace(punctuation, "");
         lemma = lemma.replace(punctuation, "");
+        // UDPipe writes "-" when it has no lemma ("weggeweht").
+        if (lemma === "-" && /^\p{L}/u.test(form)) lemma = form;
         if (
           form === lemma &&
           token.feats.Abbr !== "Yes" &&
@@ -339,6 +456,25 @@ export function normalizeTokens(
           form = form.slice(0, -1);
           lemma = form;
         }
+        // UDPipe can call the last word of "Ich erschieß Sie." an abbreviation.
+        if (pronouns.has(form.replace(/\.$/u, "").toLocaleLowerCase("de")))
+          form = form.replace(/\.$/u, "");
+        // "der 25-jährige Mörder" is 25-jährig.
+        if (token.upos === "ADJ" && /^\d+-jährige[nmrs]?$/u.test(form))
+          lemma = form.replace(/e[nmrs]?$/u, "");
+        // "[Hallen verstummt]": a plural cannot verstummt, so Hallen is the verb.
+        if (
+          token.upos === "NOUN" &&
+          sentence.tokens.length === 4 &&
+          sentence.tokens[0]!.form === "[" &&
+          index === 1 &&
+          token.feats.Number === "Plur" &&
+          /^\p{Lu}\p{Ll}+en$/u.test(form) &&
+          /^(?:ver|be|er|ent|zer)\p{Ll}+t$/u.test(sentence.tokens[2]!.form)
+        ) {
+          lemma = form.toLocaleLowerCase("de");
+          token = { ...token, upos: "VERB", xpos: "VVINF", feats: {} };
+        }
         if (
           germanCapitals.test(lemma) &&
           token.feats.Abbr !== "Yes" &&
@@ -346,6 +482,106 @@ export function normalizeTokens(
         )
           lemma = lemma.toLocaleLowerCase("de");
         if (token.upos === "AUX" && lemma === "isein") lemma = "sein";
+        // "Hast du es?" is not hasten (to hurry).
+        if (lemma === "hasten" && /^hast$/iu.test(form)) lemma = "haben";
+        // "Danke." and "Bitte?" are verbs or nouns only with ich or an article.
+        if (/^(?:danke|bitte)$/iu.test(form) && !governed.has(token.id)) {
+          lemma = form.toLocaleLowerCase("de");
+          token = { ...token, upos: "INTJ" };
+        }
+        // UDPipe reads "weitere" (further) and "lieber" (rather) as weit and lieb.
+        if (token.upos === "ADJ" && /^weitere[nmrs]?$/iu.test(form))
+          lemma = "weiter";
+        if (token.deprel === "advmod" && /^lieber$/iu.test(form)) {
+          token = { ...token, upos: "ADV" };
+          lemma = "lieber";
+        }
+        lemma = lemma.replace(/^['’]tschuldig/iu, "entschuldig");
+        lemma = germanLemmaCorrections.get(lemma) ?? lemma;
+        if (/^VV(?:PP|IZU)$/u.test(token.xpos))
+          lemma = writtenPrefix(form, lemma);
+        if (
+          token.upos === "VERB" &&
+          token.feats.Mood === "Imp" &&
+          !lemma.endsWith("n") &&
+          // UDPipe reads these exclamations as requests.
+          !/^(?:ja|scheiße)$/iu.test(form)
+        )
+          lemma = imperativeInfinitive(form);
+        // Tags that disagree: "[Lenzen leise]" is a name, not lenzen.
+        if (
+          token.xpos === "NN" &&
+          token.upos === "VERB" &&
+          sentence.tokens[index - 1]?.form === "[" &&
+          /^\p{Lu}\p{Ll}/u.test(form)
+        ) {
+          token = { ...token, upos: "NOUN", feats: {} };
+          lemma = form;
+        }
+        // "eine Falle" is a trap, "im Falle" is the old dative of Fall.
+        if (
+          form === "Falle" &&
+          !sentence.tokens.some(
+            (word) => word.head === token.id && /em$/iu.test(word.form),
+          )
+        )
+          lemma = "Falle";
+        if (token.upos === "VERB" && /^gehört$/iu.test(form))
+          lemma = heardOrOwned(token, sentence.tokens);
+        const pronoun = pronouns.get(form.toLocaleLowerCase("de"));
+        if (pronoun) {
+          lemma = pronoun;
+          if (token.upos === "PUNCT") token = { ...token, upos: "PRON" };
+        }
+        if (/^mehrere[nr]?$/iu.test(form)) {
+          lemma = "mehrere";
+          token = { ...token, upos: "DET" };
+        }
+        const interjection = form.replace(/!$/u, "").toLocaleLowerCase("de");
+        if (interjections.test(interjection) && !governed.has(token.id)) {
+          lemma = interjection;
+          token = { ...token, upos: "INTJ" };
+        }
+        // Only nouns are capitalized: "Fangen!" is fangen, "Sieben." is sieben.
+        if (
+          form === lemma &&
+          /^\p{Lu}\p{Ll}/u.test(form) &&
+          /^(?:VERB|AUX|NUM|ADV|ADP|DET|PRON)$/u.test(token.upos)
+        )
+          lemma = lemma.toLocaleLowerCase("de");
+        if (form === "Komm") {
+          lemma = "kommen";
+          token = { ...token, upos: "VERB" };
+        }
+        const before = sentence.tokens[index - 1];
+        if (form === "Gute" && /^alles$/iu.test(before?.form ?? "")) {
+          lemma = "gut";
+          token = { ...token, upos: "ADJ" };
+        }
+        // Without a number in front, "kg" can also be a language code.
+        if (before?.upos === "NUM") lemma = units.get(form) ?? lemma;
+        // "lauter Fehler" is "nothing but mistakes", "ein lauter Knall" is loud.
+        if (
+          form === "lauter" &&
+          token.deprel === "amod" &&
+          !determiners.has(token.head)
+        ) {
+          lemma = "lauter";
+          token = { ...token, upos: "ADV" };
+        }
+        // "Reiner Zufall." is not a person called Reiner.
+        if (
+          form === "Reiner" &&
+          words.length === 2 &&
+          words[0]?.id === token.id
+        ) {
+          lemma = "rein";
+          token = { ...token, upos: "ADJ" };
+        }
+        if (isAdjectiveParticiple(token, sentence.tokens)) {
+          lemma = form.toLocaleLowerCase("de");
+          token = { ...token, upos: "ADJ", feats: {} };
+        }
         // UDPipe reads "weiß"/"weißt" as rare "weißen" (to whitewash) instead of "wissen".
         if (
           lemma === "weißen" &&

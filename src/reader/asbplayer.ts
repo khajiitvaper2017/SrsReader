@@ -5,6 +5,19 @@ import type { RuntimeEvent } from "@/platform/messaging/events";
 
 const cueSelector = "[data-asb-subtitle-index][data-track]";
 const sourceSelector = ".asbplayer-offscreen";
+
+// asbplayer's web app shows the video in a frame and the subtitle list outside
+// it. Only the video's frame holds the hidden copy of all lines.
+function subtitleSource() {
+  const own = document.querySelector(sourceSelector);
+  if (own) return own;
+  for (const frame of document.querySelectorAll("iframe")) {
+    const source = frame.contentDocument?.querySelector(sourceSelector);
+    if (source) return source;
+  }
+  return null;
+}
+
 const trackLanguages = new WeakMap<
   Element,
   Promise<Map<string, string | null>>
@@ -65,23 +78,24 @@ function cueText(cue: Element) {
   );
   for (let node = walker.nextNode(); node; node = walker.nextNode())
     text +=
-      node instanceof Element
-        ? node.tagName === "BR"
+      // Nodes of another frame are not instances of this frame's classes.
+      node.nodeType === Node.ELEMENT_NODE
+        ? node.nodeName === "BR"
           ? " "
           : ""
         : (node as Text).data;
   return text.replace(/\s+/gu, " ").trim();
 }
 
-/** Every loaded line by track and index, read from the offscreen copy. */
+/**
+ * Every loaded line by track and index. asbplayer takes a line out of the
+ * offscreen copy while it shows it, so fewer lines never rebuild the index.
+ */
 function trackCues(source: Element) {
-  if (
-    cueIndex?.source === source &&
-    cueIndex.count === source.childElementCount
-  )
+  if (cueIndex?.source === source && cueIndex.count >= source.childElementCount)
     return cueIndex.tracks;
   const tracks = new Map<string, TrackCues>();
-  for (const cue of source.querySelectorAll(cueSelector)) {
+  for (const cue of source.ownerDocument.querySelectorAll(cueSelector)) {
     const track = cue.getAttribute("data-track")!;
     const index = Number(cue.getAttribute("data-asb-subtitle-index"));
     const text = cueText(cue);
@@ -109,8 +123,8 @@ function trackCues(source: Element) {
 
 /**
  * The neighboring lines that complete the sentences of a subtitle line, so a
- * sentence split across lines is parsed and mined whole. Undefined for other
- * elements.
+ * sentence split across lines is parsed and mined whole. Both are empty for a
+ * line that is complete by itself. Undefined for other elements.
  */
 export function asbplayerSentenceContext(element: Element) {
   const cues = element.matches(cueSelector)
@@ -125,13 +139,14 @@ export function asbplayerSentenceContext(element: Element) {
     ),
   );
   if (keys.size !== 1) return;
-  const source = document.querySelector(sourceSelector);
-  if (!source) return;
+  const alone = { before: "", after: "" };
+  const source = subtitleSource();
+  if (!source) return alone;
   const [track, indexText] = [...keys][0]!.split("\u0000");
   const entry = trackCues(source).get(track!);
   const index = Number(indexText);
   const own = entry?.lines.get(index);
-  if (!entry?.punctuated || !own) return;
+  if (!entry?.punctuated || !own) return alone;
   const before: string[] = [];
   for (let n = index - 1; n >= index - mergeLimit; n--) {
     const line = entry.lines.get(n);
@@ -145,7 +160,6 @@ export function asbplayerSentenceContext(element: Element) {
     if (!next) break;
     after.push((line = next));
   }
-  if (!before.length && !after.length) return;
   return {
     before: before.length ? `${before.join(" ")} ` : "",
     after: after.length ? ` ${after.join(" ")}` : "",
@@ -158,9 +172,9 @@ export function isAsbplayerSource(element: Element) {
   return !!element.closest(sourceSelector);
 }
 
-export function asbplayerSubtitleLanguages(root: HTMLElement) {
+export function asbplayerSubtitleLanguages() {
   // asbplayer replaces this container when a new set of subtitles is loaded.
-  const source = root.querySelector(sourceSelector);
+  const source = subtitleSource();
   if (!source) return;
   const cached = trackLanguages.get(source);
   if (cached) return cached;
@@ -168,7 +182,7 @@ export function asbplayerSubtitleLanguages(root: HTMLElement) {
   // A cue can appear in the source, the player, and the subtitle panel.
   const samples = new Map<string, string>();
   const seen = new Set<string>();
-  for (const cue of root.querySelectorAll(cueSelector)) {
+  for (const cue of source.ownerDocument.querySelectorAll(cueSelector)) {
     const track = cue.getAttribute("data-track")!;
     const sample = samples.get(track) ?? "";
     const key = `${track}:${cue.getAttribute("data-asb-subtitle-index")}`;
@@ -177,6 +191,7 @@ export function asbplayerSubtitleLanguages(root: HTMLElement) {
     seen.add(key);
     samples.set(track, `${sample}\n${text}`.slice(0, 1600));
   }
+  if (!samples.size) return;
   const tracks = [...samples.keys()];
   const detected = detectLanguages([...samples.values()]).then(
     (languages) =>

@@ -473,7 +473,7 @@ export async function createFrequencyDeck(
       );
     }
     await db.decks.add(deck);
-    if (reconcile) await repairFrequencyCards(false, deck.id);
+    if (reconcile) await repairFrequencyCards(deck.id);
   });
   return deck;
 }
@@ -498,7 +498,7 @@ async function refreshFrequencyDeck(
     language,
   );
   if (!words.length) throw new Error(t("frequency_deck_no_matching_words"));
-  await repairFrequencyCards(false, deckId);
+  await repairFrequencyCards(deckId);
   const [saved, cards] = await Promise.all([
     db.vocabulary.where("language").equals(language).toArray(),
     allReviewCards(language),
