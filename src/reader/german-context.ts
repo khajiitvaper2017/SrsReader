@@ -16,7 +16,12 @@ import {
 } from "@/dictionaries/model";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import type { Occurrence } from "@/languages/analysis";
-import { folded, germanCapitals, normalize } from "@/languages/text";
+import {
+  folded,
+  germanCapitals,
+  germanInitialGut,
+  normalize,
+} from "@/languages/text";
 
 type Range = { start: number; end: number };
 export type ScanToken = Range & {
@@ -232,15 +237,22 @@ function initialForm(text: string, words: ScanToken[], i: number) {
     )
       return lower;
   }
-  if (
-    !next ||
-    !/^\p{Lu}\p{Ll}/u.test(word.term) ||
-    !/^[^\S\u2029]*[„“»«"']?$/u.test(text.slice(word.end, next.start))
-  )
-    return;
+  if (!/^\p{Lu}\p{Ll}/u.test(word.term)) return;
   const previous = words[i - 1];
   const before = text.slice(previous?.end ?? 0, word.start);
   const lower = folded(word.term, "de");
+  const initial = previous
+    ? /[.!?:…\u2029([][\s„“»«"'–—)\]-]*$/u.test(before)
+    : /^[\s(„“»«"'–—-]*$/u.test(before);
+  const gap = text.slice(word.end, next?.start);
+  if (initial && word.term === "Alles") return lower;
+  if (
+    initial &&
+    word.term === "Gut" &&
+    germanInitialGut(gap.replace(/^[^\S\u2029]+/u, "") || next?.term || "")
+  )
+    return lower;
+  if (!next || !/^[^\S\u2029]*[„“»«"']?$/u.test(gap)) return;
   // Titles can start mid-sentence. "Die Theorie" has an article while
   // "die Seine" has a river name.
   if (
@@ -260,13 +272,7 @@ function initialForm(text: string, words: ScanToken[], i: number) {
     previous &&
     /^\d{1,3}$/u.test(previous.term) &&
     text[previous.start - 1] === ".";
-  if (
-    previous &&
-    !footnote &&
-    !/[.!?:…\u2029([][\s„“»«"'–—)\]-]*$/u.test(before)
-  )
-    return;
-  if (!previous && !/^[\s(„“»«"'–—-]*$/u.test(before)) return;
+  if (!initial && !footnote) return;
   if (functionWord.test(lower) || article.test(lower) || lower === "man")
     return lower;
   if (
@@ -280,6 +286,7 @@ function initialForm(text: string, words: ScanToken[], i: number) {
   // and capitalized nouns inside a sentence alone.
   if (
     /^(?:Ich|Du|Wir|Er|Es)$/u.test(word.term) ||
+    (word.term === "Sind" && /^\p{Ll}/u.test(next.term)) ||
     pronoun.test(next.term) ||
     (/^\p{Lu}/u.test(next.term) && /^\s*[,!]/u.test(text.slice(next.end))) ||
     (/^(?:Morgen|Heute|Gestern)$/u.test(word.term) &&
@@ -339,7 +346,13 @@ function contextualEntry(
   if (initial) {
     if (entries.length === 1 && article.test(form))
       return determiner(form, next, entries) ?? entries[0];
-    if (pronoun.test(form) || article.test(form) || functionWord.test(form))
+    if (
+      pronoun.test(form) ||
+      article.test(form) ||
+      functionWord.test(form) ||
+      form === "alles" ||
+      form === "gut"
+    )
       return entries.find((w) => w.lemma === form);
     if (/^\p{Lu}/u.test(next) && !pronoun.test(next))
       return entries.find((w) =>

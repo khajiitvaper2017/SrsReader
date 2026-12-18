@@ -3,6 +3,18 @@ import { guessLanguage } from "@/languages/guess";
 const gutenbergMarker =
   /^[^\S\n]*\*{3}[^\S\n]*(START|END) OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*?\*{3}[^\S\n]*$/gimu;
 
+// Subtitle exports usually end each line with punctuation. Keep the occasional
+// unpunctuated cue separate too, without splitting hard-wrapped prose.
+function separateCues(paragraph: string) {
+  if (!paragraph.includes("\n")) return paragraph;
+  const lines = paragraph.split("\n");
+  if (lines.length < 5) return paragraph;
+  const complete = lines.filter((line) => /[.!?…]["'”»«)]?\s*$/u.test(line));
+  return complete.length >= lines.length * 0.8
+    ? lines.join("\u2029")
+    : paragraph;
+}
+
 export function miningText(text: string, language: string) {
   text = text.replace(/\r\n?/gu, "\n");
   const markers = [...text.matchAll(gutenbergMarker)];
@@ -28,5 +40,6 @@ export function miningText(text: string, language: string) {
         (detected === "no" && (language === "nb" || language === "nn"))
       );
     })
+    .map(separateCues)
     .join("\u2029");
 }

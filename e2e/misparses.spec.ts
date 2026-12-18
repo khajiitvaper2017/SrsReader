@@ -153,6 +153,24 @@ test("the wrapped Marienkind sentence is translated as one sentence", () => {
   );
 });
 
+test("mining keeps a subtitle without final punctuation separate from the next cue", () => {
+  const cues = [
+    "Hierher!",
+    "Schnell!",
+    "Um dich zu erinnern … Wiederherzustellen … Für immer die Deine, Carlotta",
+    "Gut gemacht, Ezio! Silvio ist besiegt.",
+    "Sind sie zu spät?",
+  ];
+  const text = miningText(cues.join("\r\n"), "de");
+  const start = text.indexOf("Gut");
+  const sentence = sentenceSegments(text, "de").containing(start)!;
+  expect(sentence.index).toBe(start);
+  expect(sentence.segment.trim()).toBe("Gut gemacht, Ezio!");
+  expect(udpipeInput(text, "de").text).toContain("Carlotta\n\nGut gemacht");
+  const wrapped = "Ich frage mich,\nob du dich noch an mich erinnerst.";
+  expect(miningText(wrapped, "de")).toBe(wrapped);
+});
+
 test("Grimm mining skips the Gutenberg boilerplate and English prose", () => {
   const first = "Vor einem großen Walde lebte ein Holzhacker mit seiner Frau.";
   const last = "Auch das Gold blieb an dem Finger und ging nicht ab.";
@@ -1309,6 +1327,64 @@ function offlineGerman(text: string, matches: Map<string, LookupResult>) {
   for (const join of context.resolve(matches)) join.apply();
   return words;
 }
+
+test("German subtitle openings keep their grammatical readings and noun alternatives", () => {
+  const cases: [string, [string, string][], string, string, string][] = [
+    [
+      "Sind sie zu spät?",
+      [
+        ["Sind", "_\tAUX\tVAFIN\tVerbForm=Fin\t4\tcop\t_"],
+        ["sie", "sie\tPRON\tPPER\t_\t4\tnsubj\t_"],
+        ["zu", "zu\tADV\tPTKA\t_\t4\tadvmod\t_"],
+        ["spät", "spät\tADJ\tADJD\t_\t0\troot\t_"],
+      ],
+      "sein",
+      "v irreg",
+      "Vorn Neut S",
+    ],
+    [
+      "Alles, was Sie brauchen!",
+      [["Alles", "all\tDET\tPIS\tPronType=Tot\t0\troot\t_"]],
+      "alles",
+      "pron neut",
+      "Vorn Fem Mask S",
+    ],
+    [
+      "Gut gemacht, Ezio!",
+      [
+        ["Gut", "Gut\tNOUN\tNN\tGender=Neut\t2\tobj\t_"],
+        ["gemacht", "machen\tVERB\tVVPP\tVerbForm=Part\t0\troot\t_"],
+      ],
+      "gut",
+      "adj",
+      "n neut strong",
+    ],
+  ];
+  const matches = new Map<string, LookupResult>();
+  for (const [text, rows, lemma, tags, noun] of cases) {
+    const form = rows[0]![0];
+    const analysis = germanAnalysis(text, rows)[0]!;
+    const exact = germanWord(form, noun);
+    const base = germanWord(lemma, tags);
+    expect(analysis.terms).toEqual([lemma, form]);
+    expect(rankGermanWords([exact, base], form, [exact], analysis)).toEqual([
+      base,
+      exact,
+    ]);
+    matches.set(form, { words: [exact], unresolved: [] });
+    matches.set(form.toLowerCase(), { words: [base], unresolved: [] });
+    expect(offlineGerman(text, matches)[0]?.hint?.occurrence.local?.lemma).toBe(
+      lemma,
+    );
+  }
+  expect(
+    offlineGerman("Sind drin!", matches)[0]?.hint?.occurrence.local?.lemma,
+  ).toBe("sein");
+  expect(
+    offlineGerman("Das Gut gehört ihm.", matches)[1]?.hint,
+  ).toBeUndefined();
+  expect(offlineGerman("Herr Alles kommt.", matches)[1]?.hint).toBeUndefined();
+});
 
 test("German UDPipe ranking keeps grammatical In, Die and Jahre without losing alternatives", () => {
   for (const [surface, lemma, pos, tags, other] of [

@@ -1,4 +1,4 @@
-import { germanCapitals } from "@/languages/text";
+import { germanCapitals, germanInitialGut } from "@/languages/text";
 import { multiwordRange } from "@/languages/conllu";
 import { z } from "zod";
 import { cardEncounterKey, grammarFeatures } from "@/cards/encounter-key";
@@ -552,6 +552,22 @@ export function normalizeTokens(
         if (form === "Komm") {
           lemma = "kommen";
           token = { ...token, upos: "VERB" };
+        }
+        // An exact-case lookup alone finds a province and a surname.
+        if (form === "Sind" && token.upos === "AUX") lemma = "sein";
+        if (form === "Alles" && /^(?:DET|PRON)$/u.test(token.upos))
+          lemma = "alles";
+        if (form === "Gut" && words[0]?.id === token.id) {
+          const pos = germanInitialGut(sentence.tokens[index + 1]?.form ?? "");
+          if (pos) {
+            lemma = "gut";
+            token = {
+              ...token,
+              upos: pos,
+              xpos: pos === "ADJ" ? "ADJD" : "ITJ",
+              feats: {},
+            };
+          }
         }
         const before = sentence.tokens[index - 1];
         if (form === "Gute" && /^alles$/iu.test(before?.form ?? "")) {
