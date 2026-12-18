@@ -5,6 +5,7 @@ import {
   occurrenceGrammar,
   type AnalysisRecord,
   type AnalysisSentence,
+  type AnalysisToken,
   type Occurrence,
   type SurfaceAnalysis,
 } from "@/languages/analysis";
@@ -12,7 +13,9 @@ import { parseConllu, udpipeInput } from "@/languages/conllu";
 import { udpipeModel } from "@/languages/codes";
 import { udpipePermission } from "@/languages/udpipe-permission";
 import { db } from "@/platform/database/db";
-import { germanWordClasses } from "@/dictionaries/german-classes";
+import { germanOpeningClass } from "@/dictionaries/german-ranking";
+import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
+import { folded } from "@/languages/text";
 import { getSettings } from "@/settings/store";
 import type { Settings } from "@/settings/model";
 
@@ -431,7 +434,30 @@ async function correctGermanWordClasses(
   language: string | undefined,
 ): Promise<AnalysisSentence[]> {
   if (language !== "de") return sentences;
-  const { forms, resolve } = germanWordClasses(sentences);
+  const candidates = new Map<AnalysisToken, string>();
+  for (const { tokens } of sentences) {
+    const first = tokens.find((t) => t.upos !== "PUNCT");
+    for (const [i, token] of tokens.entries()) {
+      if (!/^\p{Lu}\p{Ll}/u.test(token.form)) continue;
+      const next = tokens[i + 1];
+      if (token === first && token.upos === "NOUN" && next) {
+        const pos = next.feats.VerbForm ?? next.upos;
+        if (/^[,.!…]/u.test(next.form)) candidates.set(token, "PUNCT");
+        else if (/^(?:Part|Inf|ADP|ADV)$/u.test(pos))
+          candidates.set(token, pos);
+      }
+      // Keep attributive adjectives with an inflected ending ("Deutsche Autos").
+      if (
+        /^(?:ADJ|ADV)$/u.test(token.upos) &&
+        (token.deprel !== "amod" ||
+          folded(token.lemma, "de") === folded(token.form, "de"))
+      )
+        candidates.set(token, token.upos);
+    }
+  }
+  const forms = [
+    ...new Set([...candidates.keys()].map((t) => folded(t.form, language))),
+  ];
   if (!forms.length) return sentences;
   const revisions = (await db.dictionaries.toArray())
     .filter((d) => d.enabled && d.language === language && d.count > 0)
@@ -440,7 +466,33 @@ async function correctGermanWordClasses(
     .where("[revisionId+folded]")
     .anyOf(revisions.flatMap((id) => forms.map((form) => [id, form])))
     .toArray();
-  return resolve(rows);
+  const classes = new Map<string, string[]>();
+  for (const { defined, key, tags } of rows) {
+    if (!defined) continue;
+    const values = classes.get(key) ?? [];
+    values.push(...dictionaryTagValues([{ tags, dictionaryId: "" }], "UPOS"));
+    classes.set(key, values);
+  }
+  return sentences.map((sentence) => ({
+    ...sentence,
+    tokens: sentence.tokens.map((token) => {
+      const next = candidates.get(token);
+      if (!next) return token;
+      const lower = folded(token.form, language);
+      const readings = classes.get(lower) ?? [];
+      if (token.upos === "NOUN") {
+        const pos = germanOpeningClass(readings, [next]);
+        if (!pos) return token;
+        const xpos = pos === "ADJ" ? "ADJD" : pos === "ADV" ? "ADV" : "ITJ";
+        return { ...token, upos: pos, xpos, lemma: lower, feats: {} };
+      }
+      const exact = classes.get(token.form) ?? [];
+      return exact.includes("NOUN") &&
+        ![...exact, ...readings].some((pos) => pos === "ADJ" || pos === "ADV")
+        ? { ...token, upos: "NOUN", xpos: "NN", lemma: token.form, feats: {} }
+        : token;
+    }),
+  }));
 }
 
 export async function occurrenceAnalysis(

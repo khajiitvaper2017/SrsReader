@@ -10,14 +10,16 @@ import {
 import type { NounGender } from "@/cards/model";
 import { germanSenseGender } from "@/reader/german-agreement";
 import {
-  isProperNameMeaning,
   meaningTags,
   type LookupResult,
   type LookupWord,
 } from "@/dictionaries/model";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import type { Occurrence } from "@/languages/analysis";
-import { germanOpeningClass } from "@/dictionaries/german-classes";
+import {
+  germanOpeningClass,
+  onlyProperNames,
+} from "@/dictionaries/german-ranking";
 import { folded, germanCapitals, normalize } from "@/languages/text";
 
 type Range = { start: number; end: number };
@@ -297,70 +299,6 @@ function initialForm(
     return lower;
 }
 
-function openingEntry(
-  matches: Map<string, LookupResult>,
-  surface: string,
-  lower: string,
-  following: string,
-  gap: string,
-) {
-  const entries = matches.get(lower)?.words;
-  if (!entries?.length) return;
-  const exact = matches.get(normalize(surface))?.words ?? [];
-  const direct = entries.find((entry) => entry.lemma === lower);
-  if (direct) {
-    const tags = dictionaryTagValues(direct.meanings, "UPOS");
-    // Keep formal pronouns when the exact spelling is also a pronoun.
-    if (
-      tags.includes("PRON") &&
-      !exact.some((word) =>
-        dictionaryTagValues(word.meanings, "UPOS").includes("PRON"),
-      )
-    )
-      return direct;
-    if (
-      /^[^\S\u2029]*[,.!…]/u.test(gap) &&
-      germanOpeningClass(tags, "punctuation")
-    )
-      return direct;
-    if (!following) return;
-    const next = matches.get(normalize(following))?.words;
-    if (
-      next?.length &&
-      germanOpeningClass(tags, "participle") &&
-      participle(following, next, "")
-    )
-      return direct;
-    if (
-      next &&
-      germanOpeningClass(tags, "modifier") &&
-      next.some(
-        (word) =>
-          word.lemma === following &&
-          dictionaryTagValues(word.meanings, "UPOS").some((pos) =>
-            /^(?:ADP|ADV|VERB)$/u.test(pos),
-          ),
-      )
-    )
-      return direct;
-  }
-  // A name alone is weak evidence against an attested finite verb form.
-  if (
-    following &&
-    exact.length &&
-    exact.every((word) => word.meanings.every(isProperNameMeaning))
-  )
-    return entries.find(
-      (entry) =>
-        verb(entry) &&
-        entry.forms.some((form) =>
-          /\b(?:indicative|subjunctive|imperative|Indikativ|Konjunktiv|Imperativ)\b/iu.test(
-            form,
-          ),
-        ),
-    );
-}
-
 function contextualEntry(
   word: ScanToken,
   previous: string,
@@ -548,6 +486,46 @@ export function germanContext(text: string, words: ScanToken[]) {
         related,
       };
     }
+    const matchesFor = (term: string) =>
+      matches.get(normalize(term))?.words ?? [];
+    const tags = (word: LookupWord) =>
+      dictionaryTagValues(word.meanings, "UPOS");
+    function openingEntry(
+      word: ScanToken,
+      lower: string,
+      following: string,
+      gap: string,
+    ) {
+      const exact = matchesFor(word.term);
+      const alternatives = matchesFor(lower);
+      const direct = alternatives.find((w) => w.lemma === lower);
+      if (direct) {
+        const classes = tags(direct);
+        if (
+          classes.includes("PRON") &&
+          !exact.some((w) => tags(w).includes("PRON"))
+        )
+          return direct;
+        const next = matchesFor(following);
+        const context = /^[^\S\u2029]*[,.!…]/u.test(gap)
+          ? ["PUNCT"]
+          : next.length && participle(following, next, "")
+            ? ["Part"]
+            : next.filter((w) => w.lemma === following).flatMap(tags);
+        if (germanOpeningClass(classes, context)) return direct;
+      }
+      // A name alone is weak evidence against an attested finite verb.
+      if (following && onlyProperNames(exact))
+        return alternatives.find(
+          (w) =>
+            verb(w) &&
+            w.forms.some((form) =>
+              /\b(?:indicative|subjunctive|imperative|Indikativ|Konjunktiv|Imperativ)\b/iu.test(
+                form,
+              ),
+            ),
+        );
+    }
     let auxiliary = "";
     for (const [i, word] of words.entries()) {
       const previous = words[i - 1];
@@ -559,24 +537,14 @@ export function germanContext(text: string, words: ScanToken[]) {
         auxiliary = "";
       if (auxiliaryForm.test(word.term) || copula.test(word.term))
         auxiliary = word.term;
+      const gap = text.slice(word.end, next?.start);
       const following =
-        next &&
-        /^[^\S\u2029]*[„“»«"']?$/u.test(text.slice(word.end, next.start))
-          ? next.term
-          : "";
+        next && /^[^\S\u2029]*[„“»«"']?$/u.test(gap) ? next.term : "";
       const lower = openings.get(word);
-      if (lower) {
-        const opening = openingEntry(
-          matches,
-          word.term,
-          lower,
-          following,
-          text.slice(word.end, next?.start),
-        );
-        if (opening) {
-          hint(word, opening.lemma, lower);
-          continue;
-        }
+      const opening = lower && openingEntry(word, lower, following, gap);
+      if (opening) {
+        hint(word, opening.lemma, lower);
+        continue;
       }
       const form = forms.get(word) ?? normalize(word.term);
       const entries = matches.get(form)?.words;

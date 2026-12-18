@@ -138,6 +138,26 @@ function baseHeadword(
     );
 }
 
+export function onlyProperNames(words: LookupWord[]) {
+  return (
+    words.length > 0 &&
+    words.every((word) =>
+      word.meanings.every((m) => m.tags === "ipa" || isProperNameMeaning(m)),
+    )
+  );
+}
+
+// Both parsers need a lowercase dictionary reading and a matching context.
+export function germanOpeningClass(tags: string[], next: string[]) {
+  const interjection = tags.includes("INTJ");
+  if (interjection && next.includes("PUNCT")) return "INTJ";
+  if (
+    next.includes("Part") ||
+    (interjection && next.some((pos) => /^(?:Inf|VERB|ADV|ADP)$/u.test(pos)))
+  )
+    return tags.includes("ADJ") ? "ADJ" : tags.find((pos) => pos === "ADV");
+}
+
 type RankingContext = {
   parserLemma?: string;
   partsOfSpeech?: string[];
@@ -191,72 +211,49 @@ function rankByContext(
     preferred = guess || (singular || direct || fits[0])?.lemma;
   }
   if (!preferred && partsOfSpeech?.length && /^\p{Lu}/u.test(surface)) {
-    const pos = partsOfSpeech.find((tag) =>
-      ["VERB", "AUX", "ADP", "ADJ", "DET", "PRON", "CCONJ", "SCONJ"].includes(
-        tag,
-      ),
-    );
     const lower = folded(surface, "de");
-    // A standalone pronoun can also be indexed as a declined determiner.
-    // Trust its own dictionary entry over a surname and an inferred stem.
-    if (
-      (pos === "PRON" || pos === "DET") &&
-      surfaceWords.length &&
-      surfaceWords.every((word) =>
-        word.meanings.every(
-          (meaning) => meaning.tags === "ipa" || isProperNameMeaning(meaning),
-        ),
-      )
-    )
-      preferred = words.find(
-        (word) =>
-          word.lemma === lower &&
-          dictionaryTagValues(word.meanings, "UPOS").includes("PRON"),
-      )?.lemma;
-    if (!preferred && pos) {
+    if (!partsOfSpeech.some((tag) => /^(?:NOUN|PROPN|X|PUNCT)$/u.test(tag))) {
+      const tags = (word: LookupWord) =>
+        dictionaryTagValues(word.meanings, "UPOS");
       const fits = (word: LookupWord) =>
-        dictionaryTagValues(word.meanings, "UPOS").some(
-          (tag) => tag === pos || (pos === "AUX" && tag === "VERB"),
+        tags(word).some(
+          (tag) =>
+            partsOfSpeech.includes(tag) ||
+            (tag === "VERB" && partsOfSpeech.includes("AUX")),
         );
+      const tagged = words.filter((word) => fits(word) && !obsoleteOnly(word));
+      const parsed = tagged.find((word) => word.lemma === parserLemma);
+      const direct = tagged.find((word) => word.lemma === lower);
+      // A standalone pronoun can also be indexed as a declined determiner.
       if (
+        direct &&
+        tags(direct).includes("PRON") &&
+        onlyProperNames(surfaceWords) &&
+        partsOfSpeech.some((pos) => pos === "PRON" || pos === "DET")
+      )
+        preferred = lower;
+      else if (
         !surfaceWords.some((word) => word.lemma !== parserLemma && fits(word))
       )
-        preferred = words.find(
-          (word) =>
-            (!parserLemma || word.lemma === parserLemma) &&
-            fits(word) &&
-            !obsoleteOnly(word),
+        preferred = (parserLemma ? parsed : tagged[0])?.lemma;
+      // Adjectives can be used as nouns ("der Erste").
+      if (!preferred && parserLemma && !partsOfSpeech.includes("ADJ")) {
+        const verb = partsOfSpeech.some(
+          (pos) => pos === "VERB" || pos === "AUX",
+        );
+        preferred = (
+          parsed ??
+          direct ??
+          (verb ? tagged[0] : undefined) ??
+          words.find((word) => word.lemma === lower && !obsoleteOnly(word)) ??
+          words.find(
+            (word) => word.lemma === parserLemma && !obsoleteOnly(word),
+          ) ??
+          words.find((word) =>
+            tags(word).some((tag) => !/^(?:NOUN|PROPN)$/u.test(tag)),
+          )
         )?.lemma;
-    }
-    // Only nouns are capitalized, so "Na?" at the start of a sentence is not
-    // sodium and "Alles" is not a surname. Adjectives can be used as nouns
-    // ("der Erste").
-    if (
-      !preferred &&
-      parserLemma &&
-      !partsOfSpeech.some((tag) => /^(?:NOUN|PROPN|ADJ|X)$/u.test(tag))
-    ) {
-      const tagged = words.filter(
-        (word) =>
-          !obsoleteOnly(word) &&
-          dictionaryTagValues(word.meanings, "UPOS").some((tag) =>
-            partsOfSpeech.includes(tag),
-          ),
-      );
-      preferred = (
-        tagged.find((word) => word.lemma === parserLemma) ??
-        tagged.find((word) => word.lemma === lower) ??
-        (pos === "VERB" || pos === "AUX" ? tagged[0] : undefined) ??
-        words.find((word) => word.lemma === lower && !obsoleteOnly(word)) ??
-        words.find(
-          (word) => word.lemma === parserLemma && !obsoleteOnly(word),
-        ) ??
-        words.find((word) =>
-          dictionaryTagValues(word.meanings, "UPOS").some(
-            (tag) => !/^(?:NOUN|PROPN)$/u.test(tag),
-          ),
-        )
-      )?.lemma;
+      }
     }
     if (parserLemma && partsOfSpeech.includes("NOUN")) {
       const guess = words.find((word) => word.lemma === parserLemma);

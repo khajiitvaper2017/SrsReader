@@ -1,5 +1,5 @@
-import { germanWordClasses } from "../src/dictionaries/german-classes";
 import {
+  germanOpeningClass,
   preferGermanSense,
   rankGermanWords,
 } from "../src/dictionaries/german-ranking";
@@ -65,7 +65,6 @@ import {
   ipaDataSchema,
   ipaDefinitions,
   isProperNameMeaning,
-  type EntryMatch,
   type Meaning,
   type LookupResult,
 } from "../src/dictionaries/model";
@@ -1253,11 +1252,7 @@ test("IPA displays only its first pronunciation with its dictionary explanation"
   expect(dictionaryPronunciations(meanings)).toEqual(["[ɡaˈʁaːʒə] (Germany)"]);
 });
 
-function germanAnalysis(
-  text: string,
-  rows: [string, string][],
-  entries?: Pick<EntryMatch, "key" | "tags" | "defined">[],
-) {
+function germanAnalysis(text: string, rows: [string, string][]) {
   const input = udpipeInput(text, "de");
   const parsed = parseConllu(
     rows
@@ -1269,10 +1264,7 @@ function germanAnalysis(
     text,
     input,
   );
-  const sentences = entries
-    ? germanWordClasses(parsed).resolve(entries)
-    : parsed;
-  return analysisTerms(sentences, text, "key", "de");
+  return analysisTerms(parsed, text, "key", "de");
 }
 
 test("a misparsed separable particle in geht gleich can stand alone", () => {
@@ -1388,32 +1380,18 @@ test("German opening adjectives require a dictionary reading before a participle
   ] as const) {
     const text = form + " " + participle + ", Ezio!";
     const lower = form.toLowerCase();
-    const entries = [{ key: form, tags: "n neut", defined: true }];
-    if (adjective) entries.push({ key: lower, tags: "adj", defined: true });
-    const [span] = germanAnalysis(
-      text,
-      [
-        [form, form + "\tNOUN\tNN\tGender=Neut\t2\tobj\t_"],
-        [participle, lemma + "\tVERB\tVVPP\tVerbForm=Part\t0\troot\t_"],
-      ],
-      entries,
+    const base = germanWord(lemma, "v");
+    const matches = new Map<string, LookupResult>();
+    matches.set(form, { words: [germanWord(form, "n neut")], unresolved: [] });
+    matches.set(participle, {
+      words: [{ ...base, forms: [label] }],
+      unresolved: [],
+    });
+    if (adjective)
+      matches.set(lower, { words: [germanWord(lower, "adj")], unresolved: [] });
+    expect(germanOpeningClass(adjective ? ["ADJ"] : [], ["Part"])).toBe(
+      adjective ? "ADJ" : undefined,
     );
-    expect(span?.partsOfSpeech).toEqual([adjective ? "ADJ" : "NOUN"]);
-    expect(span?.terms[0]).toBe(adjective ? lower : form);
-    const matches = new Map<string, LookupResult>([
-      [form, { words: [germanWord(form, "n neut")], unresolved: [] }],
-      [
-        lower,
-        { words: adjective ? [germanWord(lower, "adj")] : [], unresolved: [] },
-      ],
-      [
-        participle,
-        {
-          words: [{ ...germanWord(lemma, "v"), forms: [label] }],
-          unresolved: [],
-        },
-      ],
-    ]);
     expect(offlineGerman(text, matches)[0]?.hint?.occurrence.local?.lemma).toBe(
       adjective ? lower : undefined,
     );
