@@ -10,18 +10,15 @@ import {
 import type { NounGender } from "@/cards/model";
 import { germanSenseGender } from "@/reader/german-agreement";
 import {
+  isProperNameMeaning,
   meaningTags,
   type LookupResult,
   type LookupWord,
 } from "@/dictionaries/model";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import type { Occurrence } from "@/languages/analysis";
-import {
-  folded,
-  germanCapitals,
-  germanInitialGut,
-  normalize,
-} from "@/languages/text";
+import { germanOpeningClass } from "@/dictionaries/german-classes";
+import { folded, germanCapitals, normalize } from "@/languages/text";
 
 type Range = { start: number; end: number };
 export type ScanToken = Range & {
@@ -220,7 +217,12 @@ function participle(form: string, entries: LookupWord[], auxiliary: string) {
   if (tags.includes("vi") && !tags.includes("vt")) return base;
 }
 
-function initialForm(text: string, words: ScanToken[], i: number) {
+function initialForm(
+  text: string,
+  words: ScanToken[],
+  i: number,
+  openings: Map<ScanToken, string>,
+) {
   const word = words[i]!;
   const next = words[i + 1];
   if (
@@ -244,15 +246,12 @@ function initialForm(text: string, words: ScanToken[], i: number) {
   const initial = previous
     ? /[.!?:…\u2029([][\s„“»«"'–—)\]-]*$/u.test(before)
     : /^[\s(„“»«"'–—-]*$/u.test(before);
-  const gap = text.slice(word.end, next?.start);
-  if (initial && word.term === "Alles") return lower;
+  if (initial) openings.set(word, lower);
   if (
-    initial &&
-    word.term === "Gut" &&
-    germanInitialGut(gap.replace(/^[^\S\u2029]+/u, "") || next?.term || "")
+    !next ||
+    !/^[^\S\u2029]*[„“»«"']?$/u.test(text.slice(word.end, next.start))
   )
-    return lower;
-  if (!next || !/^[^\S\u2029]*[„“»«"']?$/u.test(gap)) return;
+    return;
   // Titles can start mid-sentence. "Die Theorie" has an article while
   // "die Seine" has a river name.
   if (
@@ -286,7 +285,6 @@ function initialForm(text: string, words: ScanToken[], i: number) {
   // and capitalized nouns inside a sentence alone.
   if (
     /^(?:Ich|Du|Wir|Er|Es)$/u.test(word.term) ||
-    (word.term === "Sind" && /^\p{Ll}/u.test(next.term)) ||
     pronoun.test(next.term) ||
     (/^\p{Lu}/u.test(next.term) && /^\s*[,!]/u.test(text.slice(next.end))) ||
     (/^(?:Morgen|Heute|Gestern)$/u.test(word.term) &&
@@ -297,6 +295,70 @@ function initialForm(text: string, words: ScanToken[], i: number) {
       /^[^.!?;:\u2029]*[?!]/u.test(text.slice(next.end)))
   )
     return lower;
+}
+
+function openingEntry(
+  matches: Map<string, LookupResult>,
+  surface: string,
+  lower: string,
+  following: string,
+  gap: string,
+) {
+  const entries = matches.get(lower)?.words;
+  if (!entries?.length) return;
+  const exact = matches.get(normalize(surface))?.words ?? [];
+  const direct = entries.find((entry) => entry.lemma === lower);
+  if (direct) {
+    const tags = dictionaryTagValues(direct.meanings, "UPOS");
+    // Keep formal pronouns when the exact spelling is also a pronoun.
+    if (
+      tags.includes("PRON") &&
+      !exact.some((word) =>
+        dictionaryTagValues(word.meanings, "UPOS").includes("PRON"),
+      )
+    )
+      return direct;
+    if (
+      /^[^\S\u2029]*[,.!…]/u.test(gap) &&
+      germanOpeningClass(tags, "punctuation")
+    )
+      return direct;
+    if (!following) return;
+    const next = matches.get(normalize(following))?.words;
+    if (
+      next?.length &&
+      germanOpeningClass(tags, "participle") &&
+      participle(following, next, "")
+    )
+      return direct;
+    if (
+      next &&
+      germanOpeningClass(tags, "modifier") &&
+      next.some(
+        (word) =>
+          word.lemma === following &&
+          dictionaryTagValues(word.meanings, "UPOS").some((pos) =>
+            /^(?:ADP|ADV|VERB)$/u.test(pos),
+          ),
+      )
+    )
+      return direct;
+  }
+  // A name alone is weak evidence against an attested finite verb form.
+  if (
+    following &&
+    exact.length &&
+    exact.every((word) => word.meanings.every(isProperNameMeaning))
+  )
+    return entries.find(
+      (entry) =>
+        verb(entry) &&
+        entry.forms.some((form) =>
+          /\b(?:indicative|subjunctive|imperative|Indikativ|Konjunktiv|Imperativ)\b/iu.test(
+            form,
+          ),
+        ),
+    );
 }
 
 function contextualEntry(
@@ -346,13 +408,7 @@ function contextualEntry(
   if (initial) {
     if (entries.length === 1 && article.test(form))
       return determiner(form, next, entries) ?? entries[0];
-    if (
-      pronoun.test(form) ||
-      article.test(form) ||
-      functionWord.test(form) ||
-      form === "alles" ||
-      form === "gut"
-    )
+    if (pronoun.test(form) || article.test(form) || functionWord.test(form))
       return entries.find((w) => w.lemma === form);
     if (/^\p{Lu}/u.test(next) && !pronoun.test(next))
       return entries.find((w) =>
@@ -454,11 +510,12 @@ function beforeInset(text: string, words: ScanToken[], end: number) {
 // particle can require a second lookup, shared across all text blocks.
 export function germanContext(text: string, words: ScanToken[]) {
   const forms = new Map<ScanToken, string>();
+  const openings = new Map<ScanToken, string>();
   const endings: number[] = [];
   const particles = new Map<number, number>();
   for (const [i, word] of words.entries()) {
     const next = words[i + 1];
-    const form = initialForm(text, words, i);
+    const form = initialForm(text, words, i, openings);
     if (form) forms.set(word, form);
     if (
       particle.test(word.term) &&
@@ -502,14 +559,28 @@ export function germanContext(text: string, words: ScanToken[]) {
         auxiliary = "";
       if (auxiliaryForm.test(word.term) || copula.test(word.term))
         auxiliary = word.term;
-      const form = forms.get(word) ?? normalize(word.term);
-      const entries = matches.get(form)?.words;
-      if (!entries?.length) continue;
       const following =
         next &&
         /^[^\S\u2029]*[„“»«"']?$/u.test(text.slice(word.end, next.start))
           ? next.term
           : "";
+      const lower = openings.get(word);
+      if (lower) {
+        const opening = openingEntry(
+          matches,
+          word.term,
+          lower,
+          following,
+          text.slice(word.end, next?.start),
+        );
+        if (opening) {
+          hint(word, opening.lemma, lower);
+          continue;
+        }
+      }
+      const form = forms.get(word) ?? normalize(word.term);
+      const entries = matches.get(form)?.words;
+      if (!entries?.length) continue;
       const aux =
         auxiliaryForm.test(following) || copula.test(following)
           ? following
@@ -623,5 +694,9 @@ export function germanContext(text: string, words: ScanToken[]) {
     }
     return joins;
   }
-  return { forms: [...forms.values()], resolve, particles };
+  return {
+    forms: [...forms.values(), ...openings.values()],
+    resolve,
+    particles,
+  };
 }

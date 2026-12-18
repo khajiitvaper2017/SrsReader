@@ -6,12 +6,6 @@ export const folded = (text: string, language: string) =>
 
 export const germanCapitals = /^\p{Lu}{2,}$/u;
 
-// At the start of a reply, distinguish "Gut!" and "Gut gemacht!" from an estate.
-export function germanInitialGut(next: string) {
-  if (/^[,.!…]/u.test(next)) return "INTJ";
-  if (/^(?:ge\p{Ll}+(?:t|en)|so|für|aufpassen)$/u.test(next)) return "ADJ";
-}
-
 export const swissGermanSpelling = (text: string) => text.replaceAll("ß", "ss");
 
 export function germanReflexiveBase(language: string, lemma: string) {

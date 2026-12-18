@@ -1,3 +1,4 @@
+import { germanWordClasses } from "../src/dictionaries/german-classes";
 import {
   preferGermanSense,
   rankGermanWords,
@@ -64,6 +65,7 @@ import {
   ipaDataSchema,
   ipaDefinitions,
   isProperNameMeaning,
+  type EntryMatch,
   type Meaning,
   type LookupResult,
 } from "../src/dictionaries/model";
@@ -1251,7 +1253,11 @@ test("IPA displays only its first pronunciation with its dictionary explanation"
   expect(dictionaryPronunciations(meanings)).toEqual(["[ɡaˈʁaːʒə] (Germany)"]);
 });
 
-function germanAnalysis(text: string, rows: [string, string][]) {
+function germanAnalysis(
+  text: string,
+  rows: [string, string][],
+  entries?: Pick<EntryMatch, "key" | "tags" | "defined">[],
+) {
   const input = udpipeInput(text, "de");
   const parsed = parseConllu(
     rows
@@ -1263,7 +1269,10 @@ function germanAnalysis(text: string, rows: [string, string][]) {
     text,
     input,
   );
-  return analysisTerms(parsed, text, "key", "de");
+  const sentences = entries
+    ? germanWordClasses(parsed).resolve(entries)
+    : parsed;
+  return analysisTerms(sentences, text, "key", "de");
 }
 
 test("a misparsed separable particle in geht gleich can stand alone", () => {
@@ -1328,62 +1337,90 @@ function offlineGerman(text: string, matches: Map<string, LookupResult>) {
   return words;
 }
 
-test("German subtitle openings keep their grammatical readings and noun alternatives", () => {
-  const cases: [string, [string, string][], string, string, string][] = [
-    [
-      "Sind sie zu spät?",
-      [
-        ["Sind", "_\tAUX\tVAFIN\tVerbForm=Fin\t4\tcop\t_"],
-        ["sie", "sie\tPRON\tPPER\t_\t4\tnsubj\t_"],
-        ["zu", "zu\tADV\tPTKA\t_\t4\tadvmod\t_"],
-        ["spät", "spät\tADJ\tADJD\t_\t0\troot\t_"],
-      ],
-      "sein",
-      "v irreg",
-      "Vorn Neut S",
-    ],
+test("capitalized German forms keep lowercase inflections and standalone pronouns", () => {
+  const auxiliary = "_\tAUX\tVAFIN\tVerbForm=Fin";
+  const name = "Vorn Neut S";
+  for (const [text, analysis, lemma, tags, noun] of [
+    ["Sind sie zu spät?", auxiliary, "sein", "v irreg", name],
+    ["Sind drin!", "sein\tAUX\tVAFIN\tVerbForm=Fin", "sein", "v irreg", name],
+    ["Waren sie hier?", auxiliary, "sein", "v irreg", "n pl"],
+    ["Macht ihr das?", "_\tVERB\tVVFIN\tVerbForm=Fin", "machen", "v", "n fem"],
     [
       "Alles, was Sie brauchen!",
-      [["Alles", "all\tDET\tPIS\tPronType=Tot\t0\troot\t_"]],
+      "all\tDET\tPIS\tPronType=Tot",
       "alles",
       "pron neut",
       "Vorn Fem Mask S",
     ],
-    [
-      "Gut gemacht, Ezio!",
-      [
-        ["Gut", "Gut\tNOUN\tNN\tGender=Neut\t2\tobj\t_"],
-        ["gemacht", "machen\tVERB\tVVPP\tVerbForm=Part\t0\troot\t_"],
-      ],
-      "gut",
-      "adj",
-      "n neut strong",
-    ],
-  ];
-  const matches = new Map<string, LookupResult>();
-  for (const [text, rows, lemma, tags, noun] of cases) {
-    const form = rows[0]![0];
-    const analysis = germanAnalysis(text, rows)[0]!;
+    ["Nichts passiert.", "nichts\tPRON\tPIS\t_", "nichts", "pron", "n neut"],
+  ] as const) {
+    const form = text.split(/[ ,]/u)[0]!;
+    const lower = form.toLowerCase();
+    const span = germanAnalysis(text, [[form, analysis + "\t0\troot\t_"]])[0]!;
     const exact = germanWord(form, noun);
-    const base = germanWord(lemma, tags);
-    expect(analysis.terms).toEqual([lemma, form]);
-    expect(rankGermanWords([exact, base], form, [exact], analysis)).toEqual([
-      base,
-      exact,
+    const base = {
+      ...germanWord(lemma, tags),
+      forms: tags.startsWith("v") ? ["plural present indicative"] : [],
+    };
+    expect(span.terms).toContain(form);
+    expect(span.terms).toContain(lower);
+    const candidates = [exact, base];
+    if (span.parserLemma && span.parserLemma !== lemma)
+      candidates.push(germanWord(span.parserLemma, "det"));
+    expect(rankGermanWords(candidates, form, [exact], span)[0]).toBe(base);
+    const matches = new Map([
+      [form, { words: [exact], unresolved: [] }],
+      [lower, { words: [base], unresolved: [] }],
     ]);
-    matches.set(form, { words: [exact], unresolved: [] });
-    matches.set(form.toLowerCase(), { words: [base], unresolved: [] });
     expect(offlineGerman(text, matches)[0]?.hint?.occurrence.local?.lemma).toBe(
       lemma,
     );
   }
-  expect(
-    offlineGerman("Sind drin!", matches)[0]?.hint?.occurrence.local?.lemma,
-  ).toBe("sein");
-  expect(
-    offlineGerman("Das Gut gehört ihm.", matches)[1]?.hint,
-  ).toBeUndefined();
-  expect(offlineGerman("Herr Alles kommt.", matches)[1]?.hint).toBeUndefined();
+});
+
+test("German opening adjectives require a dictionary reading before a participle", () => {
+  for (const [form, participle, lemma, label, adjective] of [
+    ["Gut", "gemacht", "machen", "active infinitive extended", true],
+    ["Schön", "gesagt", "sagen", "past participle", true],
+    ["Stark", "gespielt", "spielen", "Partizip Perfekt", true],
+    ["Klasse", "gemacht", "machen", "past participle", true],
+    ["Geld", "gespart", "sparen", "past participle", false],
+  ] as const) {
+    const text = form + " " + participle + ", Ezio!";
+    const lower = form.toLowerCase();
+    const entries = [{ key: form, tags: "n neut", defined: true }];
+    if (adjective) entries.push({ key: lower, tags: "adj", defined: true });
+    const [span] = germanAnalysis(
+      text,
+      [
+        [form, form + "\tNOUN\tNN\tGender=Neut\t2\tobj\t_"],
+        [participle, lemma + "\tVERB\tVVPP\tVerbForm=Part\t0\troot\t_"],
+      ],
+      entries,
+    );
+    expect(span?.partsOfSpeech).toEqual([adjective ? "ADJ" : "NOUN"]);
+    expect(span?.terms[0]).toBe(adjective ? lower : form);
+    const matches = new Map<string, LookupResult>([
+      [form, { words: [germanWord(form, "n neut")], unresolved: [] }],
+      [
+        lower,
+        { words: adjective ? [germanWord(lower, "adj")] : [], unresolved: [] },
+      ],
+      [
+        participle,
+        {
+          words: [{ ...germanWord(lemma, "v"), forms: [label] }],
+          unresolved: [],
+        },
+      ],
+    ]);
+    expect(offlineGerman(text, matches)[0]?.hint?.occurrence.local?.lemma).toBe(
+      adjective ? lower : undefined,
+    );
+    expect(
+      offlineGerman("Herr " + form + " kommt.", matches)[1]?.hint,
+    ).toBeUndefined();
+  }
 });
 
 test("German UDPipe ranking keeps grammatical In, Die and Jahre without losing alternatives", () => {

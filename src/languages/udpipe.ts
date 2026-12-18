@@ -5,7 +5,6 @@ import {
   occurrenceGrammar,
   type AnalysisRecord,
   type AnalysisSentence,
-  type AnalysisToken,
   type Occurrence,
   type SurfaceAnalysis,
 } from "@/languages/analysis";
@@ -13,8 +12,7 @@ import { parseConllu, udpipeInput } from "@/languages/conllu";
 import { udpipeModel } from "@/languages/codes";
 import { udpipePermission } from "@/languages/udpipe-permission";
 import { db } from "@/platform/database/db";
-import { dictionaryTagValues } from "@/dictionaries/grammar";
-import { folded } from "@/languages/text";
+import { germanWordClasses } from "@/dictionaries/german-classes";
 import { getSettings } from "@/settings/store";
 import type { Settings } from "@/settings/model";
 
@@ -428,28 +426,12 @@ export async function compoundGrammar(occurrence: Occurrence, surface: string) {
   }
 }
 
-// UDPipe can tag a capitalized noun such as a vocative "Papa," as an adjective.
-// Retag it when the dictionaries know the word only as a noun.
 async function correctGermanWordClasses(
   sentences: AnalysisSentence[],
   language: string | undefined,
 ): Promise<AnalysisSentence[]> {
   if (language !== "de") return sentences;
-  const suspect = (token: AnalysisToken) =>
-    (token.upos === "ADJ" || token.upos === "ADV") &&
-    /^\p{Lu}\p{Ll}/u.test(token.form) &&
-    // "Deutsche Autos" starts with deutsch, not with a German woman.
-    (token.deprel !== "amod" ||
-      folded(token.lemma, "de") === folded(token.form, "de"));
-  const forms = [
-    ...new Set(
-      sentences.flatMap((sentence) =>
-        sentence.tokens
-          .filter(suspect)
-          .map((token) => folded(token.form, language)),
-      ),
-    ),
-  ];
+  const { forms, resolve } = germanWordClasses(sentences);
   if (!forms.length) return sentences;
   const revisions = (await db.dictionaries.toArray())
     .filter((d) => d.enabled && d.language === language && d.count > 0)
@@ -458,28 +440,7 @@ async function correctGermanWordClasses(
     .where("[revisionId+folded]")
     .anyOf(revisions.flatMap((id) => forms.map((form) => [id, form])))
     .toArray();
-  const nouns = new Set(
-    forms.filter((form) => {
-      const classes = rows
-        .filter((row) => row.defined && row.folded === form)
-        .flatMap((row) =>
-          dictionaryTagValues([{ dictionaryId: "", tags: row.tags }], "UPOS"),
-        );
-      return (
-        classes.includes("NOUN") &&
-        !classes.some((pos) => pos === "ADJ" || pos === "ADV")
-      );
-    }),
-  );
-  if (!nouns.size) return sentences;
-  return sentences.map((sentence) => ({
-    ...sentence,
-    tokens: sentence.tokens.map((token) =>
-      suspect(token) && nouns.has(folded(token.form, language))
-        ? { ...token, upos: "NOUN", xpos: "NN", lemma: token.form, feats: {} }
-        : token,
-    ),
-  }));
+  return resolve(rows);
 }
 
 export async function occurrenceAnalysis(

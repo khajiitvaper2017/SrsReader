@@ -190,36 +190,52 @@ function rankByContext(
       !noun && words.find((word) => word.lemma === parserLemma)?.lemma;
     preferred = guess || (singular || direct || fits[0])?.lemma;
   }
-  if (!preferred && parserLemma && partsOfSpeech && /^\p{Lu}/u.test(surface)) {
+  if (!preferred && partsOfSpeech?.length && /^\p{Lu}/u.test(surface)) {
     const pos = partsOfSpeech.find((tag) =>
       ["VERB", "AUX", "ADP", "ADJ", "DET", "PRON", "CCONJ", "SCONJ"].includes(
         tag,
       ),
     );
-    if (pos) {
+    const lower = folded(surface, "de");
+    // A standalone pronoun can also be indexed as a declined determiner.
+    // Trust its own dictionary entry over a surname and an inferred stem.
+    if (
+      (pos === "PRON" || pos === "DET") &&
+      surfaceWords.length &&
+      surfaceWords.every((word) =>
+        word.meanings.every(
+          (meaning) => meaning.tags === "ipa" || isProperNameMeaning(meaning),
+        ),
+      )
+    )
+      preferred = words.find(
+        (word) =>
+          word.lemma === lower &&
+          dictionaryTagValues(word.meanings, "UPOS").includes("PRON"),
+      )?.lemma;
+    if (!preferred && pos) {
       const fits = (word: LookupWord) =>
         dictionaryTagValues(word.meanings, "UPOS").some(
           (tag) => tag === pos || (pos === "AUX" && tag === "VERB"),
         );
       if (
-        !surfaceWords.some(
-          (word) => word.lemma !== parserLemma && fits(word),
-        ) &&
-        words.some(
-          (word) =>
-            word.lemma === parserLemma && fits(word) && !obsoleteOnly(word),
-        )
+        !surfaceWords.some((word) => word.lemma !== parserLemma && fits(word))
       )
-        preferred = parserLemma;
+        preferred = words.find(
+          (word) =>
+            (!parserLemma || word.lemma === parserLemma) &&
+            fits(word) &&
+            !obsoleteOnly(word),
+        )?.lemma;
     }
     // Only nouns are capitalized, so "Na?" at the start of a sentence is not
     // sodium and "Alles" is not a surname. Adjectives can be used as nouns
     // ("der Erste").
     if (
       !preferred &&
+      parserLemma &&
       !partsOfSpeech.some((tag) => /^(?:NOUN|PROPN|ADJ|X)$/u.test(tag))
     ) {
-      const lower = folded(surface, "de");
       const tagged = words.filter(
         (word) =>
           !obsoleteOnly(word) &&
@@ -230,7 +246,7 @@ function rankByContext(
       preferred = (
         tagged.find((word) => word.lemma === parserLemma) ??
         tagged.find((word) => word.lemma === lower) ??
-        (pos === "VERB" ? tagged[0] : undefined) ??
+        (pos === "VERB" || pos === "AUX" ? tagged[0] : undefined) ??
         words.find((word) => word.lemma === lower && !obsoleteOnly(word)) ??
         words.find(
           (word) => word.lemma === parserLemma && !obsoleteOnly(word),
@@ -242,7 +258,7 @@ function rankByContext(
         )
       )?.lemma;
     }
-    if (partsOfSpeech.includes("NOUN")) {
+    if (parserLemma && partsOfSpeech.includes("NOUN")) {
       const guess = words.find((word) => word.lemma === parserLemma);
       const exact = words.find(
         (word) =>
@@ -285,6 +301,7 @@ function rankByContext(
     // "Jahre" links to Jahr as a plural, but "Leute" is plural-only.
     if (
       !preferred &&
+      parserLemma &&
       partsOfSpeech.includes("NOUN") &&
       parserLemma !== surface &&
       surfaceWords.some(
