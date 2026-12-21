@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.7 (2026-12-21)
+
+### Fixes
+
+- German lookups and mined cards now use the sentence to distinguish capitalized words from names and nouns. For example, _Sind sie zu spät?_ opens _sein_, _Alles, was Sie brauchen!_ opens _alles_, and _Gut gemacht!_ opens _gut_. In _das Gut_, the noun stays a noun.
+- When you mine a subtitle file with one cue per line, a line without final punctuation can now end a sentence. This keeps the next speaker’s words out of the previous example.
+
 ## 0.4.6 (2026-12-17)
 
 ### Changes
