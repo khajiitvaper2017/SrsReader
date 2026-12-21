@@ -54,6 +54,18 @@ export function definitionSenses(text: string): string[] {
     .filter(Boolean);
 }
 
+// Search and IPA need the full text, including links and labeled sections.
+export function structuredText(value: unknown, separator = ""): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value))
+    return value
+      .map((child) => structuredText(child, separator))
+      .join(separator);
+  if (!value || typeof value !== "object") return "";
+  const node = value as Record<string, unknown>;
+  return structuredText(node.content ?? node.text, separator);
+}
+
 export function definitionText(value: unknown, senseSeparator = "; "): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value))

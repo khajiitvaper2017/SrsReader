@@ -4,14 +4,11 @@ import type {
   LookupWord,
 } from "@/dictionaries/model";
 import { folded } from "@/languages/text";
-import { db } from "@/platform/database/db";
 import { t } from "@/shared/i18n/i18n";
 import { wordId } from "@/vocabulary/model";
 import { z } from "zod";
 
-const baseUrl = "https://www.spanishdict.com/translate/";
-const requests = new Map<string, Promise<LookupResult>>();
-let retryAt = 0;
+export const spanishDictUrl = "https://www.spanishdict.com/translate/";
 export const spanishDictCacheKey = (term: string) => folded(term.trim(), "es");
 
 const labelsSchema = z.array(z.object({ nameEn: z.string() }));
@@ -47,7 +44,7 @@ const entrySchema = z.object({
   }),
 });
 
-function parseSpanishDict(html: string): LookupResult {
+export function parseSpanishDict(html: string): LookupResult {
   let entry: z.infer<typeof entrySchema>;
   try {
     const json = html.match(
@@ -94,7 +91,7 @@ function parseSpanishDict(html: string): LookupResult {
             title: "SpanishDict",
             revision: "",
             attribution: "SpanishDictionary.com · Dictionary Media Group, Inc.",
-            sourceUrl: baseUrl + encodeURIComponent(lemma),
+            sourceUrl: spanishDictUrl + encodeURIComponent(lemma),
             tags,
             definitions: [],
           };
@@ -165,84 +162,4 @@ function parseSpanishDict(html: string): LookupResult {
     ),
     unresolved: [],
   };
-}
-
-export function lookupSpanishDict(
-  term: string,
-  refresh = false,
-): Promise<LookupResult> {
-  const key = spanishDictCacheKey(term);
-  const pending = requests.get(key);
-  if (pending) return pending;
-  const request = (async () => {
-    if (!refresh) {
-      const stored = await db.spanishdict.get(key);
-      if (stored) return stored.result;
-    }
-    return navigator.locks.request("srs-reader-spanishdict", async () => {
-      if (!refresh) {
-        const stored = await db.spanishdict.get(key);
-        if (stored) return stored.result;
-      }
-      if (retryAt > Date.now())
-        throw new Error(
-          t("spanishdict_rate_limited", {
-            seconds: Math.ceil((retryAt - Date.now()) / 1000),
-          }),
-        );
-      const response = await fetch(baseUrl + encodeURIComponent(key), {
-        credentials: "omit",
-        signal: AbortSignal.timeout(12000),
-      });
-      if (response.status === 429) {
-        const retryAfter = response.headers.get("Retry-After");
-        const retryTime =
-          retryAfter && /^\d+$/u.test(retryAfter)
-            ? Date.now() + Number(retryAfter) * 1000
-            : Date.parse(retryAfter || "");
-        retryAt = Number.isFinite(retryTime)
-          ? Math.max(Date.now() + 1000, retryTime)
-          : Date.now() + 60000;
-        throw new Error(
-          t("spanishdict_rate_limited", {
-            seconds: Math.ceil((retryAt - Date.now()) / 1000),
-          }),
-        );
-      }
-      if (!response.ok && response.status !== 404)
-        throw new Error(
-          t("spanishdict_request_failed", { status: response.status }),
-        );
-      const result =
-        response.status === 404
-          ? { words: [], unresolved: [] }
-          : parseSpanishDict(await response.text());
-      const aliases = new Map<string, LookupResult>(
-        result.words.map((word) => [
-          spanishDictCacheKey(word.lemma),
-          {
-            ...result,
-            words: [...result.words].sort(
-              (a, b) => Number(b.id === word.id) - Number(a.id === word.id),
-            ),
-          },
-        ]),
-      );
-      aliases.set(key, result);
-      await db.spanishdict.bulkPut(
-        [...aliases].map(([term, result]) => ({ term, result })),
-      );
-      return result;
-    });
-  })()
-    .catch((error) => {
-      console.warn("[SrsReader] SpanishDict lookup failed", {
-        term: key,
-        error,
-      });
-      throw error;
-    })
-    .finally(() => requests.delete(key));
-  requests.set(key, request);
-  return request;
 }

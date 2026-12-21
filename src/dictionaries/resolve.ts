@@ -1,10 +1,9 @@
 import { isOnlineDictionary, mergeOnline } from "@/dictionaries/online";
 import { germanCompoundLemma } from "@/dictionaries/german-compounds";
-import { lookupSpanishDict } from "@/dictionaries/spanishdict";
+import { lookupOnline } from "@/dictionaries/online-lookup";
 import { lookupGermanCompounds, lookupMany } from "@/dictionaries/lookup";
 import type { LookupResult, LookupWord } from "@/dictionaries/model";
 import {
-  lookupNechybujte,
   nechybujteCacheKey,
   normalizeCzechReflexive,
 } from "@/dictionaries/nechybujte";
@@ -141,9 +140,7 @@ export async function lookup(
           : first;
       if (onlineTerm !== first)
         matches.set(normalize(first), { words: [], unresolved: [] });
-      const fetched = await (
-        online.id === "nechybujte" ? lookupNechybujte : lookupSpanishDict
-      )(onlineTerm, refreshOnline);
+      const fetched = await lookupOnline(online.id, onlineTerm, refreshOnline);
       if (onlineTerm !== first)
         await db.nechybujte.put({
           term: nechybujteCacheKey(first),

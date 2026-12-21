@@ -1,3 +1,5 @@
+import { structuredText } from "@/dictionaries/definitions";
+import { dictionaryMeaning } from "@/dictionaries/model";
 import type { Request, Responses } from "@/dictionaries/contracts";
 import { activeDictionaries } from "@/dictionaries/lookup";
 import { folded } from "@/languages/text";
@@ -30,40 +32,27 @@ export async function searchDictionaries({
           folded(entry.reading, language).includes(wordQuery)
         );
       const dictionary = byRevision.get(entry.revisionId)!;
-      return folded(searchText(definitions), dictionary.target).includes(
-        definitionQueries.get(entry.revisionId)!,
-      );
+      return folded(
+        structuredText(definitions, " "),
+        dictionary.target,
+      ).includes(definitionQueries.get(entry.revisionId)!);
     })
     .offset(offset)
     .limit(51)
     .toArray();
   return {
     hasMore: entries.length > 50,
-    entries: entries.slice(0, 50).map((entry) => {
-      const dictionary = byRevision.get(entry.revisionId)!;
-      return {
-        id: entry.id,
-        key: entry.key,
-        reading: entry.reading,
-        meaning: {
-          dictionaryId: dictionary.id,
-          title: dictionary.index.title,
-          revision: dictionary.index.revision,
-          attribution:
-            dictionary.index.attribution || dictionary.index.author || "",
-          sourceUrl: dictionary.index.url || "",
-          tags: entry.tags,
-          definitions: entry.definitions.filter((d) => !Array.isArray(d)),
-        },
-      };
-    }),
+    entries: entries
+      .slice(0, 50)
+      .map(({ id, key, reading, revisionId, tags, definitions }) => ({
+        id,
+        key,
+        reading,
+        meaning: dictionaryMeaning(
+          byRevision.get(revisionId)!,
+          tags,
+          definitions.filter((d) => !Array.isArray(d)),
+        ),
+      })),
   };
-}
-
-function searchText(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map(searchText).join(" ");
-  if (!value || typeof value !== "object") return "";
-  const node = value as Record<string, unknown>;
-  return searchText(node.content ?? node.text);
 }

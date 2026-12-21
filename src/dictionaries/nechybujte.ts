@@ -4,13 +4,12 @@ import type {
   LookupWord,
 } from "@/dictionaries/model";
 import { folded } from "@/languages/text";
-import { db } from "@/platform/database/db";
 import { t } from "@/shared/i18n/i18n";
 import { wordId } from "@/vocabulary/model";
 import { DOMParser } from "linkedom";
 
-const baseUrl = "https://www.nechybujte.cz/slovnik-soucasne-cestiny/";
-const cache = new Map<string, Promise<LookupResult>>();
+export const nechybujteUrl =
+  "https://www.nechybujte.cz/slovnik-soucasne-cestiny/";
 export const nechybujteCacheKey = (term: string) =>
   `v3:${folded(term.trim(), "cs")}`;
 export function normalizeCzechReflexive(term: string): string {
@@ -54,7 +53,7 @@ function content(element: Element | null) {
     : [];
 }
 
-function parseNechybujte(html: string): LookupResult {
+export function parseNechybujte(html: string): LookupResult {
   const document = new DOMParser().parseFromString(html, "text/html");
   const header = document.querySelector("#entry-header");
   const body = document.querySelector("section.main-body");
@@ -93,7 +92,7 @@ function parseNechybujte(html: string): LookupResult {
           title: "Nechybujte",
           revision: "",
           attribution: "Lingea s.r.o. · Nechybujte.cz",
-          sourceUrl: baseUrl + encodeURIComponent(lemma),
+          sourceUrl: nechybujteUrl + encodeURIComponent(lemma),
           tags: grammar
             ? [...grammar.querySelectorAll(".lex_ful_morf")].map(text).join(" ")
             : "",
@@ -161,55 +160,4 @@ function parseNechybujte(html: string): LookupResult {
   const found = words.filter((word) => word.meanings[0]!.definitions.length);
   if (!found.length) throw new Error(t("nechybujte_response_unrecognized"));
   return { words: found, unresolved: [] };
-}
-
-export function lookupNechybujte(
-  term: string,
-  refresh = false,
-): Promise<LookupResult> {
-  const lookupKey = folded(normalizeCzechReflexive(term), "cs");
-  const key = nechybujteCacheKey(lookupKey);
-  const saved = cache.get(key);
-  if (saved) return saved;
-  const request = (async () => {
-    if (!refresh) {
-      const stored = await db.nechybujte.get(key);
-      if (stored) return stored.result;
-    }
-    const response = await fetch(baseUrl + encodeURIComponent(lookupKey), {
-      credentials: "omit",
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!response.ok && response.status !== 404)
-      throw new Error(
-        t("nechybujte_request_failed", { status: response.status }),
-      );
-    const result =
-      response.status === 404
-        ? { words: [], unresolved: [] }
-        : parseNechybujte(await response.text());
-    const aliases = new Map<string, LookupResult>(
-      result.words.map((word) => [
-        nechybujteCacheKey(word.lemma),
-        {
-          ...result,
-          words: [...result.words].sort(
-            (a, b) => Number(b.id === word.id) - Number(a.id === word.id),
-          ),
-        },
-      ]),
-    );
-    result.words.sort(
-      (a, b) =>
-        Number(folded(b.lemma, "cs") === lookupKey) -
-        Number(folded(a.lemma, "cs") === lookupKey),
-    );
-    aliases.set(key, result);
-    await db.nechybujte.bulkPut(
-      [...aliases].map(([term, result]) => ({ term, result })),
-    );
-    return result;
-  })().finally(() => cache.delete(key));
-  cache.set(key, request);
-  return request;
 }

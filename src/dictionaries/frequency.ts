@@ -1,3 +1,4 @@
+import { readFoldedRows, rowCache } from "@/dictionaries/lookup-rows";
 import type { Dictionary, Frequency, LookupWord } from "@/dictionaries/model";
 import { folded, normalize } from "@/languages/text";
 import { db } from "@/platform/database/db";
@@ -35,7 +36,7 @@ type RankedFrequency = {
 };
 
 // Activated revisions are immutable, so a new revision cannot reuse stale rows.
-const frequencyCache = new Map<string, Frequency[]>();
+const frequencyCache = rowCache<Frequency[]>(50_000);
 
 async function frequencyData(
   words: Pick<LookupWord, "lemma" | "reading" | "language">[],
@@ -46,42 +47,13 @@ async function frequencyData(
     (dictionary) => dictionary.enabled && dictionary.language === language,
   );
   const keys = [...new Set(words.map((word) => folded(word.lemma, language)))];
-  // Exact ranges use bulk reads instead of a cursor callback for every matching row.
-  const rows = dictionaries.length
-    ? await db.transaction("r", db.frequencies, async () =>
-        (
-          await Promise.all(
-            dictionaries.flatMap((dictionary) =>
-              keys.map((key) => {
-                const indexKey = [dictionary.revisionId, key];
-                const cacheKey = JSON.stringify(indexKey);
-                const cached = frequencyCache.get(cacheKey);
-                if (cached) return cached;
-                return db.frequencies
-                  .where("[revisionId+folded]")
-                  .equals(indexKey)
-                  .toArray()
-                  .then((rows) => {
-                    frequencyCache.set(cacheKey, rows);
-                    if (frequencyCache.size > 50_000)
-                      frequencyCache.delete(
-                        frequencyCache.keys().next().value!,
-                      );
-                    return rows;
-                  });
-              }),
-            ),
-          )
-        ).flat(),
-      )
-    : [];
-  const byKey = new Map<string, Frequency[]>();
-  for (const row of rows) {
-    const group = byKey.get(row.folded) || [];
-    group.push(row);
-    byKey.set(row.folded, group);
-  }
-  return { dictionaries, byKey };
+  const rows = await readFoldedRows(
+    db.frequencies,
+    dictionaries,
+    keys,
+    frequencyCache,
+  );
+  return { dictionaries, byKey: Map.groupBy(rows.flat(), (row) => row.folded) };
 }
 
 function matchingFrequencies(

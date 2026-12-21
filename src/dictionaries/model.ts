@@ -215,6 +215,22 @@ export const meaningSchema = z.object({
 
 export type Meaning = z.infer<typeof meaningSchema>;
 
+export function dictionaryMeaning(
+  { id, index }: Dictionary,
+  tags: string,
+  definitions: Definition[],
+): Meaning {
+  return {
+    dictionaryId: id,
+    title: index.title,
+    revision: index.revision,
+    attribution: index.attribution || index.author || "",
+    sourceUrl: index.url || "",
+    tags,
+    definitions,
+  };
+}
+
 export function meaningTags(
   meaning: Pick<Meaning, "dictionaryId" | "tags">,
 ): string[] {

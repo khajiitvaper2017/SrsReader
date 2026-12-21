@@ -1,3 +1,4 @@
+import type { Table } from "dexie";
 import type { Dictionary, Entry, EntryMatch } from "@/dictionaries/model";
 import { indexPhrases, type PhraseIndex } from "@/dictionaries/phrase-index";
 import { folded, normalize } from "@/languages/text";
@@ -7,7 +8,10 @@ export type LookupEntry = Omit<Entry, "sequence"> & { defined: boolean };
 
 // Count misses too. A long book can have thousands of unique spellings
 // and a single common word can introduce thousands of phrases.
-function rowCache<T>(limit: number, weight: (value: T) => number) {
+export function rowCache<T>(
+  limit: number,
+  weight: (value: T) => number = () => 0,
+) {
   const rows = new Map<string, T>();
   let size = 0;
   return {
@@ -130,6 +134,28 @@ export async function lookupPhrases(
   return { byFirst, phraseRows, databaseRows };
 }
 
+// Share the exact index reads across definitions, scan rows and frequency ranks.
+export function readFoldedRows<T>(
+  table: Table<T, string>,
+  dictionaries: Dictionary[],
+  keys: string[],
+  cache?: ReturnType<typeof rowCache<T[]>>,
+) {
+  const ranges = revisionKeys(
+    dictionaries.map((d) => d.revisionId),
+    keys,
+  );
+  return readRows(ranges, cache, (missing) =>
+    db.transaction("r", table, () =>
+      Promise.all(
+        missing.map((key) =>
+          table.where("[revisionId+folded]").equals(key).toArray(),
+        ),
+      ),
+    ),
+  );
+}
+
 export async function fetchTerms(
   terms: string[],
   dictionaries: Dictionary[],
@@ -138,30 +164,9 @@ export async function fetchTerms(
   cache?: MiningLookupCache,
 ) {
   const keys = [...new Set(terms.map((t) => folded(t, language)))];
-  const indexKeys = revisionKeys(
-    dictionaries.map((d) => d.revisionId),
-    keys,
-  );
   const rows = withDefinitions
-    ? await db.transaction("r", db.entries, () =>
-        Promise.all(
-          indexKeys.map((key) =>
-            db.entries.where("[revisionId+folded]").equals(key).toArray(),
-          ),
-        ),
-      )
-    : await readRows(indexKeys, cache?.entries, (missing) =>
-        db.transaction("r", db.entryMatches, () =>
-          Promise.all(
-            missing.map((key) =>
-              db.entryMatches
-                .where("[revisionId+folded]")
-                .equals(key)
-                .toArray(),
-            ),
-          ),
-        ),
-      );
+    ? await readFoldedRows(db.entries, dictionaries, keys)
+    : await readFoldedRows(db.entryMatches, dictionaries, keys, cache?.entries);
   const entries: LookupEntry[] = rows.flat().map((entry) =>
     "defined" in entry
       ? entry
@@ -172,12 +177,7 @@ export async function fetchTerms(
           ),
         },
   );
-  const groups = new Map<string, LookupEntry[]>();
-  for (const entry of entries) {
-    const group = groups.get(entry.folded) || [];
-    group.push(entry);
-    groups.set(entry.folded, group);
-  }
+  const groups = Map.groupBy(entries, (entry) => entry.folded);
   return new Map(
     terms.map((term) => {
       const key = normalize(term);

@@ -1,4 +1,5 @@
 import {
+  dictionaryMeaning,
   ipaDefinitions,
   type Dictionary,
   type Ipa,
@@ -48,18 +49,7 @@ async function readSource(dictionary: Dictionary, keys: string[]) {
     return {
       merged,
       meanings: definitions.length
-        ? [
-            {
-              dictionaryId: dictionary.id,
-              title: dictionary.index.title,
-              revision: dictionary.index.revision,
-              attribution:
-                dictionary.index.attribution || dictionary.index.author || "",
-              sourceUrl: dictionary.index.url || "",
-              tags: "ipa",
-              definitions,
-            },
-          ]
+        ? [dictionaryMeaning(dictionary, "ipa", definitions)]
         : [],
     };
   };

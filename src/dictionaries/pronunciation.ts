@@ -1,3 +1,4 @@
+import { structuredText } from "@/dictionaries/definitions";
 import type { Meaning } from "@/dictionaries/model";
 
 function pronunciation(value: unknown): string[] {
@@ -19,14 +20,7 @@ function pronunciation(value: unknown): string[] {
         /(?:^|[\s_-])ipa(?:$|[\s_-])/iu.test(value),
     )
   ) {
-    function text(value: unknown): string {
-      if (typeof value === "string") return value;
-      if (Array.isArray(value)) return value.map(text).join("");
-      if (!value || typeof value !== "object") return "";
-      const node = value as Record<string, unknown>;
-      return text(node.content ?? node.text);
-    }
-    const ipa = text(node.content ?? node.text).trim();
+    const ipa = structuredText(node.content ?? node.text).trim();
     return ipa ? [ipa] : [];
   }
   return pronunciation(node.content);

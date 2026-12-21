@@ -323,18 +323,9 @@ export function meaningsMatchPartOfSpeech(
   grammar?: OccurrenceGrammar,
   forms: string[] = [],
 ) {
-  const expected = new Set(
-    meanings.flatMap((meaning) =>
-      meaningTags(meaning).flatMap((tag) => {
-        const explicit = tag.match(/^UPOS=(.+)$/u);
-        if (explicit) return explicit[1]!.split(",");
-        const rule = tagFeatures.get(tag.toLowerCase());
-        if (rule?.[0] === "UPOS") return rule[1];
-        return tag.toLowerCase() === "vr" ? ["VERB", "AUX"] : [];
-      }),
-    ),
-  );
-  if (!grammar || !expected.size) return true;
+  if (!grammar) return true;
+  const expected = dictionaryTagValues(meanings, "UPOS");
+  if (!expected.length) return true;
   const parsed = grammar.group
     ? ["VERB"]
     : grammar.sentence.tokens
@@ -342,6 +333,6 @@ export function meaningsMatchPartOfSpeech(
         .flatMap((token) => partsOfSpeechForMatching(token, forms));
   return (
     !parsed.length ||
-    parsed.some((pos) => !pos || pos === "_" || expected.has(pos))
+    parsed.some((pos) => !pos || pos === "_" || expected.includes(pos))
   );
 }

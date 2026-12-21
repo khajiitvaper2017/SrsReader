@@ -1,4 +1,9 @@
-import type { Entry, LookupResult, LookupWord } from "@/dictionaries/model";
+import {
+  dictionaryMeaning,
+  type Entry,
+  type LookupResult,
+  type LookupWord,
+} from "@/dictionaries/model";
 import { matchGermanCompounds } from "@/dictionaries/german-compounds";
 import {
   clearPhraseCache,
@@ -237,16 +242,9 @@ async function dictionaryLookup(
             meanings: [],
             forms: current.forms,
           };
-          word.meanings.push({
-            dictionaryId: dictionary.id,
-            title: dictionary.index.title,
-            revision: dictionary.index.revision,
-            attribution:
-              dictionary.index.attribution || dictionary.index.author || "",
-            sourceUrl: dictionary.index.url || "",
-            tags: entry.tags,
-            definitions,
-          });
+          word.meanings.push(
+            dictionaryMeaning(dictionary, entry.tags, definitions),
+          );
           resolved.set(id, word);
         }
         if (headwordsOnly) continue;
