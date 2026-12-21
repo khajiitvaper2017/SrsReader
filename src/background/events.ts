@@ -1,7 +1,7 @@
 import { clearWordLists } from "@/vocabulary/list";
 import { clearLookupCache } from "@/dictionaries/lookup";
 import { scanCache } from "@/reader/cache";
-import { getWord } from "@/vocabulary/storage";
+import { getWords } from "@/vocabulary/storage";
 import type {
   ChangeMessage,
   ChangeScope,
@@ -14,7 +14,8 @@ import { updateMiningMenuTitle } from "@/mining/context-menu";
 
 export async function broadcast(message: RuntimeEvent) {
   void browser.runtime.sendMessage(message).catch(() => {});
-  for (const tab of await browser.tabs.query({}))
+  // Extension tabs already receive the runtime message. Only websites need a second route.
+  for (const tab of await browser.tabs.query({ url: "*://*/*" }))
     if (tab.id) void browser.tabs.sendMessage(tab.id, message).catch(() => {});
 }
 
@@ -33,8 +34,9 @@ export async function notify(
     await refreshUISettings().catch(console.warn);
   if (scope === "settings" || scope === "collection")
     await updateMiningMenuTitle();
-  const word = wordId ? await getWord(wordId) : undefined;
-  const settings = wordId ? await getSettings() : undefined;
+  const [[word], settings] = wordId
+    ? await Promise.all([getWords([wordId]), getSettings()])
+    : [[], undefined];
   const matureIntervalDays = settings?.matureIntervalDays ?? 0;
   const rolloverHour = settings?.rolloverHour;
   const encounterStates: WordStateUpdate["encounterStates"] = {};

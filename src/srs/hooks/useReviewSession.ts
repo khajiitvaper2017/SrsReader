@@ -201,12 +201,19 @@ export function useReviewSession({
   // Serialize writes without blocking the next card. Only the last write
   // refreshes the queue, even if an earlier one failed.
   const work = useRef<Promise<void> | undefined>(undefined);
+  // A queue can add several compound parts. Let those changes trigger one
+  // follow-up read instead of rebuilding the queue for every new card.
+  const pending = useRef(Promise.resolve());
   const loadQueue = useCallback(
     (preserveCurrent: boolean) => {
       if (busyRef.current || work.current) return;
       const revision = ++queueRevision.current;
-      void fetchQueue(preserveCurrent ? activeCardId.current : undefined)
-        .then((value) => {
+      pending.current = pending.current
+        .then(async () => {
+          if (revision !== queueRevision.current) return;
+          const value = await fetchQueue(
+            preserveCurrent ? activeCardId.current : undefined,
+          );
           if (revision !== queueRevision.current) return;
           if (value.words[0]?.id !== activeCardId.current) {
             setRevealed(false);

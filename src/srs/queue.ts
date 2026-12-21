@@ -1,5 +1,5 @@
 import { orderNewWords } from "@/dictionaries/frequency";
-import { getSettings } from "@/settings/store";
+import type { Settings } from "@/settings/model";
 import { buildQueue } from "@/srs/queue-policy";
 import { dailyCounts } from "@/srs/workload";
 import { reviewCards } from "@/vocabulary/storage";
@@ -17,16 +17,13 @@ import {
 } from "@/srs/compound-parts";
 
 export async function reviewQueue(
-  language: string,
+  defaults: Settings,
   deckId?: string,
   limits?: Pick<SchedulingPreferences, "newLimit" | "reviewLimit">,
   currentCardId?: string,
   previous?: QueueProgress,
 ) {
-  const defaults = {
-    ...(await getSettings()),
-    studyLanguage: language,
-  };
+  const language = defaults.studyLanguage;
   const now = Date.now();
   const decks = await db.decks.where("language").equals(language).toArray();
   const selectedDecks =
@@ -107,6 +104,13 @@ export async function reviewQueue(
       (card) => !!card,
     ),
   );
+  const forecast = [1, 2, 3].map((days) => ({ days, count: 0 }));
+  for (const { card } of words) {
+    if (!card || card.state === 0) continue;
+    const bucket =
+      forecast[studyDay(card.dueAt, settings.rolloverHour) - day - 1];
+    if (bucket) bucket.count++;
+  }
   return {
     ...queue,
     deferredMined,
@@ -124,13 +128,6 @@ export async function reviewQueue(
           ? null
           : Math.max(settings.reviewLimit, counts.reviews),
     },
-    forecast: [1, 2, 3].map((days) => ({
-      days,
-      count: words.filter(
-        (word) =>
-          word.card!.state !== 0 &&
-          studyDay(word.card!.dueAt, settings.rolloverHour) === day + days,
-      ).length,
-    })),
+    forecast,
   };
 }

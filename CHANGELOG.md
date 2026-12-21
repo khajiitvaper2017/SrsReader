@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.8 (2026-12-22)
+
+### Changes
+
+- The Study page loads German deck counts faster by checking compound words in batches. Reviews look up only the vocabulary needed to rank example sentences.
+- German Tatoeba downloads now include a ready-to-use index of 251,972 sentences. If you already have German examples installed, download them again to use the new index.
+
+### Fixes
+
+- Grading or burying a card no longer triggers duplicate queue refreshes. Changes to several compound parts during a queue load now share one follow-up refresh.
+- German examples now match the dictionary headword and part of speech in the new index. For example, _einen langen Roman_ illustrates _lang_ and no longer appears under the verb _langen_.
+- German subtitle parsing recognizes more separable verbs, including _reinkommen_ in _Kommst du mit rein?_.
+
 ## 0.4.7 (2026-12-21)
 
 ### Fixes

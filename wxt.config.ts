@@ -29,7 +29,9 @@ export default defineConfig({
   srcDir: "src",
   entrypointsDir: "../entrypoints",
   modules: ["@wxt-dev/module-react"],
-  zip: { excludeSources: ["dicts/**", "graft/**", "site/**"] },
+  zip: {
+    excludeSources: ["dicts/**", "server/dicts/**", "graft/**", "site/**"],
+  },
   vite: () => ({
     resolve: {
       alias: [

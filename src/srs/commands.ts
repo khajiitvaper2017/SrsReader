@@ -74,7 +74,7 @@ async function execute(request: Request, settings: Settings) {
         settings.rolloverHour,
       );
       if (await db.cards.update(request.cardId, { buriedUntil }))
-        void notify(undefined, "srs").catch(console.warn);
+        await notify(undefined, "srs").catch(console.warn);
       return;
     }
     case "studyOverview":
@@ -191,7 +191,7 @@ async function execute(request: Request, settings: Settings) {
         request.source === "review" ? "srs" : "vocabulary",
       );
       if (request.source === "reading") await notification;
-      else void notification.catch(console.warn);
+      else await notification.catch(console.warn);
       return result;
     }
     case "undo": {
@@ -201,7 +201,7 @@ async function execute(request: Request, settings: Settings) {
     }
     case "queue":
       return reviewQueue(
-        request.language,
+        { ...settings, studyLanguage: request.language },
         request.deckId,
         request.limits,
         request.currentCardId,
@@ -299,7 +299,8 @@ async function execute(request: Request, settings: Settings) {
     }
     case "rescheduleModel": {
       const result = await rescheduleModel();
-      if (result.cursor === null) await notify(undefined, "srs");
+      if (result.cursor === null && result.count)
+        await notify(undefined, "srs");
       return result;
     }
     case "saveFsrsOptimization": {
