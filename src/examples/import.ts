@@ -6,7 +6,13 @@ import { db } from "@/platform/database/db";
 import type { ImportProgress } from "@/shared/download";
 import { readDownload } from "@/shared/download";
 import { t } from "@/shared/i18n/i18n";
+import { mediaHash } from "@/sync/transfer";
 import bzip2 from "bzip2";
+
+async function saveCorpus(language: string, corpus: Blob, count: number) {
+  await db.exampleCorpora.put({ language, corpus, count, updated: Date.now() });
+  return count;
+}
 
 export async function installExampleCorpus(
   language: string,
@@ -23,8 +29,11 @@ export async function installExampleCorpus(
         }),
       );
     progress({ phase: t("downloading_examples"), done: 0, total: 0 });
+    const prepared = language === "de";
     const response = await fetch(
-      `https://downloads.tatoeba.org/exports/per_language/${iso3}/${iso3}_sentences_detailed.tsv.bz2`,
+      prepared
+        ? "https://srs-reader-examples.kanalgera.workers.dev/de-v1.zip"
+        : `https://downloads.tatoeba.org/exports/per_language/${iso3}/${iso3}_sentences_detailed.tsv.bz2`,
       { credentials: "omit" },
     );
     if (!response.ok)
@@ -32,6 +41,14 @@ export async function installExampleCorpus(
         t("example_download_failed", { status: response.status }),
       );
     blob = await readDownload(response, t("downloading_examples"), progress);
+    if (prepared) {
+      if (
+        (await mediaHash(blob)) !==
+        "86467a1a1a77f6281c0acfc9613d66c0ecfec3b95130673cad5dfbedb3ba82bb"
+      )
+        throw new Error(t("invalid_word_form_data"));
+      return saveCorpus(language, blob, 251972);
+    }
   }
   progress({ phase: t("reading_examples"), done: 0, total: 0 });
   const corpus: Corpus = { sentences: [], index: Object.create(null) };
@@ -123,13 +140,7 @@ export async function installExampleCorpus(
       .stream()
       .pipeThrough(new CompressionStream("gzip")),
   ).blob();
-  await db.exampleCorpora.put({
-    language,
-    corpus: compressed,
-    count: corpus.sentences.length,
-    updated: Date.now(),
-  });
-  return corpus.sentences.length;
+  return saveCorpus(language, compressed, corpus.sentences.length);
 }
 
 async function indexSentences(

@@ -30,3 +30,16 @@ export function exampleFormRank(
     return language === "de" ? 1 : 0;
   if (verifiedInflection) return 2;
 }
+
+type PreparedRow = [number, string, string, number, number];
+
+export function preparedRows(
+  index: Record<string, Record<string, PreparedRow[]>>,
+  lemma: string,
+  parts: string[],
+) {
+  if (!Object.hasOwn(index, lemma)) return [];
+  return Object.entries(index[lemma]!).flatMap(([pos, rows]) =>
+    !parts.length || parts.includes(pos) ? rows : [],
+  );
+}

@@ -33,7 +33,11 @@ import {
   separateGermanPeriods,
   withoutGermanSubject,
 } from "../src/languages/text";
-import { exampleFormRank, isCompleteExample } from "../src/examples/matching";
+import {
+  exampleFormRank,
+  isCompleteExample,
+  preparedRows,
+} from "../src/examples/matching";
 import {
   sentenceSegments,
   sentenceTranslationText,
@@ -744,6 +748,17 @@ test("an Anki phonetic reading covers the same through headword only", () => {
   expect(covered({ language: "ja", lemma: "生", reading: "" })).toBe(false);
 });
 
+test("an inflected adjective is not an example of a verb with the same spelling", () => {
+  const sentence =
+    "Ich verbrachte das Wochenende damit, einen langen Roman zu lesen.";
+  const index: Parameters<typeof preparedRows>[0] = {
+    lang: { ADJ: [[690579, sentence, "Manfredo", 43, 49]] },
+  };
+  expect(preparedRows(index, "langen", ["VERB"])).toEqual([]);
+  expect(preparedRows(index, "lang", ["ADV"])).toEqual([]);
+  expect(preparedRows(index, "lang", ["ADJ"])).toHaveLength(1);
+});
+
 test("review examples require the whole word and prefer the card's exact form", () => {
   const rank = (
     sentence: string,
@@ -1266,6 +1281,32 @@ function germanAnalysis(text: string, rows: [string, string][]) {
   );
   return analysisTerms(parsed, text, "key", "de");
 }
+
+test("clause-final directions can belong to a separable verb", () => {
+  const text = "Kommst du mit rein?";
+  const spans = germanAnalysis(text, [
+    ["Kommst", "kommen\tVERB\tVVFIN\tPerson=2|VerbForm=Fin\t0\troot\t_"],
+    ["du", "du\tPRON\tPPER\t_\t1\tnsubj\t_"],
+    ["mit", "mit\tADP\tAPPR\t_\t4\tcase\t_"],
+    ["rein", "rein\tADJ\tADJD\tDegree=Pos\t1\tobl\t_"],
+  ]);
+  expect(spans.at(-1)?.terms).toEqual(["reinkommen"]);
+  const matches = new Map(
+    ["kommen", "reinkommen"].map(
+      (lemma) =>
+        [
+          lemma === "kommen" ? "kommst" : lemma,
+          { words: [germanWord(lemma, "v")], unresolved: [] },
+        ] as const,
+    ),
+  );
+  expect(offlineGerman(text, matches).at(-1)?.hint?.terms[0]).toBe(
+    "reinkommen",
+  );
+  expect(
+    offlineGerman("Das Wasser ist rein.", matches).at(-1)?.hint,
+  ).toBeUndefined();
+});
 
 test("a misparsed separable particle in geht gleich can stand alone", () => {
   const text = "Mein Flieger geht gleich.";

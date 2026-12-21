@@ -1,4 +1,5 @@
 import { ActionIcon, Anchor, Box, Group, Stack, Text } from "@mantine/core";
+import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import type { LookupWord } from "@/dictionaries/model";
 import { examplesClient } from "@/examples/client";
 import type { Example } from "@/examples/model";
@@ -14,7 +15,7 @@ export function WordExamples({
   settings,
   surface = word.lemma,
 }: {
-  word: Pick<LookupWord, "lemma" | "language">;
+  word: Pick<LookupWord, "lemma" | "language" | "meanings">;
   settings: Settings;
   surface?: string;
 }) {
@@ -33,6 +34,7 @@ export function WordExamples({
       language: word.language,
       lemma: word.lemma,
       surface,
+      parts: dictionaryTagValues(word.meanings, "UPOS"),
     })
       .then((result) => {
         if (alive) {
@@ -46,7 +48,7 @@ export function WordExamples({
     return () => {
       alive = false;
     };
-  }, [word.lemma, word.language, surface]);
+  }, [word.lemma, word.language, word.meanings, surface]);
   const example = examples[index];
   if (error)
     return (

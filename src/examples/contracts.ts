@@ -9,6 +9,7 @@ export const requests = [
     language: languageSchema,
     lemma: selection.term,
     surface: selection.term,
+    parts: z.array(z.string()).optional(),
   }),
   z.object({ action: z.literal("exampleCorpus"), language: languageSchema }),
 ] as const;

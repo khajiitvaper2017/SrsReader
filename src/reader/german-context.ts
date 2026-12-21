@@ -20,7 +20,12 @@ import {
   germanOpeningClass,
   onlyProperNames,
 } from "@/dictionaries/german-ranking";
-import { folded, germanCapitals, normalize } from "@/languages/text";
+import {
+  folded,
+  germanCapitals,
+  germanDirection,
+  normalize,
+} from "@/languages/text";
 
 type Range = { start: number; end: number };
 export type ScanToken = Range & {
@@ -456,7 +461,7 @@ export function germanContext(text: string, words: ScanToken[]) {
     const form = initialForm(text, words, i, openings);
     if (form) forms.set(word, form);
     if (
-      particle.test(word.term) &&
+      (particle.test(word.term) || germanDirection.test(word.term)) &&
       (!next ||
         boundary.test(text.slice(word.end, next.start)) ||
         (word.term === "heraus" && /^(?:und|oder|aber)$/u.test(next.term)) ||

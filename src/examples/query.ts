@@ -4,16 +4,25 @@ import {
   type Example,
   type ExamplesResult,
 } from "@/examples/model";
-import { exampleFormRank } from "@/examples/matching";
+import { BlobReader, TextWriter, ZipReader } from "@zip.js/zip.js";
+import { exampleFormRank, preparedRows } from "@/examples/matching";
 import { languageCode } from "@/languages/codes";
 import { analyzeWords } from "@/languages/morphology";
 import { folded } from "@/languages/text";
+import { t } from "@/shared/i18n/i18n";
 import { db } from "@/platform/database/db";
 
 let cached:
-  { language: string; revision: number; value: Promise<Corpus> } | undefined;
+  | { language: string; revision: number; value: ReturnType<typeof loadCorpus> }
+  | undefined;
 
-async function loadCorpus(blob: Blob): Promise<Corpus> {
+async function loadCorpus(blob: Blob) {
+  if ((await blob.slice(0, 2).text()) === "PK") {
+    const reader = new ZipReader(new BlobReader(blob), {
+      useWebWorkers: false,
+    });
+    return reader.getEntries();
+  }
   const corpus: Corpus = await new Response(
     blob.stream().pipeThrough(new DecompressionStream("gzip")),
   ).json();
@@ -40,16 +49,62 @@ export async function exampleCorpusInfo(language: string) {
   return { count: corpus?.count || 0, installed: !!corpus };
 }
 
+function example(
+  id: number,
+  sentence: string,
+  author: string,
+  start: number,
+  end: number,
+): Example {
+  return {
+    id,
+    author,
+    context: {
+      sentence,
+      surface: sentence.slice(start, end),
+      start,
+      end,
+      url: `https://tatoeba.org/en/sentences/show/${id}`,
+      title: `Tatoeba · ${author}`,
+      mined: 0,
+    },
+  };
+}
+
 export async function wordExamples(
   lemma: string,
   language: string,
   surface: string,
+  parts: string[] = [],
   minimumWords = 1,
 ): Promise<ExamplesResult> {
   language = languageCode(language);
   const corpus = await getCorpus(language);
   if (!corpus) return { installed: false, examples: [] };
   const segmenter = new Intl.Segmenter(language, { granularity: "word" });
+  if (Array.isArray(corpus)) {
+    const shard =
+      new TextEncoder().encode(lemma).reduce((sum, byte) => sum + byte, 0) %
+      128;
+    const entry = corpus.find((file) => file.filename === `${shard}.json`);
+    if (!entry || entry.directory) throw new Error(t("invalid_word_form_data"));
+    const index = JSON.parse(await entry.getData(new TextWriter()));
+    const examples = preparedRows(index, lemma, parts)
+      .filter(
+        ([, sentence]) =>
+          minimumWords <= 1 ||
+          [...segmenter.segment(sentence)].filter((w) => w.isWordLike).length >=
+            minimumWords,
+      )
+      .map((row) => example(...row))
+      .sort(
+        (a, b) =>
+          Number(b.context.surface === surface) -
+          Number(a.context.surface === surface),
+      )
+      .slice(0, exampleIndexLimit);
+    return { installed: true, examples };
+  }
   const query = [...segmenter.segment(lemma)]
     .filter((word) => word.isWordLike)
     .map((word) => folded(word.segment, language));
@@ -173,19 +228,7 @@ export async function wordExamples(
       exampleFormRank(sentence, start, end, lemma, language, true) === undefined
     )
       continue;
-    result.push({
-      id,
-      author,
-      context: {
-        sentence,
-        surface: sentence.slice(start, end),
-        start,
-        end,
-        url: `https://tatoeba.org/en/sentences/show/${id}`,
-        title: `Tatoeba · ${author}`,
-        mined: 0,
-      },
-    });
+    result.push(example(id, sentence, author, start, end));
     if (result.length === 8) break;
   }
   return { installed: true, examples: result };

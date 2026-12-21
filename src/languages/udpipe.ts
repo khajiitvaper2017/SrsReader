@@ -13,6 +13,7 @@ import { parseConllu, udpipeInput } from "@/languages/conllu";
 import { udpipeModel } from "@/languages/codes";
 import { udpipePermission } from "@/languages/udpipe-permission";
 import { db } from "@/platform/database/db";
+import { isInflectionReference } from "@/dictionaries/model";
 import { germanOpeningClass } from "@/dictionaries/german-ranking";
 import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import { folded } from "@/languages/text";
@@ -438,6 +439,13 @@ async function correctGermanWordClasses(
   for (const { tokens } of sentences) {
     const first = tokens.find((t) => t.upos !== "PUNCT");
     for (const [i, token] of tokens.entries()) {
+      // HDT sometimes includes the s of the second-person ending in the stem.
+      if (
+        token.upos === "VERB" &&
+        token.form.endsWith("st") &&
+        token.lemma.endsWith("sen")
+      )
+        candidates.set(token, "VERB");
       if (!/^\p{Lu}\p{Ll}/u.test(token.form)) continue;
       const next = tokens[i + 1];
       if (token === first && token.upos === "NOUN" && next) {
@@ -479,6 +487,22 @@ async function correctGermanWordClasses(
       const next = candidates.get(token);
       if (!next) return token;
       const lower = folded(token.form, language);
+      if (next === "VERB") {
+        const lemma = lower.slice(0, -2) + "en";
+        return rows.some(
+          (row) =>
+            row.key === lower &&
+            row.definitions.some(
+              (d) => d[0] === lemma && isInflectionReference(d),
+            ),
+        )
+          ? {
+              ...token,
+              lemma,
+              feats: { ...token.feats, Person: "2", Number: "Sing" },
+            }
+          : token;
+      }
       const readings = classes.get(lower) ?? [];
       if (token.upos === "NOUN") {
         const pos = germanOpeningClass(readings, [next]);

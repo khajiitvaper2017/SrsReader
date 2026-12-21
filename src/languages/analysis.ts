@@ -1,4 +1,4 @@
-import { folded, germanCapitals } from "@/languages/text";
+import { folded, germanCapitals, germanDirection } from "@/languages/text";
 import { multiwordRange } from "@/languages/conllu";
 import { z } from "zod";
 import { cardEncounterKey, grammarFeatures } from "@/cards/encounter-key";
@@ -482,6 +482,25 @@ export function normalizeTokens(
         )
           lemma = lemma.toLocaleLowerCase("de");
         if (token.upos === "AUX" && lemma === "isein") lemma = "sein";
+        // Colloquial directions can be tagged as adjectives. The dictionary
+        // still has to confirm the joined verb before it wins the lookup.
+        if (
+          germanDirection.test(form) &&
+          /^(ADJ|ADV)$/u.test(token.upos) &&
+          /^(obl|advmod)$/u.test(token.deprel) &&
+          (!sentence.tokens[index + 1] ||
+            sentence.tokens[index + 1]?.upos === "PUNCT") &&
+          sentence.tokens.some(
+            (head) => head.id === token.head && head.upos === "VERB",
+          )
+        )
+          token = {
+            ...token,
+            upos: "ADV",
+            xpos: "PTKVZ",
+            deprel: "compound:prt",
+            feats: {},
+          };
         // "Hast du es?" is not hasten (to hurry).
         if (lemma === "hasten" && /^hast$/iu.test(form)) lemma = "haben";
         // "Danke." and "Bitte?" are verbs or nouns only with ich or an article.

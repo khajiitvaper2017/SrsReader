@@ -13,6 +13,7 @@ self.onmessage = async (
       request.lemma,
       request.language,
       request.surface,
+      request.parts,
     );
     self.postMessage({ id, value });
   } catch (error) {

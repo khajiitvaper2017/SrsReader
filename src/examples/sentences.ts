@@ -7,6 +7,7 @@ import {
 import { db } from "@/platform/database/db";
 import type { ScanSpan } from "@/reader/scan";
 import type { ReadingContext, Vocabulary } from "@/vocabulary/model";
+import { dictionaryTagValues } from "@/dictionaries/grammar-tags";
 import { wordExamples } from "@/examples/query";
 import type { SentenceExample } from "@/examples/model";
 import { exampleFormRank, isCompleteExample } from "@/examples/matching";
@@ -158,11 +159,18 @@ export async function sourceExamples(
 
 export async function sentenceExamples(
   word: Vocabulary,
+  parts: string[] = [],
 ): Promise<SentenceExample[]> {
   const [cached, vocabulary, corpus] = await Promise.all([
     db.sentences.where("wordIds").equals(word.id).toArray(),
     db.vocabulary.where("language").equals(word.language).toArray(),
-    wordExamples(word.lemma, word.language, word.lemma, 5),
+    wordExamples(
+      word.lemma,
+      word.language,
+      word.lemma,
+      parts.length ? parts : dictionaryTagValues(word.meanings, "UPOS"),
+      5,
+    ),
   ]);
   const records = cached.filter(({ sentence }) => isCompleteExample(sentence));
   const tatoeba = corpus.examples

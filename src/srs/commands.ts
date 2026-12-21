@@ -2,6 +2,7 @@ import { readingCard } from "@/cards/storage";
 import { resolveCardEncounter } from "@/cards/encounter";
 import { cacheAudio } from "@/audio/cache";
 import { notify } from "@/background/events";
+import { importedPartValues } from "@/dictionaries/grammar";
 import { resolved } from "@/dictionaries/resolve";
 import { srsWrite } from "@/platform/locks";
 import { db } from "@/platform/database/db";
@@ -130,11 +131,16 @@ async function execute(request: Request, settings: Settings) {
     }
     case "sentenceExamples": {
       const card = request.cardId && (await db.cards.get(request.cardId));
-      const encounter =
-        card && (await db.notes.get(card.noteId))?.encounter?.context;
-      if (encounter) return sourceExamples(request.id, encounter);
+      const note = card ? await db.notes.get(card.noteId) : undefined;
+      if (note?.encounter)
+        return sourceExamples(request.id, note.encounter.context);
       const word = await db.vocabulary.get(request.id);
-      return word ? sentenceExamples(word) : [];
+      return word
+        ? sentenceExamples(
+            word,
+            importedPartValues(note?.importedPartsOfSpeech ?? []),
+          )
+        : [];
     }
     case "grade": {
       let cardId = request.cardId || request.id;

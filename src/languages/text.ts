@@ -5,6 +5,8 @@ export const folded = (text: string, language: string) =>
   normalize(text).toLocaleLowerCase(language);
 
 export const germanCapitals = /^\p{Lu}{2,}$/u;
+export const germanDirection =
+  /^(?:her|hin|r)(?:an|auf|aus|ein|über|unter|um)$/u;
 
 export const swissGermanSpelling = (text: string) => text.replaceAll("ß", "ss");
 
