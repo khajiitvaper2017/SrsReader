@@ -82,23 +82,30 @@ export async function studyOverview(settings: Settings) {
     settings.studyLanguages.map(async (language) => {
       const preferences = { ...settings, studyLanguage: language };
       const now = Date.now();
-      const counts = await dailyCounts(preferences, now);
+      const [counts, entries] = await Promise.all([
+        dailyCounts(preferences, now),
+        queueEntries(language),
+      ]);
+      const preview =
+        language === "de"
+          ? Map.groupBy(entries, (word) => word.wordId)
+          : undefined;
       const groups = studyGroups(
-        await queueEntries(language),
+        entries,
         decks.filter((deck) => deck.language === language),
       );
       async function summary(deckId?: string) {
         const scope = deckQueueScope(preferences, groups, counts, now, deckId);
-        let fresh = scope.words.filter((word) => word.card!.state === 0);
+        let fresh = scope.newWords;
         // Count what the study page shows: compounds waiting for their
         // parts leave their slots to other new cards.
-        if (language === "de")
+        if (preview && fresh.length)
           fresh = await teachCompoundPartsFirst(
             fresh,
-            Math.max(0, scope.settings.newLimit - scope.counts.introduced),
+            scope.newSlots,
             scope.settings,
             now,
-            { create: false },
+            { preview },
           );
         const queue = buildQueue(
           scope.words,

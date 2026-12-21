@@ -96,8 +96,14 @@ export function deckQueueScope(
     if (consume) for (const cap of caps) cap[kind]--;
     return true;
   }
+  const newSlots =
+    (settings.reviewLimit ?? Infinity) > counts.reviews
+      ? Math.max(0, settings.newLimit - counts.introduced)
+      : 0;
   return {
     settings,
+    newSlots,
+    newWords: newSlots ? words.filter((word) => word.card!.state === 0) : [],
     entries,
     words,
     counts,

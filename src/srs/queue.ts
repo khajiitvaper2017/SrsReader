@@ -31,11 +31,20 @@ export async function reviewQueue(
   const decks = await db.decks.where("language").equals(language).toArray();
   const selectedDecks =
     deckId && deckId !== "mined" ? deckIdsInTree(decks, deckId) : undefined;
-  const saved = await queueEntries(language, selectedDecks);
+  const [saved, daily] = await Promise.all([
+    queueEntries(language, selectedDecks),
+    dailyCounts(defaults, now),
+  ]);
   const groups = studyGroups(saved, decks);
-  const daily = await dailyCounts(defaults, now);
-  const { settings, counts, words, withinDeckLimit, deferredMined } =
-    deckQueueScope(defaults, groups, daily, now, deckId, limits);
+  const {
+    settings,
+    counts,
+    words,
+    newWords,
+    newSlots,
+    withinDeckLimit,
+    deferredMined,
+  } = deckQueueScope(defaults, groups, daily, now, deckId, limits);
   const deckOrder = new Map(
     [
       groups.mined,
@@ -53,7 +62,6 @@ export async function reviewQueue(
     queueRandom(a.id, day) - queueRandom(b.id, day) || byCreated(a, b);
   const byDeck = (a: QueueEntry, b: QueueEntry) =>
     deckOrder.get(a.id)! - deckOrder.get(b.id)!;
-  const newWords = words.filter((word) => word.card!.state === 0);
   const gatherOrder = {
     deck: (a: QueueEntry, b: QueueEntry) => byDeck(a, b) || byCreated(a, b),
     deck_random: (a: QueueEntry, b: QueueEntry) =>
@@ -63,15 +71,13 @@ export async function reviewQueue(
     random: byRandom,
   };
   let orderedNew =
-    (settings.reviewLimit ?? Infinity) > counts.reviews
-      ? settings.newGatherOrder === "frequency"
-        ? await orderNewWords(newWords, settings)
-        : newWords.sort(gatherOrder[settings.newGatherOrder])
-      : [];
-  if (language === "de")
+    settings.newGatherOrder === "frequency"
+      ? await orderNewWords(newWords, settings)
+      : newWords.sort(gatherOrder[settings.newGatherOrder]);
+  if (language === "de" && newWords.length)
     orderedNew = await teachCompoundPartsFirst(
       orderedNew,
-      Math.max(0, settings.newLimit - counts.introduced),
+      newSlots,
       settings,
       now,
       { currentCardId },

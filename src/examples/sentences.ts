@@ -161,9 +161,8 @@ export async function sentenceExamples(
   word: Vocabulary,
   parts: string[] = [],
 ): Promise<SentenceExample[]> {
-  const [cached, vocabulary, corpus] = await Promise.all([
+  const [cached, corpus] = await Promise.all([
     db.sentences.where("wordIds").equals(word.id).toArray(),
-    db.vocabulary.where("language").equals(word.language).toArray(),
     wordExamples(
       word.lemma,
       word.language,
@@ -177,16 +176,23 @@ export async function sentenceExamples(
     .filter(({ context }) => isCompleteExample(context.sentence))
     .map(({ context }) => sentenceFromContext(word.language, context, word.id));
   const forms = new Set<string>();
+  const otherIds = new Set<string>();
   for (const record of records)
     for (const { start, end, ids } of record.tokens)
       if (ids.includes(word.id)) forms.add(record.sentence.slice(start, end));
+      else for (const id of ids) otherIds.add(id);
   const lemma = folded(word.lemma, word.language);
-  const analyses = await analyzeWords(
-    [...forms].filter((form) => folded(form, word.language) !== lemma),
-    word.language,
-  );
+  const [analyses, vocabulary] = await Promise.all([
+    analyzeWords(
+      [...forms].filter((form) => folded(form, word.language) !== lemma),
+      word.language,
+    ),
+    db.vocabulary.bulkGet([...otherIds]),
+  ]);
   const known = new Set(
-    vocabulary.filter((entry) => entry.known).map((entry) => entry.id),
+    vocabulary.flatMap((entry) =>
+      entry?.known && entry.language === word.language ? [entry.id] : [],
+    ),
   );
   const segmenter = new Intl.Segmenter(word.language, { granularity: "word" });
   const pools = [records, tatoeba].map((records, source) =>

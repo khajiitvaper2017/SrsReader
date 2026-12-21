@@ -1,4 +1,4 @@
-import Dexie from "dexie";
+import Dexie, { type Collection } from "dexie";
 import { browser } from "wxt/browser";
 import type { Card } from "@/cards/model";
 import { noteHeadword } from "@/cards/storage";
@@ -37,36 +37,43 @@ async function metadataStamp(language: string) {
   ]);
 }
 
+// IndexedDB can return a whole range in one request. Stream larger
+// collections to avoid keeping every definition and note HTML in memory.
+async function readRange<T>(
+  rows: Collection<T, string>,
+  visit: (row: T) => void,
+) {
+  if ((await rows.count()) > 10000) return rows.each(visit);
+  for (const row of await rows.toArray()) visit(row);
+}
+
 async function readRows(language: string): Promise<MetadataRows> {
   const words = new Map<string, QueueWord>();
-  await db.vocabulary
-    .where("language")
-    .equals(language)
-    .each(({ id, lemma, reading, known }) => {
+  await readRange(
+    db.vocabulary.where("language").equals(language),
+    ({ id, lemma, reading, known }) => {
       words.set(id, { lemma, reading, known });
-    });
+    },
+  );
   const types = new Map(
     (await db.noteTypes.toArray()).map((type) => [type.id, type]),
   );
   const notes: MetadataRows["notes"] = [];
-  await db.notes
-    .where("language")
-    .equals(language)
-    .each((note) => {
-      const type = types.get(note.noteTypeId);
-      if (!type) return;
-      const saved = note.wordId && words.get(note.wordId);
-      notes.push([
-        note.id,
-        saved
-          ? { ...saved, wordId: note.wordId }
-          : {
-              wordId: note.wordId,
-              ...noteHeadword(note, type),
-              known: false,
-            },
-      ]);
-    });
+  await readRange(db.notes.where("language").equals(language), (note) => {
+    const type = types.get(note.noteTypeId);
+    if (!type) return;
+    const saved = note.wordId && words.get(note.wordId);
+    notes.push([
+      note.id,
+      saved
+        ? { ...saved, wordId: note.wordId }
+        : {
+            wordId: note.wordId,
+            ...noteHeadword(note, type),
+            known: false,
+          },
+    ]);
+  });
   return {
     notes,
     total: words.size,
@@ -142,7 +149,9 @@ export async function queueEntries(language: string, deckIds?: string[]) {
   const [{ notes }, cards] = await Promise.all([
     queueMetadata(language),
     deckIds
-      ? db.cards.where("deckId").anyOf(deckIds).toArray()
+      ? Promise.all(
+          deckIds.map((id) => db.cards.where("deckId").equals(id).toArray()),
+        ).then((groups) => groups.flat())
       : db.cards.where("language").equals(language).toArray(),
   ]);
   return cards.flatMap((card) => {

@@ -3,11 +3,14 @@ import { browser } from "wxt/browser";
 import { cacheAudio } from "@/audio/cache";
 import { notify } from "@/background/events";
 import { getWordCards } from "@/cards/storage";
-import type { Card } from "@/cards/model";
+import { displayedWords } from "@/dictionaries/display";
 import { germanCompoundEtymology } from "@/dictionaries/etymology";
 import { wordFrequencyRanks } from "@/dictionaries/frequency";
 import type { LookupWord } from "@/dictionaries/model";
-import { lookup } from "@/dictionaries/resolve";
+import { lookupMany } from "@/dictionaries/lookup";
+import { listDictionaries } from "@/dictionaries/storage";
+import { normalize } from "@/languages/text";
+import type { Vocabulary } from "@/vocabulary/model";
 import { srsWrite } from "@/platform/locks";
 import { db } from "@/platform/database/db";
 import type { Settings } from "@/settings/model";
@@ -33,48 +36,77 @@ Dexie.on("storagemutated", (changes) => {
     partsCache.clear();
 });
 
-async function findTeachableParts(lemma: string, settings: Settings) {
-  settings = { ...settings, studyLanguage: "de" };
-  const word = (await lookup(lemma, settings)).words.find(
-    (word) => word.lemma === lemma && word.meanings.length,
-  );
-  const named = word && germanCompoundEtymology(word.meanings, lemma);
-  if (!word || !named) return [];
-  const parts: LookupWord[] = [];
-  for (const { term, affix } of named) {
-    // Prefixes and suffixes are not taught as words.
-    if (affix) continue;
-    const words = (await lookup(term, settings)).words.filter(
-      (word) => word.meanings.length,
-    );
-    const part =
-      words.find((word) => word.lemma === term) ??
-      words.find(
-        (word) =>
-          word.lemma.toLocaleLowerCase("de") === term.toLocaleLowerCase("de"),
-      );
-    if (part && part.id !== word.id && !parts.some(({ id }) => id === part.id))
-      parts.push(part);
+// Resolve just the headwords and their etymologies for a window of new cards.
+async function findTeachableParts(lemmas: string[], settings: Settings) {
+  const dictionaries = await listDictionaries(settings);
+  const vocabulary = new Map<string, Vocabulary>();
+  async function headwords(terms: string[]) {
+    const matches = await lookupMany(terms, "de", true, true, undefined, {
+      vocabulary,
+    });
+    return (term: string) =>
+      displayedWords(
+        matches.get(normalize(term))?.words ?? [],
+        settings,
+        dictionaries,
+        [term],
+        vocabulary,
+      ).filter((word) => word.meanings.length);
   }
-  if (!parts.length) return [];
-  const ranks = await wordFrequencyRanks([word, ...parts], settings);
-  const own = ranks.get(word.id) ?? Infinity;
-  return parts.filter((part) => {
-    if (own === Infinity) return true;
-    const rank = ranks.get(part.id) ?? Infinity;
-    return rank <= Math.max(own, 1) * rarerLimit;
+
+  const words = await headwords(lemmas);
+  const compounds = lemmas.flatMap((lemma) => {
+    const word = words(lemma).find((word) => word.lemma === lemma);
+    const names =
+      word &&
+      germanCompoundEtymology(word.meanings, lemma)
+        ?.filter((part) => !part.affix)
+        .map((part) => part.term);
+    return word && names?.length ? [{ word, names }] : [];
   });
+  if (!compounds.length) return new Map<string, LookupWord[]>();
+  const candidates = await headwords(compounds.flatMap(({ names }) => names));
+  const resolved = compounds.map(({ word, names }) => {
+    const parts = new Map<string, LookupWord>();
+    for (const term of names) {
+      const matches = candidates(term);
+      const part =
+        matches.find((word) => word.lemma === term) ??
+        matches.find(
+          (word) =>
+            word.lemma.toLocaleLowerCase("de") === term.toLocaleLowerCase("de"),
+        );
+      if (part && part.id !== word.id) parts.set(part.id, part);
+    }
+    return { word, parts: [...parts.values()] };
+  });
+  const ranks = await wordFrequencyRanks(
+    resolved.flatMap(({ word, parts }) => [word, ...parts]),
+    settings,
+  );
+  return new Map(
+    resolved.map(({ word, parts }) => {
+      const limit = Math.max(ranks.get(word.id) ?? Infinity, 1) * rarerLimit;
+      return [
+        word.lemma,
+        parts.filter((part) => (ranks.get(part.id) ?? Infinity) <= limit),
+      ];
+    }),
+  );
 }
 
-/**
- * Whole words a German word is built from according to its etymology, worth
- * learning before it: not prefixes or suffixes, and not parts much rarer
- * than the word itself.
- */
-function teachableParts(lemma: string, settings: Settings) {
-  let found = partsCache.get(lemma);
-  if (!found) {
-    found = findTeachableParts(lemma, settings);
+function teachableParts(
+  lemma: string,
+  settings: Settings,
+  batch?: () => string[],
+) {
+  const cached = partsCache.get(lemma);
+  if (cached) return cached;
+  const lemmas = new Set(batch?.()).add(lemma);
+  const missing = [...lemmas].filter((term) => !partsCache.has(term));
+  const pending = findTeachableParts(missing, settings);
+  for (const lemma of missing) {
+    const found = pending.then((parts) => parts.get(lemma) ?? []);
     partsCache.set(lemma, found);
     void found.catch(() => {
       if (partsCache.get(lemma) === found) partsCache.delete(lemma);
@@ -82,26 +114,39 @@ function teachableParts(lemma: string, settings: Settings) {
     if (partsCache.size > 2000)
       partsCache.delete(partsCache.keys().next().value!);
   }
-  return found;
+  return partsCache.get(lemma)!;
 }
 
-/**
- * The part's card, adding it to the Mined deck when the word has none and
- * `create` is set. A word marked known needs no card and never holds a
- * compound back.
- */
-async function partCard(part: LookupWord, buriedUntil?: number, create = true) {
+type Preview = Map<QueueEntry["wordId"], QueueEntry[]>;
+
+// The deck list already has every card. Only a live review can add missing parts.
+async function partCard(
+  part: LookupWord,
+  buriedUntil?: number,
+  preview?: Preview,
+) {
+  // Multiple cards need the same note ordering as getWordCards.
+  const entries = preview?.get(part.id);
+  if (preview && !entries) return;
+  if (entries?.length === 1) return entries[0];
   const [existing, word] = await Promise.all([
     getWordCards(part.id),
     db.vocabulary.get(part.id),
   ]);
   if (word?.known) return;
+  const fields = {
+    wordId: part.id,
+    lemma: part.lemma,
+    reading: part.reading,
+    known: false,
+  };
   if (existing.length)
-    return (
+    return queueEntry(
       existing.find((card) => card.schedule && card.schedule.state !== 0) ??
-      existing[0]!
+        existing[0]!,
+      fields,
     );
-  if (!create) return null;
+  if (preview) return;
   const card = await srsWrite(async () => {
     const saved = await mine(await snapshot(part), undefined, "review");
     const card = await db.cards.get(saved.linkedCards[0]?.id ?? "");
@@ -113,54 +158,47 @@ async function partCard(part: LookupWord, buriedUntil?: number, create = true) {
   });
   cacheAudio(part);
   await notify(part.id);
-  return card;
+  return card && queueEntry(card, fields);
 }
 
 /** Whether a card was first answered before the study day that starts here. */
-async function introducedBefore(card: Card, start: number) {
-  const schedule = card.schedule;
+async function introducedBefore(entry: QueueEntry, start: number) {
+  const schedule = entry.card;
   // Known and suspended words never hold a compound back.
-  if (!schedule || card.suspended) return true;
+  if (entry.known || !schedule || entry.suspended) return true;
   if (schedule.state === 0) return false;
   if (schedule.lastReviewAt !== null && schedule.lastReviewAt < start)
     return true;
   return !!(await db.reviews
     .where("[cardId+time]")
-    .between([card.id, Dexie.minKey], [card.id, start], true, false)
+    .between([entry.id, Dexie.minKey], [entry.id, start], true, false)
     .filter((review) => review.active)
     .first());
 }
 
 /** Whether a compound waits for its parts, and its parts ready to show now. */
 async function compoundTeaching(
-  compound: QueueEntry,
+  candidates: LookupWord[],
   settings: Settings,
   now: number,
   start: number,
-  create: boolean,
+  preview?: Preview,
 ): Promise<{ held: boolean; parts: QueueEntry[] }> {
   let held = false;
   const parts: QueueEntry[] = [];
-  for (const part of await teachableParts(compound.lemma, settings)) {
-    const card = await partCard(part, undefined, create);
-    // Without `create`, a missing part stands in for the compound, which
+  for (const part of candidates) {
+    const entry = await partCard(part, undefined, preview);
+    // In a preview, a missing part stands in for the compound, which
     // keeps its place: the part it becomes takes one new-card slot as well.
-    if (!card || (await introducedBefore(card, start))) continue;
+    if (!entry || (await introducedBefore(entry, start))) continue;
     held = true;
     // A part mined today waits for the next study day like any mined card.
     if (
-      card.schedule?.state === 0 &&
-      (card.buriedUntil ?? 0) <= now &&
-      !minedCardDeferredUntil(card.minedAt, settings, now)
+      entry.card?.state === 0 &&
+      (entry.buriedUntil ?? 0) <= now &&
+      !minedCardDeferredUntil(entry.minedAt, settings, now)
     )
-      parts.push(
-        queueEntry(card, {
-          wordId: part.id,
-          lemma: part.lemma,
-          reading: part.reading,
-          known: false,
-        }),
-      );
+      parts.push(entry);
   }
   return { held, parts };
 }
@@ -174,8 +212,7 @@ async function compoundTeaching(
  * and learn-ahead see only cards it can show. Walks the new cards in order
  * until `wanted` are kept; later ones are returned unchecked.
  *
- * With `create`, parts without a card are added to the Mined deck. Without
- * it nothing is written, for counts such as the deck list.
+ * Pass the language's entries for a read-only preview of deck counts.
  */
 export async function teachCompoundPartsFirst(
   orderedNew: QueueEntry[],
@@ -184,8 +221,8 @@ export async function teachCompoundPartsFirst(
   now: number,
   {
     currentCardId,
-    create = true,
-  }: { currentCardId?: string; create?: boolean } = {},
+    preview,
+  }: { currentCardId?: string; preview?: Preview } = {},
 ) {
   const start = dayStart(
     studyDay(now, settings.rolloverHour),
@@ -197,10 +234,22 @@ export async function teachCompoundPartsFirst(
   for (; index < orderedNew.length && kept.length < wanted; index++) {
     const word = orderedNew[index]!;
     if (placed.has(word.id)) continue;
-    const teaching =
-      word.id === currentCardId
-        ? undefined
-        : await compoundTeaching(word, settings, now, start, create);
+    let teaching;
+    if (word.id !== currentCardId) {
+      const candidates = await teachableParts(word.lemma, settings, () =>
+        orderedNew
+          .slice(index, index + Math.min(64, wanted - kept.length))
+          .map((entry) => entry.lemma),
+      );
+      if (candidates.length)
+        teaching = await compoundTeaching(
+          candidates,
+          settings,
+          now,
+          start,
+          preview,
+        );
+    }
     if (!teaching?.held) {
       kept.push(word);
       placed.add(word.id);
