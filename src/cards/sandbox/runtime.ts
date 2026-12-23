@@ -344,7 +344,10 @@ export function cardRuntime(config: RuntimeConfig) {
     }
   };
   const originalPlay = HTMLMediaElement.prototype.play;
+  const backgroundVideo = ".srs-image video[muted][loop]";
   HTMLMediaElement.prototype.play = function () {
+    if (this.muted && this.matches(backgroundVideo))
+      return originalPlay.call(this);
     send("audioStarted", null);
     document
       .querySelectorAll<HTMLMediaElement>("audio,video")
@@ -362,7 +365,9 @@ export function cardRuntime(config: RuntimeConfig) {
       return;
     document
       .querySelectorAll<HTMLMediaElement>("audio,video")
-      .forEach((media) => media.pause());
+      .forEach((media) => {
+        if (!media.muted || !media.matches(backgroundVideo)) media.pause();
+      });
     if ("speechSynthesis" in window) speechSynthesis.cancel();
   });
   function height() {
@@ -399,7 +404,17 @@ export function cardRuntime(config: RuntimeConfig) {
       document.body.classList.toggle("mobile", mobile.matches);
     applyMobile();
     mobile.addEventListener("change", applyMobile);
-    new ResizeObserver(height).observe(document.body);
+    const sizes = new ResizeObserver(height);
+    sizes.observe(document.body);
+    // The absolute background can outgrow a short question as metadata loads.
+    const background = document.querySelector(".srs-image");
+    if (background) sizes.observe(background);
+    document
+      .querySelectorAll<HTMLVideoElement>(backgroundVideo)
+      .forEach((video) => {
+        video.muted = true;
+        void video.play().catch(() => {});
+      });
     height();
     document
       .querySelectorAll<HTMLInputElement>("[data-srs-type]")
@@ -461,24 +476,20 @@ export function cardRuntime(config: RuntimeConfig) {
               }
             : null,
         );
-        return !!rect;
       };
       document.addEventListener("selectionchange", () => {
         clearTimeout(selectionTimer);
         selectionTimer = setTimeout(reportSelection, 140);
       });
-      document.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
+      const hideSelectionMenu = () => {
         clearTimeout(selectionTimer);
         send("selection", null);
+      };
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") hideSelectionMenu();
       });
-      document.addEventListener("contextmenu", (event) => {
-        if (!event.isTrusted || event.defaultPrevented) return;
-        if (reportSelection()) {
-          clearTimeout(selectionTimer);
-          event.preventDefault();
-        }
-      });
+      // Leave the selection intact for the browser's Copy, Search and other actions.
+      document.addEventListener("contextmenu", hideSelectionMenu);
     } else document.addEventListener("dblclick", lookup);
     document.addEventListener("click", (event) => {
       const target = (event.target as Element).closest<HTMLElement>(

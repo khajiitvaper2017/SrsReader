@@ -36,3 +36,13 @@
   opacity: 0.5;
   cursor: default;
 }
+
+/* Reader note types can carry the original, text-height mask in stored CSS. */
+.card > .srs-image {
+  bottom: auto;
+  mask-image: none;
+}
+
+.card > .srs-image ~ hr#answer {
+  border: 0;
+}

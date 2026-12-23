@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useElementSize } from "@mantine/hooks";
 import { browser } from "wxt/browser";
 import { lookupClient } from "@/lookup/client";
 import { escapeHtml } from "@/cards/snapshot";
@@ -246,11 +247,19 @@ export function ReviewPage({
           translationContext?.customTranslations?.[settings.nativeLanguage]
         ? initialTranslation
         : "";
+  const { ref: headerRef, height: headerHeight } = useElementSize();
+  const image = queue?.document?.noteType.bindings.image;
+  const hasBackground = !!(
+    queue?.document?.noteType.id.startsWith("reader:") &&
+    image !== undefined &&
+    queue.document.note.fields[image]
+  );
   const viewerDocument = useMemo(() => {
-    if (!word || !queue!.document!.noteType.id.startsWith("reader:"))
-      return queue?.document;
-    const fields = [...queue!.document!.note.fields];
-    const bindings = queue!.document!.noteType.bindings;
+    const document = queue?.document;
+    if (!word || !document?.noteType.id.startsWith("reader:")) return document;
+    const { note, noteType, study } = document;
+    const fields = [...note.fields];
+    const bindings = noteType.bindings;
     if (context && bindings.sentence !== undefined) {
       const { sentence, surface, start, end } = context;
       fields[bindings.sentence] = surface
@@ -262,17 +271,25 @@ export function ReviewPage({
     // The header plays this sentence's recording next to the word audio.
     if (context && bindings.sentenceAudio !== undefined)
       fields[bindings.sentenceAudio] = "";
-    const { note, study } = queue!.document!;
     return {
-      ...queue!.document!,
+      ...document,
       note: { ...note, fields },
+      // Only inset the text. The picture extends behind the review toolbar.
+      noteType: hasBackground
+        ? {
+            ...noteType,
+            css:
+              noteType.css +
+              `body.card{padding-top:calc(${headerHeight}px + var(--mantine-spacing-md,1rem))}`,
+          }
+        : noteType,
       // The grammar label describes the card's own sentence only.
       study:
         study && note.encounter && context !== note.encounter.context
           ? { ...study, grammar: undefined }
           : study,
     };
-  }, [queue?.document, context, translationText]);
+  }, [queue?.document, context, translationText, hasBackground, headerHeight]);
   const sentenceRecording =
     context && revealed ? sentenceAudio?.media?.blob : undefined;
   async function useSelectedAnswer(text: string) {
@@ -567,14 +584,19 @@ export function ReviewPage({
                 h="100%"
                 type="auto"
                 scrollbars="y"
-                offsetScrollbars="y"
+                offsetScrollbars={hasBackground ? false : "y"}
                 overscrollBehavior="contain"
                 onScrollPositionChange={() => setSelection(undefined)}
                 viewportProps={{ tabIndex: 0 }}
                 styles={{ content: { minHeight: "100%" } }}
               >
-                <Stack gap="xs">
+                <Stack gap="xs" pos="relative">
                   <Group
+                    ref={headerRef}
+                    pos={hasBackground ? "absolute" : undefined}
+                    top={0}
+                    w="100%"
+                    style={{ zIndex: 1 }}
                     data-review-card-header
                     data-srs-reader
                     px="md"
