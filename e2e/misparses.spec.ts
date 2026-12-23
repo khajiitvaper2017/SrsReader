@@ -22,6 +22,7 @@ import { phraseMatchesPartOfSpeech } from "../src/reader/phrase-matching";
 import {
   periodEndsSentence,
   takesAbbreviationPeriod,
+  uncertainAbbreviation,
 } from "../src/reader/dotted-terms";
 import { ankiFieldText } from "../src/anki/field-text";
 import { germanNounField, nounArticle } from "../src/cards/noun-article";
@@ -372,6 +373,20 @@ test("a noun ending a parsed sentence is not read as an abbreviation", () => {
   });
   const final = periodEndsSentence(text, end);
   expect(final).toBe(true);
+  expect(uncertainAbbreviation("Mrs. Robinson", 0, 4, true)).toBe(true);
+  expect(uncertainAbbreviation("Hi.\u2029Sch.\u2029Ok.", 4, 8, true)).toBe(
+    true,
+  );
+  expect(uncertainAbbreviation("Haus Nr. 5", 5, 8, true)).toBe(false);
+  expect(
+    takesAbbreviationPeriod(
+      "Sam",
+      periodEndsSentence("Sam... was ist los?", 3),
+      [word("Sam")],
+      [word("Samland", ["abbreviation"])],
+      "de",
+    ),
+  ).toBe(false);
   expect(
     takesAbbreviationPeriod(
       "Musik",
@@ -1370,6 +1385,170 @@ function offlineGerman(text: string, matches: Map<string, LookupResult>) {
   return words;
 }
 
+test("German dialogue openings use the dictionary reading that fits the reply", () => {
+  for (const [text, lemma, tags, form = ""] of [
+    ["Ist alles in Ordnung?", "sein", "v"],
+    ["Ich...", "ich", "pron"],
+    ["Wie?", "wie", "adv"],
+    ["Nein?", "nein", "intj"],
+    ["Falls sie noch lebt", "falls", "conj"],
+    ["Jetzt gehst du.", "jetzt", "adv"],
+    ["Gute Frage.", "gut", "adj", "positive weak"],
+    ["Warte mal.", "warten", "v", "singular present subjunctive-i"],
+    ["Mach schon.", "machen", "v", "2. Person Singular Imperativ"],
+    ["Macht euch bereit.", "machen", "v", "third-person singular present"],
+    ["Weiß nicht.", "wissen", "v", "first/third-person singular present"],
+  ] as const) {
+    const opening = text.match(/^\p{L}+/u)![0];
+    const base = { ...germanWord(lemma, tags), forms: [form] };
+    const matches = new Map([
+      [opening, { words: [germanWord(opening, "n")], unresolved: [] }],
+      [opening.toLowerCase(), { words: [base], unresolved: [] }],
+    ]);
+    expect(
+      offlineGerman(text, matches)[0]?.hint?.occurrence.local?.lemma,
+      text,
+    ).toBe(lemma);
+  }
+});
+
+test("German dialogue distinguishes possessives, imperatives and contractions", () => {
+  const matches = new Map<string, LookupResult>();
+  function add(form: string, ...words: LookupResult["words"]) {
+    matches.set(form, { words, unresolved: [] });
+  }
+  add("Meine", germanWord("Meine", "Vorn Neut S"));
+  add("meine", germanWord("mein", "det"), {
+    ...germanWord("meinen", "v"),
+    forms: ["singular present indicative"],
+  });
+  add("meinen", germanWord("mein", "det"), germanWord("meinen", "v"));
+  add("ihre", germanWord("ihr", "det"), germanWord("es", "pron"));
+  add("lass", germanWord("lass", "adj"), {
+    ...germanWord("lassen", "v"),
+    forms: [
+      "variant",
+      "first/third-person singular present active subjunctive-i",
+    ],
+  });
+  add("recht", germanWord("recht", "adj adv"), {
+    ...germanWord("rechen", "v"),
+    forms: [
+      "variant",
+      "first/third-person singular present active subjunctive-i",
+      "first/third-person plural past active subjunctive-ii",
+    ],
+  });
+  add("erwähnt", germanWord("erwähnt", "adj"), {
+    ...germanWord("erwähnen", "v"),
+    forms: ["variant", "second-person plural present active subjunctive-i"],
+  });
+  add("Krieg", germanWord("Krieg", "n masc"));
+  add("krieg", {
+    ...germanWord("kriegen", "v"),
+    forms: ["2. Person Singular Imperativ Präsens Aktiv"],
+  });
+  add(
+    "weiß",
+    germanWord("weiß", "adj"),
+    { ...germanWord("weißen", "v"), forms: ["2. Person Singular Imperativ"] },
+    {
+      ...germanWord("wissen", "v"),
+      forms: ["first/third-person singular present active indicative"],
+    },
+  );
+  add(
+    "tut",
+    { ...germanWord("Kaschgaisch", "n"), forms: ["abbreviation"] },
+    {
+      ...germanWord("tun", "v"),
+      forms: ["third-person singular present active indicative"],
+    },
+  );
+  add("liebe", germanWord("lieb", "adj"), germanWord("lieben", "v"));
+  add(
+    "wisst",
+    {
+      ...germanWord("weiterwissen", "v"),
+      forms: ["second-person plural present active indicative main-clause"],
+    },
+    {
+      ...germanWord("wissen", "v"),
+      forms: ["second-person plural present active subjunctive-i"],
+    },
+  );
+  add(
+    "geht",
+    { ...germanWord("gehts", "ums"), forms: ["alternative"] },
+    {
+      ...germanWord("gehen", "v"),
+      forms: ["third-person singular present active indicative"],
+    },
+  );
+  add("Verstanden", {
+    ...germanWord("Verstand", "n"),
+    forms: ["dative plural definite"],
+  });
+  add("verstanden", {
+    ...germanWord("verstehen", "v"),
+    forms: ["first/third-person plural past active indicative"],
+  });
+  const hint = (text: string, i: number) =>
+    offlineGerman(text, matches)[i]?.hint?.occurrence.local?.lemma;
+  expect(hint("Meine Mutter.", 0)).toBe("mein");
+  expect(hint("Wenn ich meine Mutter sehe.", 2)).toBe("mein");
+  expect(hint("Ich meine, es reicht.", 1)).toBe("meinen");
+  expect(hint("Was meinen Sie?", 1)).toBe("meinen");
+  expect(hint("Ich brauche Ihre Hilfe.", 2)).toBe("ihr");
+  expect(hint("Lass mich raten.", 0)).toBe("lassen");
+  expect(hint("Jetzt lass mich in Ruhe!", 1)).toBe("lassen");
+  expect(hint("Es geht mir gut.", 1)).toBe("gehen");
+  expect(hint("Verstanden?", 0)).toBe("verstehen");
+  expect(hint("Hab ich recht?", 2)).toBeUndefined();
+  expect(hint("Ganz recht.", 1)).toBeUndefined();
+  expect(hint("Er hat euch nie erwähnt.", 4)).toBe("erwähnen");
+  expect(hint("Krieg.", 0)).toBeUndefined();
+  expect(hint("Weiß sie davon?", 0)).toBe("wissen");
+  expect(hint("Er tut mir leid.", 1)).toBe("tun");
+  expect(hint("Ich liebe Kinder.", 1)).toBe("lieben");
+  expect(hint("Ihr wisst das schon.", 1)).toBe("wissen");
+});
+
+test("German plural nouns and participles keep competing names and finite verbs in context", () => {
+  const matches = new Map<string, LookupResult>([
+    [
+      "Geister",
+      {
+        words: [
+          germanWord("Geister", "name fem masc prop-n surn"),
+          { ...germanWord("Geist", "n masc"), forms: ["nominative plural"] },
+        ],
+        unresolved: [],
+      },
+    ],
+    [
+      "gehört",
+      {
+        words: [
+          {
+            ...germanWord("gehören", "v"),
+            forms: ["third-person singular present active indicative"],
+          },
+          { ...germanWord("hören", "v"), forms: ["variant"] },
+        ],
+        unresolved: [],
+      },
+    ],
+  ]);
+  const last = (text: string) =>
+    offlineGerman(text, matches).at(-1)?.hint?.occurrence.local?.lemma;
+  expect(last("Ich sehe Geister.")).toBe("Geist");
+  expect(last("Herr Geister.")).toBeUndefined();
+  expect(last("Ich habe etwas gehört.")).toBe("hören");
+  expect(last("Das hat mir gehört.")).toBeUndefined();
+  expect(last("Wem das gehört?")).toBeUndefined();
+});
+
 test("capitalized German forms keep lowercase inflections and standalone pronouns", () => {
   const auxiliary = "_\tAUX\tVAFIN\tVerbForm=Fin";
   const name = "Vorn Neut S";
@@ -1996,6 +2175,166 @@ test("German offline parsing distinguishes besuchte er from die besuchte Stadt",
     offlineGerman(text, matches)[1]?.hint?.occurrence.local?.lemma;
   expect(target("Dann besuchte er Berlin.")).toBe("besuchen");
   expect(target("Die besuchte Stadt.")).toBe("besucht");
+});
+
+test("German subtitle participles prefer verbs with a shared or following auxiliary", () => {
+  for (const [text, form, lemma, label, tags] of [
+    [
+      "Chris ist im See gestorben.",
+      "gestorben",
+      "sterben",
+      "Partizip Perfekt",
+      "v vi strong",
+    ],
+    [
+      "Du wärst beinahe gestorben.",
+      "gestorben",
+      "sterben",
+      "Partizip Perfekt",
+      "v vi strong",
+    ],
+    ["Was ist passiert?", "passiert", "passieren", "present", "v weak"],
+    ["Was passiert hier?", "passiert", "passieren", "present", "v weak"],
+    [
+      "Er ist durchlässig geworden.",
+      "geworden",
+      "werden",
+      "past participle",
+      "v irreg",
+    ],
+    [
+      "Haben Sie und Bill Peter getötet?",
+      "getötet",
+      "töten",
+      "active infinitive extended",
+      "v vt weak",
+    ],
+    [
+      "Das Auto wurde gestohlen.",
+      "gestohlen",
+      "stehlen",
+      "active infinitive irregular extended",
+      "v strong",
+    ],
+    [
+      "Wir haben gesucht und nichts gefunden.",
+      "gefunden",
+      "finden",
+      "active infinitive extended",
+      "v strong",
+    ],
+    [
+      "Die, die du verloren hast.",
+      "verloren",
+      "verlieren",
+      "first/third-person plural past active indicative",
+      "v strong",
+    ],
+    [
+      "Wenn du dich versteckt hast.",
+      "versteckt",
+      "verstecken",
+      "third-person singular present active indicative",
+      "v weak",
+    ],
+  ] as const) {
+    const matches = new Map<string, LookupResult>([
+      [
+        form,
+        {
+          words: [
+            germanWord(form, "adj"),
+            { ...germanWord(lemma, tags), forms: [label] },
+          ],
+          unresolved: [],
+        },
+      ],
+    ]);
+    const token = offlineGerman(text, matches).find(
+      (word) => word.term === form,
+    );
+    expect(token?.hint?.occurrence.local?.lemma, text).toBe(lemma);
+  }
+});
+
+test("German auxiliary choice distinguishes fallen and gefallen and keeps modern fangen", () => {
+  const matches = new Map<string, LookupResult>([
+    [
+      "gefallen",
+      {
+        words: [
+          germanWord("gefallen", "v vi strong"),
+          {
+            ...germanWord("fallen", "v vi strong"),
+            forms: ["Partizip Perfekt"],
+          },
+        ],
+        unresolved: [],
+      },
+    ],
+    [
+      "gefangen",
+      {
+        words: [
+          germanWord("gefangen", "adj"),
+          {
+            ...germanWord("fangen", "v strong"),
+            forms: ["active infinitive extended"],
+          },
+          { ...germanWord("fahen", "v dated"), forms: ["past participle"] },
+        ],
+        unresolved: [],
+      },
+    ],
+  ]);
+  const last = (text: string) =>
+    offlineGerman(text, matches).at(-1)?.hint?.occurrence.local?.lemma;
+  expect(last("Ihre Predigt hat mir sehr gefallen.")).toBe("gefallen");
+  expect(last("Sie ist doch von einem Haus gefallen.")).toBe("fallen");
+  expect(last("Wir haben ihn gefangen.")).toBe("fangen");
+});
+
+test("German prepositions and changes of state resist competing verb readings", () => {
+  const matches = new Map<string, LookupResult>();
+  matches.set("laut", {
+    words: [
+      germanWord("laut", "adj prep"),
+      {
+        ...germanWord("lauten", "v"),
+        forms: [
+          "variant",
+          "first/third-person singular present active subjunctive-i",
+        ],
+      },
+    ],
+    unresolved: [],
+  });
+  matches.set("Laut", { words: [germanWord("Laut", "n")], unresolved: [] });
+  matches.set("spielen", {
+    words: [germanWord("spielen", "v")],
+    unresolved: [],
+  });
+  matches.set("verrückt", {
+    words: [
+      germanWord("verrückt", "adj"),
+      {
+        ...germanWord("verrücken", "v"),
+        forms: ["third-person singular present active indicative"],
+      },
+    ],
+    unresolved: [],
+  });
+  const lemmas = (text: string) =>
+    offlineGerman(text, matches).map(
+      (word) => word.hint?.occurrence.local?.lemma ?? word.term,
+    );
+  expect(lemmas("Laut unserer Akten.")[0]).toBe("laut");
+  expect(lemmas("Nicht laut unserem Chef.")[1]).toBe("laut");
+  expect(lemmas("Ein halbes Dorf wurde verrückt.").at(-1)).toBe("verrückt");
+  expect(lemmas("Sie haben Angst und spielen jetzt verrückt.").at(-1)).toBe(
+    "verrückt",
+  );
+  expect(lemmas("Ich habe ihn verrückt.").at(-1)).toBe("verrücken");
 });
 
 test("German offline parsing separates ist verschwunden from ist geschlossen", () => {

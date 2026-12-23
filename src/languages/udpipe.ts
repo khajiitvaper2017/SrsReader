@@ -450,7 +450,7 @@ async function correctGermanWordClasses(
       const next = tokens[i + 1];
       if (token === first && token.upos === "NOUN" && next) {
         const pos = next.feats.VerbForm ?? next.upos;
-        if (/^[,.!…]/u.test(next.form)) candidates.set(token, "PUNCT");
+        if (/^[,.!?…]/u.test(next.form)) candidates.set(token, "PUNCT");
         else if (/^(?:Part|Inf|ADP|ADV)$/u.test(pos))
           candidates.set(token, pos);
       }

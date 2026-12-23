@@ -1,7 +1,9 @@
 import {
   adjective,
   article,
+  commandVerb,
   determiner,
+  directVerb,
   finiteVerb,
   inflectedNoun,
   strongPast,
@@ -23,6 +25,7 @@ import {
 import {
   folded,
   germanCapitals,
+  germanDeclensionBase,
   germanDirection,
   normalize,
 } from "@/languages/text";
@@ -150,33 +153,78 @@ export function germanLiteralNounPhrase(phrase: string, tail: string) {
 }
 
 const auxiliaryForm =
-  /^(?:habe|hast|hat|haben|habt|h[aä]tte(?:st|n|t)?|werde|wirst|wird|werden|werdet|wurde(?:st|n|t)?)$/iu;
-const copula = /^(?:bin|bist|ist|sind|seid|war(?:st|en|t)?)$/iu;
+  /^(?:habe?|hast|hat|haben|habt|h[aä]tte(?:st|n|t)?|werde|wirst|wird|werden|werdet|wurde(?:st|n|t)?)$/iu;
+const copula =
+  /^(?:bin|bist|ist|sind|sei(?:d|en|st|et)?|w[aä]r(?:e|e?st|en|e?t)?)$/iu;
 
-function participle(form: string, entries: LookupWord[], auxiliary: string) {
-  if (entries[0]!.forms.some((f) => f.includes("comparative"))) return;
-  // Some dictionaries label participles "extended infinitive". Only
-  // use direct links, never a chain via a variant (getroffen → triefen).
-  const base = entries.find(
-    (w) => w.forms.includes("past participle") && verb(w),
-  );
+function participle(
+  form: string,
+  entries: LookupWord[],
+  auxiliary: string,
+  previous = "",
+) {
+  const first = entries[0]!;
+  if (first.forms.some((f) => f.includes("comparative"))) return;
+  const withSein = copula.test(auxiliary);
+  // "ist gefallen" comes from fallen, "hat mir gefallen" from gefallen.
+  if (!withSein && form === "gefallen" && first.lemma === form && verb(first))
+    return first;
+  // "wurde verrückt" describes a change of state.
   if (
-    !base &&
-    /^ge.+(?:t|en)$/u.test(form) &&
-    (!copula.test(auxiliary) || verb(entries[0]!))
+    first.lemma === form &&
+    /^(?:bekannt|gerecht|verrückt)$/u.test(form) &&
+    /^(?:werd|wird|wurd)/iu.test(auxiliary)
+  )
+    return first;
+  // Only follow direct links, never a chain via a variant (getroffen → triefen)
+  // or a dated alternative (gefangen → fahen).
+  const current = (w: LookupWord) =>
+    verb(w) &&
+    !w.meanings.some((m) =>
+      /\b(?:veraltet|obsolete|arch|dated)\b/iu.test(m.tags),
+    );
+  const base = entries.find(
+    (w) =>
+      w.forms.length === 1 &&
+      /^(?:past participle|Partizip Perfekt)$/u.test(w.forms[0]!) &&
+      current(w),
+  );
+  if (base) {
+    if (!withSein || base.lemma === "werden") return base;
+    // "ist verschwunden" describes an event, "ist geschlossen" a state.
+    const tags = base.meanings
+      .flatMap(meaningTags)
+      .map((tag) => tag.toLowerCase());
+    return tags.includes("vi") && !tags.includes("vt") ? base : undefined;
+  }
+  if (
+    /(?:t|en)$/u.test(form) &&
+    (form.startsWith("ge") ||
+      (first.lemma === form &&
+        dictionaryTagValues(first.meanings, "UPOS").includes("ADJ"))) &&
+    (!withSein || verb(first))
   ) {
     const stem = form.slice(2, -1).replace(/([dt])e$/u, "$1");
+    // Some dictionaries label participles "extended infinitive".
     const linked = entries.find(
       (w) =>
         w.forms.length === 1 &&
-        /^(?:Partizip Perfekt|active infinitive (?:regular )?extended)$/u.test(
-          w.forms[0]!,
-        ) &&
-        verb(w) &&
-        !w.meanings.some((m) =>
-          /\b(?:veraltet|obsolete|arch)\b/iu.test(m.tags),
-        ),
+        /^active infinitive (?:(?:ir)?regular )?extended$/u.test(w.forms[0]!) &&
+        current(w),
     );
+    // "hat etwas gehört" can have a participle indexed only as a
+    // variant. A dative in "hat mir gehört" supports the longer verb.
+    if (
+      /^h/iu.test(auxiliary) &&
+      !/^(?:mir|dir|ihm|ihr|uns|euch|ihnen|wem|dazu)$/iu.test(previous) &&
+      first.lemma === form.slice(0, -1) + "en"
+    ) {
+      const shorter = entries.find(
+        (w) =>
+          w.lemma === stem + "en" && w.forms.includes("variant") && verb(w),
+      );
+      if (shorter) return shorter;
+    }
     // "geleitet" competes with geleiten, "gewährt" with gewähren.
     // Only prefer the shorter stem over a competing verb for -det/-tet.
     if (linked) {
@@ -184,7 +232,7 @@ function participle(form: string, entries: LookupWord[], auxiliary: string) {
       const competing = entries.some(
         (w) =>
           w !== linked &&
-          verb(w) &&
+          current(w) &&
           !w.forms.includes("variant") &&
           !w.meanings.some((m) => meaningTags(m).includes("formal")),
       );
@@ -192,36 +240,24 @@ function participle(form: string, entries: LookupWord[], auxiliary: string) {
     }
   }
   if (
-    !base &&
-    !copula.test(auxiliary) &&
-    (/^ha(?:t|b)|^hätt|^wurd/iu.test(auxiliary) ||
+    !withSein &&
+    (/^(?:h|wurd)/iu.test(auxiliary) ||
       (/[dt]et$/u.test(form) && /^werd|^wird/iu.test(auxiliary)))
   ) {
-    // Some regular past participles are indexed as present forms only.
-    const adj = entries[0]!;
+    // Some regular participles point to a present form through a variant.
+    // Do not follow a second inflection ("recht" → rechten → rechen).
     if (
-      adj.lemma.endsWith("t") &&
-      dictionaryTagValues(adj.meanings, "UPOS").includes("ADJ")
+      first.lemma.endsWith("t") &&
+      dictionaryTagValues(first.meanings, "UPOS").includes("ADJ")
     )
       return entries.find(
         (w) =>
-          w.lemma === adj.lemma.replace(/([dt])et$|t$/u, "$1") + "en" &&
+          w.lemma === first.lemma.replace(/([dt])et$|t$/u, "$1") + "en" &&
+          (!w.forms.includes("variant") || w.forms.length <= 2) &&
           verb(w),
       );
     return strongPast(form, entries);
   }
-  if (!base) return;
-  // "wird bekannt" describes a change of state.
-  if (
-    /^(?:werd|wird|wurd)/iu.test(auxiliary) &&
-    entries[0]?.lemma === "bekannt"
-  )
-    return;
-  if (!copula.test(auxiliary)) return base;
-  // "ist verschwunden" describes an event. With a transitive verb,
-  // "ist geschlossen" can describe a state. Keep the adjective first.
-  const tags = base.meanings.flatMap(meaningTags);
-  if (tags.includes("vi") && !tags.includes("vt")) return base;
 }
 
 function initialForm(
@@ -253,7 +289,12 @@ function initialForm(
   const initial = previous
     ? /[.!?:…\u2029([][\s„“»«"'–—)\]-]*$/u.test(before)
     : /^[\s(„“»«"'–—-]*$/u.test(before);
-  if (initial) openings.set(word, lower);
+  if (initial) {
+    openings.set(word, lower);
+    // Short answers and interrupted speech may have no following word.
+    if (functionWord.test(lower) || /^(?:Ich|Du|Wir|Er|Es)$/u.test(word.term))
+      return lower;
+  }
   if (
     !next ||
     !/^[^\S\u2029]*[„“»«"']?$/u.test(text.slice(word.end, next.start))
@@ -262,7 +303,7 @@ function initialForm(
   // Titles can start mid-sentence. "Die Theorie" has an article while
   // "die Seine" has a river name.
   if (
-    /^(?:Die|Das|Der)$/u.test(word.term) &&
+    /^(?:Die|Das|Der|(?:Ihr|Sein)(?:e[nmrs]?)?)$/u.test(word.term) &&
     /^(?:\p{Lu}|\p{Ll}+e[nmrs]?$)/u.test(next.term) &&
     !article.test(previous?.term ?? "")
   )
@@ -279,8 +320,7 @@ function initialForm(
     /^\d{1,3}$/u.test(previous.term) &&
     text[previous.start - 1] === ".";
   if (!initial && !footnote) return;
-  if (functionWord.test(lower) || article.test(lower) || lower === "man")
-    return lower;
+  if (article.test(lower) || lower === "man") return lower;
   if (
     word.term === "Sie" &&
     /^(?:ist|hat|wird|war|würde|kann|soll|muss|darf)$/u.test(next.term)
@@ -291,7 +331,6 @@ function initialForm(
   // "Fragen Sie ...", "Kosten die Schuhe ...". Leave standalone headings
   // and capitalized nouns inside a sentence alone.
   if (
-    /^(?:Ich|Du|Wir|Er|Es)$/u.test(word.term) ||
     pronoun.test(next.term) ||
     (/^\p{Lu}/u.test(next.term) && /^\s*[,!]/u.test(text.slice(next.end))) ||
     (/^(?:Morgen|Heute|Gestern)$/u.test(word.term) &&
@@ -312,10 +351,19 @@ function contextualEntry(
   entries: LookupWord[],
   context: { before: string; copular: boolean; precedingPhrase: string },
 ) {
+  // The merged dictionary keeps just a present link on "passiert", even
+  // in "Was ist passiert?".
+  if (
+    form === "passiert" &&
+    (context.copular || /^(?:was|das|es|nichts|etwas)$/iu.test(previous))
+  )
+    return entries.find((w) => w.lemma === "passieren" && verb(w));
   if (
     (form === "weißt" && (/^du$/iu.test(previous) || next === "du")) ||
     (form === "weiß" &&
-      (/^(?:ich|er|sie|es|man)$/iu.test(previous) ||
+      (/^(?:ich|er|sie|es|man|wer|jeder|jemand|niemand)$/iu.test(previous) ||
+        (/^\p{Lu}/u.test(previous) &&
+          /^(?:noch|nicht|was|wie|warum|wo|dass)$/u.test(next)) ||
         /^(?:ich|er|sie|es|man)$/u.test(next)))
   )
     return entries.find((w) => w.lemma === "wissen");
@@ -340,8 +388,36 @@ function contextualEntry(
     if (infinitive) return infinitive;
   }
   if (entries.length > 1 && /^\p{Ll}/u.test(form)) {
+    // A subject can disambiguate an inflected verb from an adjective
+    // or possessive. Preserve "wenn ich meine Mutter sehe".
+    if (
+      (form.endsWith("e") &&
+        (previous === "Ich" ||
+          (previous === "ich" && !/^\p{Lu}/u.test(next)) ||
+          next === "ich")) ||
+      (form.endsWith("en") &&
+        !copula.test(form) &&
+        /^(?:wir|sie)$/iu.test(next))
+    ) {
+      const finite = entries.find(
+        (w) => w.lemma === (form.endsWith("e") ? form + "n" : form) && verb(w),
+      );
+      if (finite) return finite;
+    }
+    const classes =
+      entries[0]!.lemma === form
+        ? dictionaryTagValues(entries[0]!.meanings, "UPOS")
+        : [];
     const base =
       determiner(form, next, entries) ??
+      directVerb(entries) ??
+      (classes.includes("ADJ") &&
+      !classes.includes("ADV") &&
+      !classes.includes("ADP") &&
+      !context.copular &&
+      !/^(?:sein|werden|bleiben)$/u.test(next)
+        ? commandVerb(form, next, entries, false)
+        : undefined) ??
       (context.copular
         ? undefined
         : finiteVerb(form, previous, next, entries, context.precedingPhrase)) ??
@@ -503,22 +579,158 @@ export function germanContext(text: string, words: ScanToken[]) {
     ) {
       const exact = matchesFor(word.term);
       const alternatives = matchesFor(lower);
+      if (!alternatives.length) return;
+      // A declined determiner or adjective before a noun takes precedence
+      // over a surname and over a verb reached through the inflection.
+      if (
+        !pronoun.test(following) &&
+        (article.test(lower) || /^\p{Lu}/u.test(following))
+      ) {
+        const modifier =
+          determiner(lower, following, alternatives) ??
+          adjective(lower, "", following, alternatives);
+        if (modifier) return modifier;
+      }
       const direct = alternatives.find((w) => w.lemma === lower);
+      const punctuation = /^[^\S\u2029]*[,.!?…]/u.test(gap);
       if (direct) {
         const classes = tags(direct);
         if (
-          classes.includes("PRON") &&
-          !exact.some((w) => tags(w).includes("PRON"))
+          classes.includes("VERB") &&
+          pronoun.test(following) &&
+          lower.endsWith("en")
         )
           return direct;
+        if (classes.includes("PRON")) {
+          const base = germanDeclensionBase(lower, true);
+          const personal = alternatives.find(
+            (w) => w.lemma === base && tags(w).includes("PRON"),
+          );
+          if (personal && !exact.some((w) => w.lemma === "Sie"))
+            return personal;
+          if (
+            !exact.some(
+              (w) => w.lemma === word.term && tags(w).includes("PRON"),
+            )
+          )
+            return direct;
+        }
         const next = matchesFor(following);
-        const context = /^[^\S\u2029]*[,.!…]/u.test(gap)
+        const context = punctuation
           ? ["PUNCT"]
           : next.length && participle(following, next, "")
             ? ["Part"]
             : next.filter((w) => w.lemma === following).flatMap(tags);
         if (germanOpeningClass(classes, context)) return direct;
+        const lowerNext = /^\p{Ll}/u.test(following);
+        const isAdjective = classes.includes("ADJ");
+        if (classes.includes("SCONJ")) return direct;
+        if (
+          classes.includes("ADP") &&
+          following &&
+          (article.test(following) || !exact.some((w) => w.lemma === word.term))
+        )
+          return direct;
+        if (
+          classes.includes("INTJ") &&
+          lowerNext &&
+          (!isAdjective ||
+            context.includes("ADP") ||
+            context.includes("VERB") ||
+            /['’]/u.test(following))
+        )
+          return direct;
+        if (
+          (punctuation || lowerNext) &&
+          (isAdjective ? onlyProperNames(exact) : classes.includes("ADV"))
+        )
+          return direct;
       }
+      return openingVerb(
+        word.term,
+        lower,
+        following,
+        punctuation,
+        exact,
+        alternatives,
+      );
+    }
+    function openingVerb(
+      surface: string,
+      lower: string,
+      following: string,
+      punctuation: boolean,
+      exact: LookupWord[],
+      alternatives: LookupWord[],
+    ) {
+      // A reference chain from a pronoun can reach an unrelated verb.
+      if (pronoun.test(lower) || functionWord.test(lower)) return;
+      // A finite auxiliary can start a question even without a personal
+      // pronoun. Keep plural nouns such as "Waren aus China" available.
+      if (following && (copula.test(lower) || auxiliaryForm.test(lower))) {
+        const plural = exact.find(
+          (w) =>
+            surface === w.lemma + "n" &&
+            w.forms.some((f) => f.includes("plural")) &&
+            tags(w).includes("NOUN"),
+        );
+        if (
+          plural &&
+          matchesFor(following).some(
+            (w) => w.lemma === following && tags(w).includes("ADP"),
+          )
+        )
+          return plural;
+        return alternatives.find(verb);
+      }
+      if (
+        following &&
+        (following === "nicht" ||
+          pronoun.test(following) ||
+          article.test(following) ||
+          alternatives.some((w) => w.forms.some((f) => /imperativ/iu.test(f))))
+      ) {
+        const finite = alternatives.find(
+          (w) =>
+            verb(w) &&
+            w.forms.length === 1 &&
+            /first.*singular present|1\. Person Singular.*Präsens/iu.test(
+              w.forms[0]!,
+            ),
+        );
+        if (finite) return finite;
+      }
+      // An isolated participle ("Verstanden?") is stronger than a rare
+      // oblique noun form. A directly attested noun still wins.
+      if (
+        punctuation &&
+        exact.length &&
+        exact.every((w) => w.forms.some((f) => /dative|Dativ/iu.test(f)))
+      ) {
+        const past = alternatives.find(
+          (w) =>
+            verb(w) &&
+            w.forms.some((f) =>
+              /past participle|plural past|Partizip Perfekt/iu.test(f),
+            ),
+        );
+        if (past) return past;
+      }
+      const finite = directVerb(alternatives);
+      if (finite) return finite;
+      const noun = exact.some(
+        (w) =>
+          w.lemma === surface &&
+          tags(w).includes("NOUN") &&
+          !onlyProperNames([w]),
+      );
+      const command = commandVerb(
+        lower,
+        following,
+        alternatives,
+        punctuation && (!noun || lower.endsWith("te")),
+      );
+      if (command) return command;
       // A name alone is weak evidence against an attested finite verb.
       if (following && onlyProperNames(exact))
         return alternatives.find(
@@ -537,7 +749,18 @@ export function germanContext(text: string, words: ScanToken[]) {
       const next = words[i + 1];
       if (
         (previous && boundary.test(text.slice(previous.end, word.start))) ||
-        /^(?:und|oder|aber|sondern|denn)$/iu.test(word.term)
+        /^(?:aber|sondern|denn)$/iu.test(word.term) ||
+        // Coordinated subjects and participles share the auxiliary
+        // ("Haben Sie und Bill ...?", "hat gesucht und nichts gefunden").
+        // A new subject or finite plural verb starts another predicate
+        // ("haben ... und spielen jetzt verrückt").
+        (/^(?:und|oder)$/iu.test(word.term) &&
+          next &&
+          (pronoun.test(next.term) ||
+            (next.term.endsWith("en") &&
+              matchesFor(next.term).some(
+                (w) => w.lemma === next.term && verb(w),
+              ))))
       )
         auxiliary = "";
       if (auxiliaryForm.test(word.term) || copula.test(word.term))
@@ -559,8 +782,9 @@ export function germanContext(text: string, words: ScanToken[]) {
           ? following
           : !next ||
               boundary.test(text.slice(word.end, next.start)) ||
+              /^(?:und|oder)$/u.test(following) ||
               (/^ge.+(?:t|en)$/u.test(form) &&
-                /^(?:und|oder|nach|von|für|mit)$/u.test(following))
+                /^(?:nach|von|für|mit)$/u.test(following))
             ? auxiliary
             : "";
       const preceding =
@@ -568,7 +792,9 @@ export function germanContext(text: string, words: ScanToken[]) {
           ? previous.term
           : "";
       const entry =
-        (aux && entries.length > 1 && participle(form, entries, aux)) ||
+        (aux &&
+          entries.length > 1 &&
+          participle(form, entries, aux, preceding)) ||
         contextualEntry(word, preceding, following, form, entries, {
           before: text.slice(
             words[i - 2]?.start ?? previous?.start ?? word.start,

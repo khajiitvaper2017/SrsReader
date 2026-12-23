@@ -19,6 +19,42 @@ export function determiner(form: string, next: string, entries: LookupWord[]) {
   return entries.find((w) => w.lemma === base);
 }
 
+// Commands share their stem with nouns ("Mach", "Warte") and adjectives.
+// A bare stem needs an imperative reading, an object, or a conversational
+// particle. Do not reinterpret arbitrary noun headings as commands.
+export function commandVerb(
+  form: string,
+  next: string,
+  entries: LookupWord[],
+  standalone: boolean,
+) {
+  const object = /^(?:mich|mir|ihn|ihm|uns|euch|dich|dir|sie|es)$/u.test(next);
+  const particle = /^(?:mal|schon|doch|bitte|kurz|einfach|hier|noch)$/u.test(
+    next,
+  );
+  if (!object && !particle && !standalone && !article.test(next)) return;
+  return entries.find((w) => {
+    if (
+      !verb(w) ||
+      w.meanings.some((m) => /\b(?:obs|veraltet)\b/u.test(m.tags))
+    )
+      return false;
+    if (
+      !w.forms.includes("variant") &&
+      w.forms.some((f) => /imperativ/iu.test(f))
+    )
+      return true;
+    if (object && form.endsWith("t") && w.lemma === form.slice(0, -1) + "en")
+      return true;
+    // Some dictionaries list only the subjunctive of the -e form.
+    return (
+      ((form.endsWith("te") && w.lemma === form + "n") ||
+        (w.lemma === form + "en" && !!next && w.forms.includes("variant"))) &&
+      w.forms.some((f) => /subjunctive|Konjunktiv/iu.test(f))
+    );
+  });
+}
+
 export function adjective(
   form: string,
   previous: string,
@@ -62,6 +98,29 @@ export function strongPast(form: string, entries: LookupWord[]) {
         ),
       ),
   );
+}
+
+// A bare finite form can be indexed first as an abbreviation or a
+// contraction. A separable prefix needs its own evidence in the clause.
+export function directVerb(entries: LookupWord[]) {
+  const first = entries[0]!;
+  if (first.forms[0] === "alternative" || first.forms[0] === "abbreviation")
+    return entries.find(
+      (w) =>
+        w.forms.some((f) =>
+          /(?:singular|plural) (?:past|present).*indicative|Indikativ Präsens/iu.test(
+            f,
+          ),
+        ) && verb(w),
+    );
+  if (first.forms.some((f) => f.includes("main-clause")))
+    return entries.find(
+      (w) =>
+        w !== first &&
+        first.lemma.endsWith(w.lemma) &&
+        w.forms.some((f) => f.includes("person")) &&
+        verb(w),
+    );
 }
 
 export function finiteVerb(
@@ -114,6 +173,7 @@ export function finiteVerb(
     const base = entries.find(
       (w) =>
         w.lemma === stem + "en" &&
+        (!w.forms.includes("variant") || w.forms.length <= 2) &&
         verb(w) &&
         w.forms.some((f) =>
           /(?:second|third)-person singular present/u.test(f),
@@ -254,7 +314,14 @@ export function inflectedNoun(
     (tags.includes("no-pl") && /[’‘']\s+$/u.test(before));
   // "mit diesen Dingen", "mit überschüssigen Geldern" are not place names.
   const name =
-    (article.test(previous) || /^\p{Ll}+e[nmrs]$/u.test(previous)) &&
+    (article.test(previous) ||
+      /^\p{Ll}+e[nmrs]?$/u.test(previous) ||
+      (!/^\p{Lu}/u.test(previous) &&
+        entries.some(
+          (w) =>
+            form === w.lemma + "er" &&
+            w.forms.some((f) => /\bplural\b/iu.test(f)),
+        ))) &&
     first.meanings.every(isProperNameMeaning);
   if (!marked && !plural && !name && !(governed && gerund)) return;
   return entries.find(

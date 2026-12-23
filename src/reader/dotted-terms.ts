@@ -4,10 +4,32 @@ import { folded } from "@/languages/text";
 
 /**
  * Whether the period after a word ends its sentence: nothing but closing
- * quotes or brackets follows it, or a capitalized word does.
+ * quotes or brackets follows it, a capitalized word does, or the dot
+ * starts an ellipsis interrupting the speaker.
  */
 export function periodEndsSentence(text: string, period: number) {
-  return /^(?:$|[”»“"’)]*(?:\s*$|\s+\p{Lu}))/u.test(text.slice(period + 1));
+  return /^(?:\.\.|[”»“"’)]*(?:\s*$|\s+\p{Lu}))/u.test(text.slice(period + 1));
+}
+
+// A subtitle consisting only of an abbreviated sound ("Sch.") gives no
+// evidence for an expansion. English titles can also point to unrelated
+// entries in German dictionaries ("Mrs." → Monsieur, "Ms." → Manuskript).
+export function uncertainAbbreviation(
+  text: string,
+  start: number,
+  end: number,
+  abbreviation: boolean,
+) {
+  const surface = text.slice(start, end);
+  const tail = text.slice(end);
+  if (/^Mr?s\.?$/u.test(surface) && /^\.?[ \t]+\p{Lu}/u.test(tail)) return true;
+  if (!abbreviation) return false;
+  if (!surface.endsWith(".")) return !/^[A-ZÄÖÜ]{2,}$/u.test(surface);
+  return (
+    /^\p{Lu}\p{Ll}+\.$/u.test(surface) &&
+    /(?:^|\u2029)[ \t]*$/u.test(text.slice(0, start)) &&
+    /^[ \t]*(?:$|\u2029)/u.test(tail)
+  );
 }
 
 /**

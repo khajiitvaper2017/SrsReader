@@ -15,6 +15,7 @@ import {
 import { db } from "@/platform/database/db";
 import { logScanWarning } from "@/platform/messaging/events";
 import { dictionaryScanTiming, scanTexts } from "@/reader/scan";
+import { uncertainAbbreviation } from "@/reader/dotted-terms";
 import type { Settings } from "@/settings/model";
 import { t } from "@/shared/i18n/i18n";
 import { queueEntries } from "@/srs/queue-entries";
@@ -69,9 +70,7 @@ function uncertainGermanMatch(
     return true;
   if (/^(?:\d+|\p{Lu}\.|[IVXLCDM]+\.)$/u.test(surface)) return true;
   if (
-    word.forms.includes("abbreviation") &&
-    !surface.endsWith(".") &&
-    !/^[A-ZÄÖÜ]{2,}$/u.test(surface)
+    uncertainAbbreviation(text, start, end, word.forms.includes("abbreviation"))
   )
     return true;
   if (
