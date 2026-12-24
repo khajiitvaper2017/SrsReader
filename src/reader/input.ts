@@ -29,7 +29,12 @@ export function installReaderInput(
     metaKey: false,
   };
   const suppressedButtons = new Set<number>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pendingHover:
+    | {
+        word: NonNullable<ReturnType<ReaderScanner["wordAtPointer"]>>;
+        timer: ReturnType<typeof setTimeout>;
+      }
+    | undefined;
   let touchTimer: ReturnType<typeof setTimeout> | undefined;
   let touchStart = 0;
   let touchId: number | undefined;
@@ -90,14 +95,18 @@ export function installReaderInput(
         ? selected
         : wordAtPointer();
     if (!word) return false;
-    clearTimeout(timer);
+    cancelHover();
     void popup.show(word).catch(console.warn);
     return true;
+  }
+  function cancelHover() {
+    if (!pendingHover) return;
+    clearTimeout(pendingHover.timer);
+    pendingHover = undefined;
   }
   function hover(
     event: Pick<MouseEvent, "ctrlKey" | "altKey" | "shiftKey" | "metaKey">,
   ) {
-    clearTimeout(timer);
     if (
       !getSettings().lookupBindings.some(
         (binding) =>
@@ -106,10 +115,36 @@ export function installReaderInput(
           (!binding.code || heldKeys.has(binding.code)),
       )
     )
-      return;
+      return cancelHover();
     const word = wordAtPointer();
-    if (word)
-      timer = setTimeout(() => void popup.show(word).catch(console.warn), 260);
+    if (!word) return cancelHover();
+    // Count dwell time on the word, even if the pointer moves between letters.
+    // Keep the newest hit so compound lookup uses the current pointer index.
+    if (
+      pendingHover &&
+      word.term === pendingHover.word.term &&
+      word.range.compareBoundaryPoints(
+        Range.START_TO_START,
+        pendingHover.word.range,
+      ) === 0 &&
+      word.range.compareBoundaryPoints(
+        Range.END_TO_END,
+        pendingHover.word.range,
+      ) === 0
+    ) {
+      pendingHover.word = word;
+      return;
+    }
+    cancelHover();
+    if (!options.onLookup) popup.preload();
+    pendingHover = {
+      word,
+      timer: setTimeout(() => {
+        const target = pendingHover!.word;
+        pendingHover = undefined;
+        void popup.show(target).catch(console.warn);
+      }, 260),
+    };
   }
   function consume(event: Event) {
     event.preventDefault();
@@ -232,7 +267,7 @@ export function installReaderInput(
           consume(event);
           return;
         }
-        clearTimeout(timer);
+        cancelHover();
         popup.close();
         return;
       }
@@ -275,7 +310,7 @@ export function installReaderInput(
     (event) => {
       heldKeys.delete(event.code);
       relayKeys(event);
-      clearTimeout(timer);
+      cancelHover();
     },
     { capture: true },
   );
@@ -291,7 +326,7 @@ export function installReaderInput(
     relayKeys();
     suppressedButtons.clear();
     pointer = undefined;
-    clearTimeout(timer);
+    cancelHover();
     cancelTouch();
   });
   ctx.addEventListener(
@@ -300,7 +335,7 @@ export function installReaderInput(
     (event) => {
       const touches = (event as TouchEvent).touches;
       const touch = touches[0];
-      clearTimeout(timer);
+      cancelHover();
       suppressedButtons.clear();
       clearTimeout(touchTimer);
       touchHeld = false;
@@ -597,11 +632,11 @@ export function installReaderInput(
     );
   return {
     cancel: () => {
-      clearTimeout(timer);
+      cancelHover();
       cancelTouch();
     },
     dispose: () => {
-      clearTimeout(timer);
+      cancelHover();
       cancelTouch();
       heldKeys.clear();
       suppressedButtons.clear();

@@ -102,6 +102,9 @@ export function createPopup(
       return;
     closePopup();
     popupRange = requestedRange;
+    // The first click can precede the idle preload. Start the frame while
+    // the scanner resolves the sentence and language.
+    if (!options.onLookup) preload();
     try {
       const prepared = await scanner.prepareLookup(word);
       if (!prepared) {

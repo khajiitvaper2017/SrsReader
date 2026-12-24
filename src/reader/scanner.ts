@@ -637,16 +637,21 @@ export function createScanner(
     ].filter((language) => language !== undefined);
     if (!context.language || !languages.includes(context.language)) {
       if (word.requirePhrase) return;
-      const matches = await Promise.all(
-        languages.map((language) =>
-          dictionariesClient({
-            action: "lookup",
-            language,
-            term: word.term,
-            localOnly: true,
-          }),
-        ),
-      );
+      // With one study language there is nothing to disambiguate. The
+      // popup will perform the actual dictionary lookup.
+      const matches =
+        languages.length === 1
+          ? []
+          : await Promise.all(
+              languages.map((language) =>
+                dictionariesClient({
+                  action: "lookup",
+                  language,
+                  term: word.term,
+                  localOnly: true,
+                }),
+              ),
+            );
       const index = matches.findIndex((result) => result.words.length > 0);
       const language = languages[index < 0 ? 0 : index]!;
       return {

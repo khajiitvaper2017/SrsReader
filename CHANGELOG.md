@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.9 (2026-12-24)
+
+### Fixes
+
+- Moving the pointer between letters of the same word no longer restarts the hover delay. The scanner also starts loading the popup while it resolves the first lookup.
+- Review cards show the full background at the top on both sides, without a divider across the picture. Muted WebM loops start on the question and keep playing when pronunciation audio stops.
+- Right-clicking selected review text opens the browser menu for copying, web search and other actions. Selecting text still shows dictionary lookup and short-answer actions.
+- German subtitle mining distinguishes _Mir gefällt das_ (_gefallen_) from _Er hat einen Baum gefällt_ (_fällen_). It also links _gestorben_ to _sterben_, recognizes commands like _Pass auf dich auf_ and labels _wollen_ as a verb.
+- German dialogue handles ellipses, questions and abbreviated titles more accurately.
+
 ## 0.4.8 (2026-12-22)
 
 ### Changes

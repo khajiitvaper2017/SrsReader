@@ -29,9 +29,8 @@ export function commandVerb(
   standalone: boolean,
 ) {
   const object = /^(?:mich|mir|ihn|ihm|uns|euch|dich|dir|sie|es)$/u.test(next);
-  const particle = /^(?:mal|schon|doch|bitte|kurz|einfach|hier|noch)$/u.test(
-    next,
-  );
+  const particle =
+    /^(?:mal|schon|doch|bitte|kurz|einfach|hier|noch|nicht|gut)$/u.test(next);
   if (!object && !particle && !standalone && !article.test(next)) return;
   return entries.find((w) => {
     if (
@@ -40,7 +39,9 @@ export function commandVerb(
     )
       return false;
     if (
-      !w.forms.includes("variant") &&
+      (!w.forms.includes("variant") ||
+        (particle && w.lemma === form + "en") ||
+        (form.endsWith("e") && w.lemma === form + "n" && !!next)) &&
       w.forms.some((f) => /imperativ/iu.test(f))
     )
       return true;
@@ -104,6 +105,19 @@ export function strongPast(form: string, entries: LookupWord[]) {
 // contraction. A separable prefix needs its own evidence in the clause.
 export function directVerb(entries: LookupWord[]) {
   const first = entries[0]!;
+  // A present tense can coincide with another verb's participle
+  // ("gefällt mir" vs "einen Baum gefällt"). Auxiliary clauses have
+  // already selected their participle before this fallback.
+  if (
+    first.forms.length === 1 &&
+    first.forms[0]!.endsWith("infinitive extended")
+  )
+    return entries.find(
+      (w) =>
+        w.forms.length === 1 &&
+        w.forms[0]!.includes("singular present active indicative") &&
+        verb(w),
+    );
   if (first.forms[0] === "alternative" || first.forms[0] === "abbreviation")
     return entries.find(
       (w) =>
@@ -173,11 +187,15 @@ export function finiteVerb(
     const base = entries.find(
       (w) =>
         w.lemma === stem + "en" &&
-        (!w.forms.includes("variant") || w.forms.length <= 2) &&
         verb(w) &&
-        w.forms.some((f) =>
-          /(?:second|third)-person singular present/u.test(f),
-        ),
+        (((!w.forms.includes("variant") || w.forms.length <= 2) &&
+          w.forms.some((f) =>
+            /(?:second|third)-person singular present/u.test(f),
+          )) ||
+          // "benutzte" reaches benutzen via the participle and a spelling variant.
+          (past &&
+            first.meanings.some((m) => meaningTags(m).includes("ptcpl")) &&
+            w.forms.some((f) => f.includes("present active subjunctive")))),
     );
     if (base) return base;
   }

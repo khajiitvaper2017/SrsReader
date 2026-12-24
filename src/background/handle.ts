@@ -23,6 +23,11 @@ export async function handle(
   tabId?: number,
 ) {
   switch (request.action) {
+    // Passing a lookup from the scanner to its frame only touches memory.
+    case "createSession":
+    case "session":
+    case "closeLookup":
+      return handleLookup(request);
     case "resetDrivePreview":
       return resetDrivePreview(request.account);
     case "resetExtension":
@@ -70,9 +75,6 @@ export async function handle(
     case "drillItems":
     case "drillAnswer":
       return handleDrills(request, settings);
-    case "createSession":
-    case "session":
-    case "closeLookup":
     case "compoundGrammar":
       return handleLookup(request);
     case "selectReadingCard":

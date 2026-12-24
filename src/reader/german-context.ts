@@ -166,6 +166,9 @@ function participle(
   const first = entries[0]!;
   if (first.forms.some((f) => f.includes("comparative"))) return;
   const withSein = copula.test(auxiliary);
+  const listedParticiple = first.meanings.some((m) =>
+    meaningTags(m).includes("ptcpl"),
+  );
   // "ist gefallen" comes from fallen, "hat mir gefallen" from gefallen.
   if (!withSein && form === "gefallen" && first.lemma === form && verb(first))
     return first;
@@ -200,6 +203,7 @@ function participle(
   if (
     /(?:t|en)$/u.test(form) &&
     (form.startsWith("ge") ||
+      listedParticiple ||
       (first.lemma === form &&
         dictionaryTagValues(first.meanings, "UPOS").includes("ADJ"))) &&
     (!withSein || verb(first))
@@ -228,10 +232,12 @@ function participle(
     // "geleitet" competes with geleiten, "gewährt" with gewähren.
     // Only prefer the shorter stem over a competing verb for -det/-tet.
     if (linked) {
+      if (linked === first && auxiliary) return linked;
       if (/[dt]et$/u.test(form) && linked.lemma === stem + "en") return linked;
       const competing = entries.some(
         (w) =>
           w !== linked &&
+          !(w === first && listedParticiple) &&
           current(w) &&
           !w.forms.includes("variant") &&
           !w.meanings.some((m) => meaningTags(m).includes("formal")),
@@ -341,6 +347,21 @@ function initialForm(
       /^[^.!?;:\u2029]*[?!]/u.test(text.slice(next.end)))
   )
     return lower;
+}
+
+// Both fallen and fällen have the forms fällt and fällst. A subject
+// can follow the verb ("Fällt der Groschen?"). Prefer the transitive
+// reading only with object evidence ("einen Baum", "die du fällst").
+function fallVerb(entries: LookupWord[], before: string, next: string) {
+  const dative = /\b(?:mir|dir|ihm|ihr|uns|euch|ihnen|wem)\s+$/iu.test(before);
+  const object =
+    /^(?:den|einen|eine|ihn|keinen|keine)$/u.test(next) ||
+    (/\b(?:er|sie|du|man|wer)\s+$/iu.test(before) &&
+      (/^(?:die|das|sie)$/u.test(next) || /^\p{Lu}/u.test(next))) ||
+    (!next &&
+      /\b(?:den|die|das|einen?)\s+(?:er|sie|du|man)\s+$/iu.test(before));
+  const lemma = object && !dative ? "fällen" : "fallen";
+  return entries.find((w) => w.lemma === lemma && verb(w));
 }
 
 function contextualEntry(
@@ -606,7 +627,11 @@ export function germanContext(text: string, words: ScanToken[]) {
           const personal = alternatives.find(
             (w) => w.lemma === base && tags(w).includes("PRON"),
           );
-          if (personal && !exact.some((w) => w.lemma === "Sie"))
+          // A reference chain from "Dich" also reaches formal Sie.
+          if (
+            personal &&
+            !(base === "sie" && exact.some((w) => w.lemma === "Sie"))
+          )
             return personal;
           if (
             !exact.some(
@@ -625,10 +650,23 @@ export function germanContext(text: string, words: ScanToken[]) {
         const lowerNext = /^\p{Ll}/u.test(following);
         const isAdjective = classes.includes("ADJ");
         if (classes.includes("SCONJ")) return direct;
+        // Short reactions can share a spelling with a technical noun.
+        if (
+          isAdjective &&
+          /^[^\S\u2029]*[.!]/u.test(gap) &&
+          exact.some(
+            (w) => w.lemma === word.term && tags(w).includes("NOUN"),
+          ) &&
+          !classes.includes("NOUN") &&
+          !classes.includes("VERB")
+        )
+          return direct;
         if (
           classes.includes("ADP") &&
           following &&
-          (article.test(following) || !exact.some((w) => w.lemma === word.term))
+          (article.test(following) ||
+            /^\p{Lu}/u.test(following) ||
+            !exact.some((w) => w.lemma === word.term))
         )
           return direct;
         if (
@@ -646,11 +684,47 @@ export function germanContext(text: string, words: ScanToken[]) {
         )
           return direct;
       }
+      // Dialogue can omit the subject of a modal ("Muss schwer sein").
+      if (following && !article.test(following)) {
+        const modal = alternatives.find(
+          (w) =>
+            /^(?:müssen|können|sollen|wollen|dürfen|mögen|werden)$/u.test(
+              w.lemma,
+            ) &&
+            w.forms.length === 1 &&
+            w.forms[0]!.includes("first/third-person singular") &&
+            verb(w),
+        );
+        if (modal) {
+          // Preserve a name before a surname ("Will Carlton") unless
+          // an infinitive supports a question ("Will Dad uns testen?").
+          if (
+            /^\p{Lu}/u.test(following) &&
+            !pronoun.test(following) &&
+            exact.some((w) => w.lemma === word.term && onlyProperNames([w])) &&
+            !/^[^.!?;\u2029]*\s\p{Ll}+(?:en|ern|eln)\?/u.test(
+              text.slice(word.end, word.end + 120),
+            )
+          )
+            return;
+          return modal;
+        }
+      }
+      const commandPause =
+        (/^[^\S\u2029]*!/u.test(gap) &&
+          alternatives.some((w) =>
+            w.meanings.some((m) => meaningTags(m).includes("vi")),
+          )) ||
+        (gap.trim() === "," &&
+          /^,\s*(?:was\b|[^.!?;\u2029]{0,50}\bzu\s+\p{Ll}+n\b|\p{Lu}\p{L}*!)/u.test(
+            text.slice(word.end, word.end + 75),
+          ));
       return openingVerb(
         word.term,
         lower,
         following,
         punctuation,
+        commandPause,
         exact,
         alternatives,
       );
@@ -660,6 +734,7 @@ export function germanContext(text: string, words: ScanToken[]) {
       lower: string,
       following: string,
       punctuation: boolean,
+      commandPause: boolean,
       exact: LookupWord[],
       alternatives: LookupWord[],
     ) {
@@ -728,7 +803,9 @@ export function germanContext(text: string, words: ScanToken[]) {
         lower,
         following,
         alternatives,
-        punctuation && (!noun || lower.endsWith("te")),
+        (noun && particle.test(following)) ||
+          commandPause ||
+          (punctuation && (!noun || lower.endsWith("te"))),
       );
       if (command) return command;
       // A name alone is weak evidence against an attested finite verb.
@@ -769,6 +846,18 @@ export function germanContext(text: string, words: ScanToken[]) {
       const following =
         next && /^[^\S\u2029]*[„“»«"']?$/u.test(gap) ? next.term : "";
       const lower = openings.get(word);
+      const spelling = lower ?? word.term;
+      if (/^fäll(?:st|t)$/u.test(spelling)) {
+        const fall = fallVerb(
+          matchesFor(spelling),
+          text.slice(words[i - 3]?.start ?? 0, word.start),
+          following,
+        );
+        if (fall) {
+          hint(word, fall.lemma, spelling);
+          continue;
+        }
+      }
       const opening = lower && openingEntry(word, lower, following, gap);
       if (opening) {
         hint(word, opening.lemma, lower);
@@ -839,12 +928,14 @@ export function germanContext(text: string, words: ScanToken[]) {
           (!word.hint || word.hint.occurrence.local?.senseGender)
         )
           continue;
+        // Use the same dictionary row that supplied a sentence-opening
+        // verb. "Pass" only has a noun, while "pass" links to passen.
+        const local = word.hint?.occurrence.local;
         const entries = matches.get(
-          forms.get(word) ?? normalize(word.term),
+          local?.form ?? forms.get(word) ?? normalize(word.term),
         )?.words;
-        const lemmaHint = word.hint?.occurrence.local?.lemma;
-        const entry = lemmaHint
-          ? entries?.find((w) => w.lemma === lemmaHint)
+        const entry = local?.lemma
+          ? entries?.find((w) => w.lemma === local.lemma)
           : entries?.[0];
         if (!entry) continue;
         const tags = dictionaryTagValues(entry.meanings, "UPOS");

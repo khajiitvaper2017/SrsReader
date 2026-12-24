@@ -114,6 +114,50 @@ function baseHeadword(
     .filter((meaning) => meaning.tags !== "ipa")
     .map(meaningTags);
   if (!senses.length) return;
+  // Some dictionaries give a finite verb or participle its own headword
+  // (bleibt, festgestellt). Only follow a direct verb form or a single
+  // spelling variant, and leave declined modifiers and adverbs alone.
+  if (
+    !first.forms.length &&
+    first.lemma.endsWith("t") &&
+    (!partsOfSpeech?.length ||
+      partsOfSpeech.includes("VERB") ||
+      partsOfSpeech.includes("AUX")) &&
+    senses.some(
+      (tags) =>
+        tags.includes("ptcpl") ||
+        tags.includes("sg") ||
+        (tags.length === 1 && tags[0] === "V"),
+    ) &&
+    senses.every((tags) =>
+      tags.every((tag) => /^(?:v|sg|ptcpl|adj)$/iu.test(tag)),
+    )
+  ) {
+    const infinitive = words.find(
+      (word) =>
+        word !== first &&
+        word.lemma.endsWith("n") &&
+        word.forms.length <= 2 &&
+        word.forms.filter((form) => form !== "variant").length === 1 &&
+        word.forms.some((form) =>
+          /(?:present active|Präsens|active infinitive .*extended|past participle|Partizip Perfekt)/iu.test(
+            form,
+          ),
+        ) &&
+        dictionaryTagValues(word.meanings, "UPOS").includes("VERB") &&
+        !obsoleteOnly(word),
+    );
+    if (infinitive) return infinitive;
+  }
+  // "besten" can be indexed separately despite the direct superlative
+  // link to "gut". Keep an explicitly tagged noun such as "die Besten".
+  if (!first.forms.length && senses.every((tags) => tags.includes("adj")))
+    return words.find(
+      (word) =>
+        word.forms.length === 1 &&
+        /superlativ/iu.test(word.forms[0]!) &&
+        dictionaryTagValues(word.meanings, "UPOS")[0] === "ADJ",
+    );
   // Old spellings only refer to the current one ("mußte" -> "müssen").
   if (senses.every((tags) => tags.includes("non-lemma")))
     return words.find((word) => word.forms.includes("alt-of"));
@@ -360,6 +404,20 @@ function rankByContext(
     preferAttestedLemmas(words, parserLemma, surfaceWords),
     surface,
   );
+}
+
+/** A mined word has one label even when its dictionary senses share a spelling. */
+export function germanMiningPart(word: LookupWord, parts: string[]) {
+  // The adjective meaning "woollen" can precede the verb in wollen.
+  if (
+    parts[0] === "ADJ" &&
+    parts.includes("VERB") &&
+    word.lemma.endsWith("en") &&
+    (!word.forms.length ||
+      word.forms.some((form) => /person|infinitive|imperativ/iu.test(form)))
+  )
+    return "VERB";
+  return parts[0];
 }
 
 export function nounSenseGenders(meaning: Meaning) {

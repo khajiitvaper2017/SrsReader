@@ -1,4 +1,5 @@
 import type { SurfaceAnalysis } from "@/languages/analysis";
+import { germanMiningPart } from "@/dictionaries/german-ranking";
 import { miningLookupCache } from "@/dictionaries/lookup-rows";
 import { wordFrequencyRanks } from "@/dictionaries/frequency";
 import { dictionaryTagValues } from "@/dictionaries/grammar";
@@ -197,7 +198,9 @@ export async function analyzeMiningSource(
                 reading: match.reading,
                 part:
                   analysis?.partsOfSpeech[0] ||
-                  dictionaryParts[0] ||
+                  (language === "de"
+                    ? germanMiningPart(match, dictionaryParts)
+                    : dictionaryParts[0]) ||
                   (/\s/u.test(match.lemma) ? "PHRASE" : ""),
                 properName:
                   span.properName ??

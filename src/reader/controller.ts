@@ -115,9 +115,13 @@ export function startReader(
   }
   function preloadPopup() {
     if (!active || scope !== "webpages" || document.hidden) return;
-    requestIdleCallback(() => {
-      if (active && !document.hidden) popup.preload();
-    });
+    // Continuous scanning on long pages may leave no idle window.
+    requestIdleCallback(
+      () => {
+        if (active && !document.hidden && !ctx.isInvalid) popup.preload();
+      },
+      { timeout: 300 },
+    );
   }
   const onMessage = (message: RuntimeEvent) => {
     if (message.event === "scanWarning") {

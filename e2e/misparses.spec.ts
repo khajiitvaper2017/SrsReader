@@ -1,5 +1,6 @@
 import {
   germanOpeningClass,
+  germanMiningPart,
   preferGermanSense,
   rankGermanWords,
 } from "../src/dictionaries/german-ranking";
@@ -1396,6 +1397,33 @@ test("German dialogue openings use the dictionary reading that fits the reply", 
     ["Gute Frage.", "gut", "adj", "positive weak"],
     ["Warte mal.", "warten", "v", "singular present subjunctive-i"],
     ["Mach schon.", "machen", "v", "2. Person Singular Imperativ"],
+    [
+      "Spiel nicht mit dem Feuer.",
+      "spielen",
+      "v",
+      "2. Person Singular Imperativ",
+    ],
+    ["Pass auf dich auf.", "passen", "v vi", "2. Person Singular Imperativ"],
+    ["Lauf!", "laufen", "v vi", "2. Person Singular Imperativ"],
+    [
+      "Versuch, es zu verstehen.",
+      "versuchen",
+      "v",
+      "2. Person Singular Imperativ",
+    ],
+    [
+      "Würde passen.",
+      "werden",
+      "v",
+      "first/third-person singular past active subjunctive-ii",
+    ],
+    [
+      "Muss schwer sein.",
+      "müssen",
+      "v",
+      "first/third-person singular present active indicative",
+    ],
+    ["Perfekt.", "perfekt", "adj"],
     ["Macht euch bereit.", "machen", "v", "third-person singular present"],
     ["Weiß nicht.", "wissen", "v", "first/third-person singular present"],
   ] as const) {
@@ -1501,6 +1529,42 @@ test("German dialogue distinguishes possessives, imperatives and contractions", 
   expect(hint("Was meinen Sie?", 1)).toBe("meinen");
   expect(hint("Ich brauche Ihre Hilfe.", 2)).toBe("ihr");
   expect(hint("Lass mich raten.", 0)).toBe("lassen");
+  expect(hint("Lass gut sein.", 0)).toBe("lassen");
+  add("Will", germanWord("Will", "Vorn Mask S"), germanWord("Willi", "n"));
+  add("will", {
+    ...germanWord("wollen", "v"),
+    forms: ["first/third-person singular present active indicative"],
+  });
+  expect(hint("Will Carlton ist tot.", 0)).toBeUndefined();
+  expect(hint("Will Dad uns testen?", 0)).toBe("wollen");
+  add("weit", germanWord("weit", "adj adv"), {
+    ...germanWord("weiten", "v"),
+    forms: [
+      "variant",
+      "first/third-person singular present active subjunctive-i",
+    ],
+  });
+  expect(hint("Weit weg.", 0)).not.toBe("weiten");
+  add("Dich", germanWord("Dich", "pron"), {
+    ...germanWord("Sie", "pron"),
+    forms: ["alternative", "variant"],
+  });
+  add("dich", germanWord("dich", "pron"), germanWord("du", "pron"));
+  expect(hint("Dich kenne ich.", 0)).toBe("du");
+  add("Rede", germanWord("Rede", "n"));
+  add("rede", {
+    ...germanWord("reden", "v"),
+    forms: ["variant", "2. Person Singular Imperativ Präsens Aktiv"],
+  });
+  expect(hint("Rede mit mir.", 0)).toBe("reden");
+  add("Pass", germanWord("Pass", "n"));
+  add("pass", {
+    ...germanWord("passen", "v vi"),
+    forms: ["2. Person Singular Imperativ"],
+  });
+  add("aufpassen", germanWord("aufpassen", "v"));
+  expect(hint("Pass auf dich auf.", 0)).toBe("aufpassen");
+  expect(hint("Die Rede war kurz.", 1)).toBeUndefined();
   expect(hint("Jetzt lass mich in Ruhe!", 1)).toBe("lassen");
   expect(hint("Es geht mir gut.", 1)).toBe("gehen");
   expect(hint("Verstanden?", 0)).toBe("verstehen");
@@ -2177,6 +2241,131 @@ test("German offline parsing distinguishes besuchte er from die besuchte Stadt",
   expect(target("Die besuchte Stadt.")).toBe("besucht");
 });
 
+test("German subtitle headwords prefer the linked verb or superlative", () => {
+  for (const [surface, tags, lemma, part, forms] of [
+    [
+      "festgestellt",
+      "v ptcpl",
+      "feststellen",
+      "v",
+      ["active infinitive extended"],
+    ],
+    [
+      "benutzt",
+      "v ptcpl",
+      "benutzen",
+      "v",
+      ["variant", "second-person plural present active subjunctive-i"],
+    ],
+    [
+      "ermöglicht",
+      "v ptcpl",
+      "ermöglichen",
+      "v",
+      ["third-person singular present active indicative"],
+    ],
+    [
+      "bleibt",
+      "v sg",
+      "bleiben",
+      "v",
+      ["third-person singular present active indicative"],
+    ],
+    [
+      "besten",
+      "adj",
+      "gut",
+      "adj",
+      ["singular masculine/feminine/neuter superlative predicative"],
+    ],
+  ] as const) {
+    const head = germanWord(surface, tags);
+    const base = { ...germanWord(lemma, part), forms: [...forms] };
+    const words = [head, base];
+    expect(rankGermanWords([...words], surface, words, {}), surface).toEqual([
+      base,
+      head,
+    ]);
+  }
+  const wollen = {
+    ...germanWord("wollen", "adj not-comp reltnl"),
+    forms: ["second-person singular present active indicative"],
+  };
+  expect(germanMiningPart(wollen, ["ADJ", "VERB"])).toBe("VERB");
+  expect(
+    germanMiningPart({ ...wollen, forms: ["singular feminine weak"] }, [
+      "ADJ",
+      "VERB",
+    ]),
+  ).toBe("ADJ");
+});
+
+test("German dialogue distinguishes a finite verb from a participle and its adjective", () => {
+  const matches = new Map<string, LookupResult>();
+  const present = "third-person singular present active indicative";
+  const extended = "active infinitive extended";
+  const add = (form: string, ...words: LookupResult["words"]) =>
+    matches.set(form, { words, unresolved: [] });
+  const word = (lemma: string, tags: string, ...forms: string[]) => ({
+    ...germanWord(lemma, tags),
+    forms,
+  });
+  add(
+    "gefällt",
+    word("fällen", "v weak", extended),
+    word("gefallen", "v vi strong", present),
+  );
+  add(
+    "fällt",
+    word("fällen", "v weak", present),
+    word("fallen", "v vi strong", present),
+  );
+  add("einfallen", germanWord("einfallen", "v"));
+  add(
+    "gefühlt",
+    word("gefühlt", "v ptcpl"),
+    word("fühlen", "v weak", extended),
+  );
+  const ending = "singular feminine positive weak";
+  add(
+    "benutzte",
+    word("benutzt", "adj", ending),
+    word(
+      "benutzen",
+      "v weak",
+      ending,
+      "variant",
+      "second-person plural present active subjunctive-i",
+    ),
+  );
+  matches
+    .get("benutzte")!
+    .words[0]!.meanings.push(germanWord("benutzt", "v ptcpl").meanings[0]!);
+  for (const [text, form, lemma] of [
+    ["Mir gefällt deine Kette.", "gefällt", "gefallen"],
+    ["Gefällt mir.", "Gefällt", "gefallen"],
+    ["Er hat einen Baum gefällt.", "gefällt", "fällen"],
+    ["Sie fällt in einen tiefen Schlaf.", "fällt", "fallen"],
+    ["Mir fällt nichts ein.", "fällt", "einfallen"],
+    ["Fällt dir nichts Besseres ein?", "Fällt", "einfallen"],
+    ["Fällt der Groschen?", "Fällt", "fallen"],
+    ["Dann fällt jeder tot um.", "fällt", "fallen"],
+    ["Er fällt einen Baum.", "fällt", "fällen"],
+    ["Sie fällt die Entscheidung.", "fällt", "fällen"],
+    ["Wie hast du dich gefühlt?", "gefühlt", "fühlen"],
+    ["Er benutzte die Waffe.", "benutzte", "benutzen"],
+    ["Die benutzte Waffe.", "benutzte", "benutzt"],
+  ] as const) {
+    const hit = offlineGerman(text, matches).find(
+      (token) => token.term === form,
+    )!;
+    expect(
+      hit.hint?.occurrence.local?.lemma ?? matches.get(form)?.words[0]?.lemma,
+      text,
+    ).toBe(lemma);
+  }
+});
+
 test("German subtitle participles prefer verbs with a shared or following auxiliary", () => {
   for (const [text, form, lemma, label, tags] of [
     [
@@ -2329,6 +2518,7 @@ test("German prepositions and changes of state resist competing verb readings", 
       (word) => word.hint?.occurrence.local?.lemma ?? word.term,
     );
   expect(lemmas("Laut unserer Akten.")[0]).toBe("laut");
+  expect(lemmas("Laut Polizei.")[0]).toBe("laut");
   expect(lemmas("Nicht laut unserem Chef.")[1]).toBe("laut");
   expect(lemmas("Ein halbes Dorf wurde verrückt.").at(-1)).toBe("verrückt");
   expect(lemmas("Sie haben Angst und spielen jetzt verrückt.").at(-1)).toBe(
