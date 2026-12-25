@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { SyncStatus } from "@/sync/model";
 
 export const reviewSyncLock = "srs-reader-active-review";
+/** Shared by optimizing, rescheduling and RWKV preparation; a sync needs it alone. */
+export const studyWorkLock = "srs-reader-study-work";
 
 export const requests = [
   z.object({ action: z.literal("syncStatus") }),

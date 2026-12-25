@@ -46,7 +46,8 @@ import {
 import { serverOutgoingId } from "@/sync/server-rows";
 import { synchronizeServer } from "@/sync/server-sync";
 import { localVersions, withoutSyncTracking } from "@/sync/tracking";
-import { reviewSyncLock } from "@/sync/contracts";
+import { reviewSyncLock, studyWorkLock } from "@/sync/contracts";
+import { mergeDuplicateWords } from "@/vocabulary/duplicates";
 
 const storageKey = "syncTransfer";
 const periodicAlarm = "srs-reader-sync";
@@ -70,6 +71,7 @@ const silentAuthAttempts = 4;
 let transfer = emptyTransfer();
 let initialized: Promise<void> | undefined;
 let active: Promise<void> | undefined;
+let waiting: AbortController | undefined;
 let storageRequest: Promise<void> | undefined;
 let connecting = false;
 let disconnecting = false;
@@ -219,6 +221,16 @@ async function assertAccount() {
   return account.id;
 }
 
+// Runs after a sync, so two devices do not both change the same words.
+async function joinDuplicates() {
+  try {
+    if (await mergeDuplicateWords()) await notify(undefined, "collection");
+  } catch (error) {
+    // The sync itself succeeded; the next one tries again.
+    console.warn(error);
+  }
+}
+
 const run: SyncRun = {
   checkCancelled,
   report,
@@ -239,6 +251,7 @@ const run: SyncRun = {
     transfer.authorizationRequired = false;
     await browser.alarms.clear(retryAlarm);
     await persist();
+    await joinDuplicates();
   },
 };
 
@@ -374,7 +387,7 @@ export async function syncNow(decision?: SyncDecision, background = false) {
   if (active) return active;
   if (connecting || disconnecting) return;
   cancelled = false;
-  active = navigator.locks.request("srs-reader-google-sync", async () => {
+  const synchronizeAlone = async () => {
     try {
       transfer.error = null;
       transfer.authorizationRequired = false;
@@ -398,7 +411,20 @@ export async function syncNow(decision?: SyncDecision, background = false) {
       await db.syncMeta.where("id").startsWith("sync-work-").delete();
       await refreshPending();
     }
-  });
+  };
+  waiting = new AbortController();
+  // A background sync skips study work and is retried; the user's own waits.
+  active = navigator.locks.request(
+    studyWorkLock,
+    background ? { ifAvailable: true } : { signal: waiting.signal },
+    async (lock) => {
+      if (lock)
+        await navigator.locks.request(
+          "srs-reader-google-sync",
+          synchronizeAlone,
+        );
+    },
+  );
   try {
     await active;
   } finally {
@@ -435,6 +461,7 @@ export async function connectSync(replaceAccount = false) {
 }
 export async function cancelSync() {
   cancelled = true;
+  waiting?.abort();
   cancelDriveTransfers();
   cancelServerTransfers();
   await cancelSyncProcessing();
@@ -594,6 +621,11 @@ export function startSync() {
         await browser.alarms.create(periodicAlarm, { periodInMinutes: 5 });
       if (transfer.retryAt > Date.now())
         await browser.alarms.create(retryAlarm, { when: transfer.retryAt });
+      const syncs =
+        transfer.automatic &&
+        !transfer.authorizationRequired &&
+        (await currentAccount());
+      if (!syncs) await joinDuplicates();
     })
     .catch(console.warn);
 }

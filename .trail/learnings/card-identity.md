@@ -26,8 +26,10 @@ touches:
 - A renamed or moved deck stores only its own name and parent. Full paths are built for display and Anki export.
 - The next-day delay applies only to cards mined without a rating. A rating in the popup already starts learning.
 - The short answer is the user's own text. Installing or changing a dictionary must not replace it.
+- Words that differ only in missing or differently written IPA are one word. Any check for an already saved word must ignore phonetic readings, because imported cards have IPA that dictionary words lack. Other readings, such as kana, still separate words.
+- Joining duplicates keeps the row with IPA and moves the cards to it. Only unstudied generated copies of an imported card are removed. If either row was mastered, the word is mastered.
 
-In the code: `addVariant` and `splitVerbCard` in `src/srs/frequency-cards.ts`, `withoutRareGenders` in `src/dictionaries/grammar-tags.ts`, `noteVerbClass` in `src/srs/frequency-senses.ts`, `deckTree` and `deckBranch` in `src/srs/deck-tree.ts`, `minedCardDeferredUntil` in `src/srs/study-day.ts`.
+In the code: `addVariant` and `splitVerbCard` in `src/srs/frequency-cards.ts`, `withoutRareGenders` in `src/dictionaries/grammar-tags.ts`, `noteVerbClass` in `src/srs/frequency-senses.ts`, `deckTree` and `deckBranch` in `src/srs/deck-tree.ts`, `minedCardDeferredUntil` in `src/srs/study-day.ts`, `headwordId` in `src/dictionaries/pronunciation.ts`, `mergeDuplicateWords` in `src/vocabulary/duplicates.ts`.
 
 ## Tried and ruled out
 - Comparing strong and weak labels across dictionaries. The editions disagree about ordinary verbs such as bringen. An entry with both labels is one verb.
@@ -36,3 +38,4 @@ In the code: `addVariant` and `splitVerbCard` in `src/srs/frequency-cards.ts`, `
 - German Wiktionary marks only the strong verb. The unmarked entry beside it is the weak one.
 - A deck refresh merges generated cards into imported ones, so it must compare gender and verb type first.
 - The reader cannot tell which verb "bewegt" is, so a new second card must not recolor a learned word.
+- A joined card keeps its old ID, which can equal the ID of the removed word. Creating that word again would collide.

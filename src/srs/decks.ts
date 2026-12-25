@@ -499,18 +499,26 @@ async function refreshFrequencyDeck(
   )
     throw new Error(t("study_deck_not_found"));
   clearLookupCache();
-  const { dictionary, words } = await frequencyDeckWords(
+  const { dictionary, words: listed } = await frequencyDeckWords(
     dictionaryId ?? deck.dictionaryId,
     deck.limit,
     language,
   );
-  if (!words.length) throw new Error(t("frequency_deck_no_matching_words"));
+  if (!listed.length) throw new Error(t("frequency_deck_no_matching_words"));
   await repairFrequencyCards(deckId);
   const [saved, cards] = await Promise.all([
     db.vocabulary.where("language").equals(language).toArray(),
     allReviewCards(language),
   ]);
   const byId = new Map(saved.map((word) => [word.id, word]));
+  // A joined duplicate's card keeps the ID its own word had.
+  const byCard = new Map(
+    cards.map((card) => [card.id, byId.get(card.wordId ?? "")]),
+  );
+  const words = listed.map((word) => {
+    const { id, reading } = byId.get(word.id) ?? byCard.get(word.id) ?? word;
+    return { ...word, id, reading };
+  });
   const members = new Set(
     cards
       .filter((card) => card.document.card.deckId === deckId)

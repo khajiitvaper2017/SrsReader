@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.10 (2026-12-25)
+
+### Changes
+
+- Sync no longer runs during FSRS optimization, rescheduling, scheduler changes or RWKV preparation. Automatic sync tries again later. A sync you start yourself waits for the work to finish.
+
+### Fixes
+
+- Mining an analyzed file no longer adds a second copy of a word that is already saved with IPA, such as _für_ and _für_ /fyːɐ̯/. Existing duplicates are merged with their studied cards and review history. If either copy was mastered, the merged word is mastered.
+- Refreshing a frequency deck no longer fails with "Transaction committed too early".
+
 ## 0.4.9 (2026-12-24)
 
 ### Fixes

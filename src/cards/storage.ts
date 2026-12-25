@@ -4,7 +4,7 @@ import { db } from "@/platform/database/db";
 import { srsWrite } from "@/platform/locks";
 import { t } from "@/shared/i18n/i18n";
 import { emptySchedule } from "@/srs/model";
-import { getSettings } from "@/settings/store";
+import { settingsSchema } from "@/settings/model";
 import type { Vocabulary } from "@/vocabulary/model";
 import { applyDefinitionOverrides } from "@/vocabulary/definitions";
 import { readerNote, readerNoteType, type CustomField } from "@/cards/defaults";
@@ -169,11 +169,15 @@ export async function ensureReaderCard(
   if (selected) return selected;
   if (!encounter && (await getWordCards(word.id)).length)
     throw new Error(t("select_reading_card"));
+  // Callers hold a transaction, which getSettings can end early.
+  const settings = settingsSchema.parse(
+    (await db.settings.get("main"))?.value ?? {},
+  );
   const { note, noteType, card, assets, styles } = await prepareReaderCard(
     word,
     encounter,
     minedAt,
-    (await getSettings()).nativeLanguage,
+    settings.nativeLanguage,
   );
   return db.transaction(
     "rw",

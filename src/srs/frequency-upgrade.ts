@@ -10,7 +10,7 @@ import {
   updateFrequencyVariants,
 } from "@/srs/frequency-cards";
 import { frequencyGenders } from "@/srs/frequency-senses";
-import { meaningKey } from "@/vocabulary/definitions";
+import { mergedWord, replaceWord } from "@/vocabulary/duplicates";
 import type { Vocabulary } from "@/vocabulary/model";
 
 type SavedCard = { card: Card; note: Note; word: Vocabulary };
@@ -88,10 +88,6 @@ async function merge(source: SavedCard, target: SavedCard) {
   const lastWordCard =
     separateWord &&
     (await db.notes.where("wordId").equals(source.word.id).count()) === 1;
-  const sourceAudio = lastWordCard
-    ? await db.audio.get(source.word.id)
-    : undefined;
-  const targetAudio = sourceAudio ? await db.audio.get(word.id) : undefined;
 
   const now = Date.now();
   const sourceLast = source.card.schedule?.lastReviewAt;
@@ -124,29 +120,12 @@ async function merge(source: SavedCard, target: SavedCard) {
     version: note.version + 1,
     updated: now,
   });
-  const meanings = new Map(
-    [...source.word.meanings, ...word.meanings].map((meaning) => [
-      meaningKey(meaning),
-      meaning,
-    ]),
-  );
-  const overrides = { ...word.definitionOverrides };
-  for (const [key, values] of Object.entries(
-    source.word.definitionOverrides ?? {},
-  ))
-    overrides[key] = [...new Set([...(overrides[key] ?? []), ...values])];
   await db.vocabulary.put({
-    ...word,
-    meanings: [...meanings.values()],
-    definitionOverrides: overrides,
-    known: word.known || source.word.known,
-    mined: word.mined || source.word.mined,
+    ...mergedWord(source.word, word),
     readingCardId:
       !word.readingCardId || word.readingCardId === source.card.id
         ? card.id
         : word.readingCardId,
-    version: Math.max(word.version, source.word.version) + 1,
-    updated: now,
   });
   await db.reviews
     .where("cardId")
@@ -174,26 +153,7 @@ async function merge(source: SavedCard, target: SavedCard) {
       .equals(source.note.mediaNamespace)
       .delete();
   if (lastWordCard) {
-    const remap = (ids: string[]) => [
-      ...new Set(ids.map((id) => (id === source.word.id ? word.id : id))),
-    ];
-    await db.sentences
-      .where("wordIds")
-      .equals(source.word.id)
-      .modify((row) => {
-        row.wordIds = remap(row.wordIds);
-        if (row.selectedWordIds)
-          row.selectedWordIds = remap(row.selectedWordIds);
-        for (const token of row.tokens) token.ids = remap(token.ids);
-      });
-    await db.reviews
-      .where("wordId")
-      .equals(source.word.id)
-      .modify({ wordId: word.id });
-    if (sourceAudio && !targetAudio)
-      await db.audio.put({ ...sourceAudio, id: word.id, lemma: word.lemma });
-    if (sourceAudio) await db.audio.delete(source.word.id);
-    await db.vocabulary.delete(source.word.id);
+    await replaceWord(source.word, word);
   } else if (separateWord && source.word.readingCardId === source.card.id) {
     const remaining = await db.notes
       .where("wordId")

@@ -15,6 +15,7 @@ import { getSettings } from "@/settings/store";
 import { t } from "@/shared/i18n/i18n";
 import type { Deck } from "@/srs/deck-model";
 import { deckTree } from "@/srs/deck-tree";
+import { headwordId } from "@/dictionaries/pronunciation";
 import { freshWordFromSnapshot } from "@/vocabulary/service";
 import { dictionaryRevisions, snapshotInPlace } from "@/vocabulary/snapshot";
 import { useMinedSentence, wordWriteTables } from "@/vocabulary/storage";
@@ -61,11 +62,17 @@ export type MiningGroup = ReturnType<typeof miningGroups>[number];
 
 const batchSize = 200;
 
-async function freshEntries<T>(batch: T[], idOf: (entry: T) => string) {
+async function freshEntries<T>(
+  batch: T[],
+  wordOf: (entry: T) => { id: string; lemma: string },
+) {
+  const lemmas = batch.map((entry) => wordOf(entry).lemma);
   const saved = new Set(
-    await db.vocabulary.where("id").anyOf(batch.map(idOf)).primaryKeys(),
+    (await db.vocabulary.where("lemma").anyOf(lemmas).primaryKeys()).map(
+      headwordId,
+    ),
   );
-  return batch.filter((entry) => !saved.has(idOf(entry)));
+  return batch.filter((entry) => !saved.has(headwordId(wordOf(entry).id)));
 }
 
 async function loadDefinitions(
@@ -73,7 +80,7 @@ async function loadDefinitions(
   language: string,
   examples: MiningPreview["examples"],
 ) {
-  const fresh = await freshEntries(batch, (word) => word.id);
+  const fresh = await freshEntries(batch, (word) => word);
   if (!fresh.length) return [];
   // headwordsOnly bypasses the lookup cache, so this batch owns its
   // definitions and can embed images without cloning the entire tree.
@@ -249,7 +256,7 @@ export async function saveMiningDeck(
           // Another tab may have saved a word while its definitions were loading.
           const records = await freshEntries(
             group.records.slice(offset, offset + batchSize),
-            ({ word }) => word.id,
+            ({ word }) => word,
           );
           if (!records.length) continue;
           for (const { card, styles: sections } of records) {

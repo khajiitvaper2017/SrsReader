@@ -22,6 +22,7 @@ import { t } from "@/shared/i18n/i18n";
 import { queueEntries } from "@/srs/queue-entries";
 import { packCollection, unpackCollection } from "@/sync/collection";
 import { miningText } from "@/mining/text";
+import { headwordId } from "@/dictionaries/pronunciation";
 
 export type MiningWord = ParsedSource["words"][number] & {
   /** Position in the parsed source's word list. */
@@ -264,8 +265,9 @@ export async function loadMiningSource(
     db.vocabulary.where("language").equals(language).primaryKeys(),
     queueEntries(language),
   ]);
-  const savedIds = new Set(rows);
-  const fresh = words.filter((word) => !savedIds.has(word.id));
+  // The saved word can have IPA that the analyzed one lacks.
+  const savedIds = new Map(rows.map((id) => [headwordId(id), id]));
+  const fresh = words.filter((word) => !savedIds.has(headwordId(word.id)));
   const ranks = new Map<string, number>();
   for (let offset = 0; offset < fresh.length; offset += 1000) {
     const batch = fresh.slice(offset, offset + 1000);
@@ -287,7 +289,10 @@ export async function loadMiningSource(
       ...word,
       rank: ranks.get(word.id),
     })),
-    saved: words.filter((word): word is MiningWord => savedIds.has(word.id)),
+    saved: words.flatMap((word): MiningWord[] => {
+      const id = savedIds.get(headwordId(word.id));
+      return id ? [{ ...word, id }] : [];
+    }),
     examples: sentencePicker(parsed, source, known),
   };
 }

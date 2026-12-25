@@ -33,6 +33,14 @@ export function isPhoneticReading(reading: string) {
   );
 }
 
+/** One key for a word's IDs with, without or with differently written IPA. */
+export function headwordId(id: string) {
+  const [language, lemma, reading] = JSON.parse(id) as [string, string, string];
+  return isPhoneticReading(reading)
+    ? JSON.stringify([language, lemma, ""])
+    : id;
+}
+
 export function dictionaryPronunciations(
   meanings: Meaning[],
   reading = "",

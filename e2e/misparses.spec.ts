@@ -49,6 +49,7 @@ import {
   frequencyHeadwordRank,
   importedFrequencyCoverage,
 } from "../src/srs/frequency-headword";
+import { headwordId } from "../src/dictionaries/pronunciation";
 import { parseConllu, udpipeInput } from "../src/languages/conllu";
 import {
   germanCompoundEtymology,
@@ -762,6 +763,15 @@ test("an Anki phonetic reading covers the same through headword only", () => {
   );
   expect(covered({ language: "de", lemma: "lernen", reading: "" })).toBe(false);
   expect(covered({ language: "ja", lemma: "生", reading: "" })).toBe(false);
+});
+
+test("missing or different IPA does not make another word", () => {
+  const plain = '["de","für",""]';
+  expect(headwordId('["de","für","/fyːɐ̯/"]')).toBe(plain);
+  expect(headwordId('["de","für","/fyːɐ/"]')).toBe(plain);
+  expect(headwordId(plain)).toBe(plain);
+  expect(headwordId('["de","Für",""]')).not.toBe(plain);
+  expect(headwordId('["ja","生","せい"]')).toBe('["ja","生","せい"]');
 });
 
 test("an inflected adjective is not an example of a verb with the same spelling", () => {

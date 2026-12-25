@@ -24,11 +24,13 @@ touches:
 - Plain reading must never start a sync. Sentences cached by page scans are written without sync tracking. Tracked, they made every device re-upload and download everything endlessly.
 - Never show an error that one click or an automatic retry would fix. Failed background syncs and silent Google renewals retry first. A sync the user starts reports at once.
 - One-time data upgrades run after a completed sync when automatic sync is on. Otherwise two devices both change their data and the user gets a conflict.
+- No sync runs during FSRS optimization, rescheduling, a scheduler or FSRS model switch, or RWKV preparation, because a sync between their batches would copy or replace a half-changed collection. Automatic sync skips and retries. A sync the user starts waits. Study work waits for a running sync.
 
-In the code: `applyDownload` and `newerCopy` in `src/sync/run.ts`, `recordFailure` in `src/sync/service.ts`, `withoutSyncTracking` in `src/sync/tracking.ts`, `cacheScannedTexts` in `src/examples/sentences.ts`.
+In the code: `applyDownload` and `newerCopy` in `src/sync/run.ts`, `recordFailure` in `src/sync/service.ts`, `withoutSyncTracking` in `src/sync/tracking.ts`, `cacheScannedTexts` in `src/examples/sentences.ts`, `studyWorkLock` in `src/sync/contracts.ts`, `withSrsProgress` in `src/srs/progress.ts`.
 
 ## Watch out
 - Rename the collection and delta formats whenever a new field would be lost by an older version. Version 0.4.3 and earlier cannot ask: they show an error and keep their data.
 - Untracked rows are deleted when another device's collection is applied, so use that only for rebuildable data.
 - Clearing learning data or reviews is a normal edit: the emptied collection reaches every device.
 - Google Drive's hidden files belong to one Google Cloud project. Clients from different projects never see the same collection.
+- Run new long study work through `withSrsProgress`, otherwise sync will not wait for it. Only the outermost call takes the lock, because a nested request would queue behind a waiting sync and both would hang.
