@@ -60,6 +60,7 @@ export type SurfaceAnalysis = {
   parserLemma?: string;
 };
 export type OccurrenceGrammar = {
+  language?: string;
   splitAbbreviation?: boolean;
   sentence: AnalysisSentence;
   tokenIds: string[];

@@ -53,6 +53,16 @@ export const tagFeatures = new Map<string, [string, string[]]>(
   ),
 );
 
+// German dictionaries split forms like "scheinbar", "genug" and "jeder" across entries.
+export function definitionParts(pos: string, language?: string): string[] {
+  if (language === "de") {
+    if (pos === "ADJ" || pos === "ADV") return ["ADJ", "ADV", "DET"];
+    if (pos === "DET") return ["DET", "PRON", "ADJ", "ADV"];
+    if (pos === "PRON") return ["PRON", "DET"];
+  }
+  return [pos];
+}
+
 export function dictionaryTagValues(
   meanings: Pick<Meaning, "dictionaryId" | "tags">[],
   feature: string,

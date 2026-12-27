@@ -481,15 +481,11 @@ export function cardRuntime(config: RuntimeConfig) {
         clearTimeout(selectionTimer);
         selectionTimer = setTimeout(reportSelection, 140);
       });
-      const hideSelectionMenu = () => {
+      document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
         clearTimeout(selectionTimer);
         send("selection", null);
-      };
-      document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") hideSelectionMenu();
       });
-      // Leave the selection intact for the browser's Copy, Search and other actions.
-      document.addEventListener("contextmenu", hideSelectionMenu);
     } else document.addEventListener("dblclick", lookup);
     document.addEventListener("click", (event) => {
       const target = (event.target as Element).closest<HTMLElement>(

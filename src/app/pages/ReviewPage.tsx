@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useElementSize } from "@mantine/hooks";
+import { useElementSize, useMediaQuery } from "@mantine/hooks";
 import { browser } from "wxt/browser";
 import { lookupClient } from "@/lookup/client";
 import { escapeHtml } from "@/cards/snapshot";
@@ -111,6 +111,7 @@ export function ReviewPage({
   const [lookupSession, setLookupSession] = useState("");
   const [toolsNote, setToolsNote] = useState("");
   const [selection, setSelection] = useState<CardSelection>();
+  const touch = useMediaQuery("(pointer: coarse)");
   const [savingAnswer, setSavingAnswer] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
   function handleGesture(gesture: CardGesture, progress?: number) {
@@ -749,6 +750,7 @@ export function ReviewPage({
                 if (!opened) setSelection(undefined);
               }}
               position="bottom"
+              offset={touch ? 24 : undefined}
               floatingStrategy="fixed"
               trapFocus={false}
               returnFocus={false}

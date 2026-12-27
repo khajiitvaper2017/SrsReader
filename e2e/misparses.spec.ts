@@ -3170,6 +3170,40 @@ test("strong and weak bewegen are separate verbs with their own forms", () => {
   ).toEqual([]);
 });
 
+test("German cards keep overlapping adjective, adverb and determiner senses", () => {
+  const senses = (
+    surface: string,
+    pos: string,
+    tags: string[],
+    language = "de",
+  ) =>
+    meaningsForEncounter(
+      tags.flatMap((tag) => germanWord(surface, tag).meanings),
+      {
+        context: {
+          language,
+          surface,
+          sentence: surface,
+          start: 0,
+          end: surface.length,
+          url: "",
+          title: "",
+          mined: 0,
+        },
+        pos,
+        feats: {},
+      },
+      surface,
+    ).map((meaning) => meaning.tags);
+  const scheinbar = ["adv", "adj not-comp"];
+  expect(senses("scheinbar", "ADJ", scheinbar)).toEqual(scheinbar);
+  expect(senses("scheinbar", "ADV", scheinbar)).toEqual(scheinbar);
+  const genug = ["det", "pron", "adv", "adj"];
+  expect(senses("genug", "DET", [...genug, "intj"])).toEqual(genug);
+  expect(senses("jeder", "PRON", ["pron", "det"])).toEqual(["pron", "det"]);
+  expect(senses("fast", "ADV", ["adj", "adv"], "en")).toEqual(["adv"]);
+});
+
 test("Menschen in Menschenzimmer is der Mensch, not the rare das Mensch", () => {
   const entry = (dictionaryId: string, tags: string): Meaning => ({
     dictionaryId,

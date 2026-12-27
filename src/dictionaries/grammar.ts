@@ -8,6 +8,7 @@ import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
 import { grammarFeatures, importedGendersMatch } from "@/cards/encounter-key";
 import { t } from "@/shared/i18n/i18n";
 import {
+  definitionParts,
   dictionaryTagValues,
   matchesImportedGender,
   tagFeatures,
@@ -89,7 +90,8 @@ export function meaningsForImportedParts(
 
 function partsOfSpeechForMatching(
   token: AnalysisToken,
-  forms: string[] = [],
+  forms: string[],
+  language?: string,
 ): string[] {
   // Dictionaries can classify an adverbial negator as an adverb.
   if (
@@ -98,6 +100,7 @@ function partsOfSpeechForMatching(
     token.deprel.split(":")[0] === "advmod"
   )
     return ["PART", "ADV"];
+  const parts = definitionParts(token.upos, language);
   // Participles can modify nouns or verbs while dictionaries define their base verb.
   if (
     /^(ADJ|ADV)$/u.test(token.upos) &&
@@ -108,8 +111,8 @@ function partsOfSpeechForMatching(
         ),
       ))
   )
-    return [token.upos, "VERB", "AUX"];
-  return [token.upos];
+    parts.push("VERB", "AUX");
+  return parts;
 }
 
 export function grammarConflicts(
@@ -126,7 +129,9 @@ export function grammarConflicts(
     : tokens.map((token) => ({ ...token.feats, UPOS: token.upos }));
   const partsOfSpeech = grammar.group
     ? ["VERB"]
-    : tokens.flatMap((token) => partsOfSpeechForMatching(token, forms));
+    : tokens.flatMap((token) =>
+        partsOfSpeechForMatching(token, forms, grammar.language),
+      );
   const rules = meaningTags(meaning).flatMap((tag) => {
     const explicit = tag.match(/^([A-Z][\w[\]]*)=(.+)$/u);
     const rule = explicit
@@ -330,7 +335,9 @@ export function meaningsMatchPartOfSpeech(
     ? ["VERB"]
     : grammar.sentence.tokens
         .filter((token) => grammar.tokenIds.includes(token.id))
-        .flatMap((token) => partsOfSpeechForMatching(token, forms));
+        .flatMap((token) =>
+          partsOfSpeechForMatching(token, forms, grammar.language),
+        );
   return (
     !parsed.length ||
     parsed.some((pos) => !pos || pos === "_" || expected.includes(pos))

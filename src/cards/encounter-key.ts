@@ -2,6 +2,7 @@ import { normalize } from "@/languages/text";
 import type { AnalysisToken, OccurrenceGrammar } from "@/languages/analysis";
 import type { CardEncounter, Note, NounGender, VerbClass } from "@/cards/model";
 import {
+  definitionParts,
   dictionaryTagValues,
   withoutRareGenders,
 } from "@/dictionaries/grammar-tags";
@@ -213,7 +214,10 @@ export function meaningsForEncounter(
   encounter: CardEncounter,
   lemma: string,
 ): Meaning[] {
-  const parts = encounter.pos.split(",").filter(Boolean);
+  const parts = encounter.pos
+    .split(",")
+    .filter(Boolean)
+    .flatMap((pos) => definitionParts(pos, encounter.context.language));
   // Parts of compounds have no grammar: "Menschen" in "Menschenzimmer" is the
   // noun, not the interjection "Mensch!".
   if (
