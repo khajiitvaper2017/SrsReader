@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.11 (2026-12-27)
+
+### Fixes
+
+- German lookups and review cards now show overlapping adjective, adverb and determiner meanings. For example, _scheinbar_ shows both “apparent” and “apparently”. Determiner and pronoun meanings also appear together.
+- Opening the browser’s text selection menu during review no longer hides the app menu. You can extend the selection to a phrase and choose “Use as short answer”.
+
 ## 0.4.10 (2026-12-25)
 
 ### Changes
