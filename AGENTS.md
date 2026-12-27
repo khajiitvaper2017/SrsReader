@@ -48,8 +48,10 @@
 - Do not create user guides or documentation pages before version 1.0.0.
 - Keep agent-only workflows in this file. Read and reuse existing instructions instead of duplicating them in README or adding another guide.
 
-## Changelog
+## Releases and changelog
 
+- When the user says “push update”, complete the full release. Bump the version in `package.json`, update `CHANGELOG.md`, commit the changes, and push the commit and matching `v<version>` tag.
+- Run `pnpm zip`, `pnpm zip:store`, and `pnpm zip:firefox`. Publish the GitHub release for that tag using the changelog entry as release notes. Attach all four ZIP archives from `.output/` for the new version (Chromium, Chrome Web Store, Firefox, and sources). Verify that the release is public and all four archives are available.
 - Update `CHANGELOG.md` only when the version in `package.json` changes. Add the new version at the top and summarize user-visible changes and fixes since the previous version bump. Use Git history to prepare the entry at release time.
 - Check GitHub issues and merged pull requests against the commits in the release. Link the issues and pull requests that the release addresses.
 
